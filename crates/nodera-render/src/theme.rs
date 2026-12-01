@@ -1,6 +1,7 @@
 //! Data-driven theme tokens for Nodera:
 //! - Style 1: Simple / Flat (default: Dark + Signal Blue #168BFF, zero gradient cost)
 //! - Style 2: Gradient (official brand gradient on key accents + optional soft glow)
+//!
 //! Both styles support Dark (#050609 / #F4F7FB) and Light (#F4F7FB / #050609) modes.
 
 use serde::{Deserialize, Serialize};
