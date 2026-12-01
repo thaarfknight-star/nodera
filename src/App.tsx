@@ -673,6 +673,32 @@ export default function App() {
             ))}
           </div>
 
+          <div className="nd-section-title">Templates • الگوهای آماده</div>
+          <div className="nd-chip-row">
+            {[
+              ["building_cctv", "CCTV"],
+              ["office_lan_vlan", "LAN VLAN"],
+              ["server_room_racks", "Rack 42U"],
+              ["multifloor_wifi", "Wi-Fi"],
+            ].map(([tid, lbl]) => (
+              <button
+                key={tid}
+                className="nd-chip"
+                onClick={() =>
+                  invoke<DocumentModel>("load_template", { templateId: tid })
+                    .then((d) => {
+                      commitDoc(d);
+                      setSelectedId(null);
+                      setStatus(`Template loaded: ${lbl}`);
+                    })
+                    .catch((e) => setStatus(String(e)))
+                }
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+
           <div className="nd-section-title">Equipment Library • تجهیزات</div>
           <input
             className="nd-input"
@@ -687,6 +713,9 @@ export default function App() {
               ["RackInfrastructure", "رک"],
               ["ActiveNetwork", "شبکه"],
               ["CctvSecurity", "CCTV"],
+              ["AccessControl", "تردد"],
+              ["ServerStorage", "سرور"],
+              ["Endpoints", "انتهایی"],
             ].map(([id, lbl]) => (
               <button
                 key={id}

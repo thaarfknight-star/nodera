@@ -1,0 +1,536 @@
+//! Built-in ready-to-use network, server-room, CCTV, and multi-floor Wi-Fi templates.
+
+use nodera_core_types::*;
+
+mod nodera_core_types {
+    pub use crate::geometry::Rect;
+    pub use crate::model::{
+        Connector, ConnectorEndpoint, ConnectorKind, Document, LinkMedia, Page, Shape, ShapeKind,
+    };
+    pub use crate::routing::media_style;
+    pub use crate::stencil::FovConfig;
+}
+
+use serde::Serialize;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TemplateInfo {
+    pub id: &'static str,
+    pub name_en: &'static str,
+    pub name_fa: &'static str,
+    pub description_en: &'static str,
+    pub description_fa: &'static str,
+}
+
+pub fn list_templates() -> Vec<TemplateInfo> {
+    vec![
+        TemplateInfo {
+            id: "building_cctv",
+            name_en: "Building CCTV Plan (FOV + PoE)",
+            name_fa: "نقشه دوربین مداربسته ساختمان (با FOV)",
+            description_en: "NVR 16ch, PoE+ switch, and Bullet/Dome/PTZ cameras with adjustable FOV cones.",
+            description_fa: "دستگاه NVR ۱۶ کانال، سوئیچ PoE و دوربین‌های بولت/دام/PTZ با مخروط دید.",
+        },
+        TemplateInfo {
+            id: "office_lan_vlan",
+            name_en: "Office LAN with VLANs",
+            name_fa: "شبکه LAN اداری با VLAN",
+            description_en: "NGFW firewall, core L3 switch, VLAN 10/20/30 segments, PCs, IP phones, and printer.",
+            description_fa: "فایروال، سوئیچ مرکزی لایه ۳، تفکیک VLAN و دستگاه‌های اداری.",
+        },
+        TemplateInfo {
+            id: "server_room_racks",
+            name_en: "Server Room 42U Rack Elevation",
+            name_fa: "اتاق سرور با رک ۴۲U",
+            description_en: "42U rack populated with Fiber ODF, Patch Panel, Core Switch, Servers, NAS, and UPS.",
+            description_fa: "رک ۴۲U شامل ODF فیبر، پچ پنل، سوئیچ مرکزی، سرورها، NAS و UPS.",
+        },
+        TemplateInfo {
+            id: "multifloor_wifi",
+            name_en: "Multi-Floor Wireless Network",
+            name_fa: "شبکه وایرلس چندطبقه",
+            description_en: "2-page multi-floor layout with Wireless Controller, PoE switches, and Ceiling/Wall APs.",
+            description_fa: "سند دوصفحه‌ای برای طبقه ۱ و ۲ با کنترلر وایرلس و اکسس‌پوینت‌های سقفی و دیواری.",
+        },
+    ]
+}
+
+fn place_stencil(
+    doc: &mut Document,
+    page_idx: usize,
+    stencil_id: &str,
+    x: f32,
+    y: f32,
+    text: &str,
+    ip: &str,
+    vlan: &str,
+    fov: Option<FovConfig>,
+) -> u64 {
+    let id = doc.alloc_id();
+    let st = crate::library::find_stencil(stencil_id);
+    let (w, h) = st
+        .map(|s| (s.default_size.w, s.default_size.h))
+        .unwrap_or((140.0, 60.0));
+    let mut sh = Shape::new_basic(id, ShapeKind::Stencil, Rect::new(x, y, w, h), 1);
+    sh.stencil_id = Some(stencil_id.to_string());
+    sh.text = text.to_string();
+    sh.meta.ip_address = ip.to_string();
+    sh.meta.vlan = vlan.to_string();
+    sh.meta.rack_u_height = st.and_then(|s| s.rack_units);
+    sh.meta.power_watts = st.and_then(|s| s.default_watts);
+    sh.fov = fov;
+    doc.pages[page_idx].shapes.push(sh);
+    id
+}
+
+fn link(
+    doc: &mut Document,
+    page_idx: usize,
+    from: u64,
+    to: u64,
+    media: LinkMedia,
+    speed: &str,
+    vlan: &str,
+    meters: Option<f32>,
+) {
+    let id = doc.alloc_id();
+    let (color, _) = media_style(media);
+    doc.pages[page_idx].connectors.push(Connector {
+        id,
+        kind: ConnectorKind::Orthogonal,
+        media,
+        from: ConnectorEndpoint {
+            shape_id: from,
+            port_id: "right".into(),
+        },
+        to: ConnectorEndpoint {
+            shape_id: to,
+            port_id: "left".into(),
+        },
+        label: String::new(),
+        speed_label: speed.into(),
+        vlan: vlan.into(),
+        length_meters: meters,
+        color,
+        width: 2.0,
+    });
+}
+
+pub fn create_from_template(template_id: &str) -> Document {
+    let mut doc = Document::default();
+    match template_id {
+        "building_cctv" => {
+            doc.title = "نقشه دوربین مداربسته ساختمان".into();
+            doc.pages[0].name = "طبقه همکف / Ground Floor".into();
+            let nvr = place_stencil(
+                &mut doc,
+                0,
+                "nvr_16ch",
+                60.0,
+                90.0,
+                "NVR مرکزی ۱۶ کانال",
+                "192.168.20.5",
+                "20",
+                None,
+            );
+            let sw = place_stencil(
+                &mut doc,
+                0,
+                "switch_24p_poe",
+                60.0,
+                210.0,
+                "سوئیچ PoE دوربین‌ها",
+                "192.168.20.2",
+                "20",
+                None,
+            );
+            let c1 = place_stencil(
+                &mut doc,
+                0,
+                "cam_bullet",
+                440.0,
+                70.0,
+                "دوربین ورودی اصلی",
+                "192.168.20.11",
+                "20",
+                Some(FovConfig {
+                    enabled: true,
+                    angle_deg: 88.0,
+                    range_meters: 22.0,
+                    heading_deg: 10.0,
+                    color_rgba: [0, 229, 229, 46],
+                }),
+            );
+            let c2 = place_stencil(
+                &mut doc,
+                0,
+                "cam_dome",
+                440.0,
+                200.0,
+                "دوربین لابی",
+                "192.168.20.12",
+                "20",
+                Some(FovConfig {
+                    enabled: true,
+                    angle_deg: 115.0,
+                    range_meters: 14.0,
+                    heading_deg: 0.0,
+                    color_rgba: [139, 92, 246, 48],
+                }),
+            );
+            let c3 = place_stencil(
+                &mut doc,
+                0,
+                "cam_ptz",
+                440.0,
+                330.0,
+                "دوربین پارکینگ PTZ",
+                "192.168.20.13",
+                "20",
+                Some(FovConfig {
+                    enabled: true,
+                    angle_deg: 140.0,
+                    range_meters: 30.0,
+                    heading_deg: -15.0,
+                    color_rgba: [22, 139, 255, 48],
+                }),
+            );
+            link(&mut doc, 0, nvr, sw, LinkMedia::Utp, "1G", "20", Some(2.0));
+            link(&mut doc, 0, sw, c1, LinkMedia::Utp, "PoE", "20", Some(28.0));
+            link(&mut doc, 0, sw, c2, LinkMedia::Utp, "PoE", "20", Some(16.0));
+            link(
+                &mut doc,
+                0,
+                sw,
+                c3,
+                LinkMedia::Utp,
+                "PoE+",
+                "20",
+                Some(42.0),
+            );
+        }
+        "office_lan_vlan" => {
+            doc.title = "شبکه LAN اداری با VLAN".into();
+            doc.pages[0].name = "توپولوژی اداری / Office LAN".into();
+            let fw = place_stencil(
+                &mut doc,
+                0,
+                "firewall_ngfw",
+                60.0,
+                160.0,
+                "فایروال NGFW",
+                "10.0.0.1",
+                "1",
+                None,
+            );
+            let core = place_stencil(
+                &mut doc,
+                0,
+                "switch_48p_l3",
+                310.0,
+                160.0,
+                "سوئیچ مرکزی L3",
+                "10.0.0.2",
+                "10,20,30",
+                None,
+            );
+            let pc = place_stencil(
+                &mut doc,
+                0,
+                "endpoint_pc",
+                610.0,
+                70.0,
+                "سیستم مالی",
+                "10.0.10.15",
+                "10",
+                None,
+            );
+            let phone = place_stencil(
+                &mut doc,
+                0,
+                "endpoint_ip_phone",
+                610.0,
+                175.0,
+                "تلفن VoIP",
+                "10.0.20.15",
+                "20",
+                None,
+            );
+            let prn = place_stencil(
+                &mut doc,
+                0,
+                "endpoint_printer",
+                610.0,
+                280.0,
+                "پرینتر شبکه",
+                "10.0.30.10",
+                "30",
+                None,
+            );
+            link(
+                &mut doc,
+                0,
+                fw,
+                core,
+                LinkMedia::Fiber,
+                "10G Trunk",
+                "10,20,30",
+                Some(3.0),
+            );
+            link(
+                &mut doc,
+                0,
+                core,
+                pc,
+                LinkMedia::Utp,
+                "1G",
+                "10",
+                Some(20.0),
+            );
+            link(
+                &mut doc,
+                0,
+                core,
+                phone,
+                LinkMedia::Utp,
+                "PoE",
+                "20",
+                Some(22.0),
+            );
+            link(
+                &mut doc,
+                0,
+                core,
+                prn,
+                LinkMedia::Utp,
+                "1G",
+                "30",
+                Some(15.0),
+            );
+        }
+        "server_room_racks" => {
+            doc.title = "اتاق سرور با رک ۴۲U".into();
+            doc.pages[0].name = "رک اصلی / Rack A1".into();
+            let _rack = place_stencil(
+                &mut doc,
+                0,
+                "rack_42u",
+                80.0,
+                40.0,
+                "رک ۴۲U اتاق سرور",
+                "",
+                "",
+                None,
+            );
+            let odf = place_stencil(
+                &mut doc,
+                0,
+                "fiber_odf",
+                96.0,
+                74.0,
+                "ODF فیبر نوری",
+                "",
+                "",
+                None,
+            );
+            let pp = place_stencil(
+                &mut doc,
+                0,
+                "patch_panel_24",
+                96.0,
+                118.0,
+                "پچ پنل ۲۴ پورت",
+                "",
+                "",
+                None,
+            );
+            let sw = place_stencil(
+                &mut doc,
+                0,
+                "switch_48p_l3",
+                96.0,
+                164.0,
+                "سوئیچ مرکزی ۴۸ پورت",
+                "10.10.0.2",
+                "100",
+                None,
+            );
+            let srv = place_stencil(
+                &mut doc,
+                0,
+                "server_rack_2u",
+                96.0,
+                218.0,
+                "سرور مجازی‌سازی ESXi",
+                "10.10.0.10",
+                "100",
+                None,
+            );
+            let nas = place_stencil(
+                &mut doc,
+                0,
+                "storage_nas",
+                96.0,
+                290.0,
+                "ذخیره‌ساز NAS",
+                "10.10.0.20",
+                "100",
+                None,
+            );
+            let _ups = place_stencil(
+                &mut doc,
+                0,
+                "ups_2u",
+                96.0,
+                360.0,
+                "UPS آنلاین ۳KVA",
+                "10.10.0.250",
+                "100",
+                None,
+            );
+            link(
+                &mut doc,
+                0,
+                odf,
+                sw,
+                LinkMedia::Fiber,
+                "10G",
+                "100",
+                Some(1.0),
+            );
+            link(&mut doc, 0, pp, sw, LinkMedia::Utp, "1G", "100", Some(1.0));
+            link(
+                &mut doc,
+                0,
+                sw,
+                srv,
+                LinkMedia::Fiber,
+                "10G",
+                "100",
+                Some(2.0),
+            );
+            link(
+                &mut doc,
+                0,
+                sw,
+                nas,
+                LinkMedia::Fiber,
+                "10G",
+                "100",
+                Some(2.0),
+            );
+        }
+        "multifloor_wifi" => {
+            doc.title = "شبکه وایرلس چندطبقه".into();
+            doc.pages[0].name = "طبقه ۱ / Floor 1".into();
+            let wlc = place_stencil(
+                &mut doc,
+                0,
+                "wireless_controller",
+                70.0,
+                150.0,
+                "کنترلر وایرلس",
+                "10.20.0.2",
+                "50",
+                None,
+            );
+            let ap1 = place_stencil(
+                &mut doc,
+                0,
+                "ap_ceiling",
+                380.0,
+                90.0,
+                "اکسس‌پوینت سقفی ۱",
+                "10.20.0.11",
+                "50",
+                None,
+            );
+            let ap2 = place_stencil(
+                &mut doc,
+                0,
+                "ap_wall",
+                380.0,
+                220.0,
+                "اکسس‌پوینت دیواری ۲",
+                "10.20.0.12",
+                "50",
+                None,
+            );
+            link(
+                &mut doc,
+                0,
+                wlc,
+                ap1,
+                LinkMedia::Utp,
+                "2.5G PoE",
+                "50",
+                Some(25.0),
+            );
+            link(
+                &mut doc,
+                0,
+                wlc,
+                ap2,
+                LinkMedia::Utp,
+                "1G PoE",
+                "50",
+                Some(32.0),
+            );
+
+            let p2_id = doc.alloc_id();
+            doc.pages.push(Page::new(p2_id, "طبقه ۲ / Floor 2"));
+            let sw2 = place_stencil(
+                &mut doc,
+                1,
+                "switch_8p_poe",
+                70.0,
+                150.0,
+                "سوئیچ طبقه ۲",
+                "10.20.0.3",
+                "50",
+                None,
+            );
+            let ap3 = place_stencil(
+                &mut doc,
+                1,
+                "ap_ceiling",
+                380.0,
+                150.0,
+                "اکسس‌پوینت طبقه ۲",
+                "10.20.0.21",
+                "50",
+                None,
+            );
+            link(
+                &mut doc,
+                1,
+                sw2,
+                ap3,
+                LinkMedia::Utp,
+                "2.5G PoE",
+                "50",
+                Some(18.0),
+            );
+        }
+        _ => {}
+    }
+    doc
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_four_templates_build_valid_documents() {
+        let infos = list_templates();
+        assert_eq!(infos.len(), 4);
+        for info in infos {
+            let doc = create_from_template(info.id);
+            assert!(!doc.pages.is_empty());
+            assert!(!doc.pages[0].shapes.is_empty());
+        }
+        let wifi = create_from_template("multifloor_wifi");
+        assert_eq!(wifi.pages.len(), 2);
+    }
+}

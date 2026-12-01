@@ -11,6 +11,7 @@ pub mod model;
 pub mod rack;
 pub mod routing;
 pub mod stencil;
+pub mod templates;
 
 pub use command::{CommandHistory, DocumentCommand};
 pub use digits::{format_digits, DigitStyle};
@@ -26,3 +27,4 @@ pub use stencil::{
     EquipmentMeta, FovConfig, PortDef, PortDirection, PortKind, StencilCategory, StencilDef,
     VectorPrimitive,
 };
+pub use templates::{create_from_template, list_templates, TemplateInfo};

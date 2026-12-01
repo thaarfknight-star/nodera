@@ -1,7 +1,9 @@
 //! Nodera Tauri v2 backend: bridges `nodera-core` (stencils, rack snapping, routing),
 //! `nodera-io` (`.nodera`, MS-VSDX, SVG/PNG/PDF, BOM CSV/Excel), and `tauri-plugin-updater`.
 
-use nodera_core::{builtin_stencils, Document, StencilDef};
+use nodera_core::{
+    builtin_stencils, create_from_template, list_templates, Document, StencilDef, TemplateInfo,
+};
 use nodera_io::{
     build_bom, export_bom_csv, export_bom_xlsx, export_pdf, export_png, export_svg, export_vsdx,
     import_vsdx, load_nodera, save_nodera, BomRow, ExportOptions,
@@ -16,6 +18,16 @@ pub struct UpdateInfo {
     pub available_version: Option<String>,
     pub notes: Option<String>,
     pub error: Option<String>,
+}
+
+#[tauri::command]
+fn get_templates() -> Vec<TemplateInfo> {
+    list_templates()
+}
+
+#[tauri::command]
+fn load_template(template_id: String) -> Document {
+    create_from_template(&template_id)
 }
 
 #[tauri::command]
@@ -184,6 +196,8 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             get_builtin_stencils,
+            get_templates,
+            load_template,
             save_nodera_dialog,
             open_nodera_dialog,
             import_vsdx_dialog,
