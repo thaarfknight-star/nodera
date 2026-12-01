@@ -6,11 +6,8 @@
 //! - Simple Dark theme default (#050609 / #F4F7FB / Signal Blue #168BFF) + Light/Gradient toggle
 //! - Embedded Persian-capable font (Vazirmatn) + RTL/BiDi contextual shaping
 //! - Infinite canvas: smooth pan, cursor-centered zoom, grid, snap, rulers
-//! - Searchable Stencil Library (19" Racks, Switches with real numbered ports, Routers,
-//!   Firewalls, Patch Panels, UPS, CCTV Bullet/Dome/PTZ/Fisheye/NVR with vector FOV cones)
-//! - Level-of-Detail (LOD) vector stencil rendering, automatic 19" rack U-slot snapping
-//!   + Free-U / Watts calculation, and Smart Connectors (Straight / Orthogonal / Curved)
-//!   that auto-reroute when connected shapes move.
+//! - Searchable Stencil Library (19" Racks, Switches with real numbered ports, Routers, Firewalls, Patch Panels, UPS, CCTV Bullet/Dome/PTZ/Fisheye/NVR with vector FOV cones).
+//! - Level-of-Detail (LOD) vector stencil rendering, automatic 19" rack U-slot snapping, Free-U / Watts calculation, and Smart Connectors (Straight / Orthogonal / Curved) that auto-reroute when connected shapes move.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
