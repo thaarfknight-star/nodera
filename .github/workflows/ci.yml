@@ -1,0 +1,25 @@
+name: Nodera CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check-and-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - name: Build size-optimized release binary
+        run: cargo build --release --bin nodera
+      - name: Report binary size
+        shell: pwsh
+        run: |
+          $sizeMb = [math]::Round((Get-Item target/release/nodera.exe).Length / 1MB, 2)
+          Write-Host "nodera.exe release size: $sizeMb MB"

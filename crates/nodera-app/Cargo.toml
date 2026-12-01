@@ -1,0 +1,20 @@
+[package]
+name = "nodera-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "nodera"
+path = "src/main.rs"
+
+[dependencies]
+nodera-core = { path = "../nodera-core" }
+nodera-render = { path = "../nodera-render" }
+nodera-io = { path = "../nodera-io" }
+eframe = { workspace = true }
+egui = { workspace = true }
+rfd = { workspace = true }
+
+[target.'cfg(windows)'.build-dependencies]
+winres = "0.1"

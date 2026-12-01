@@ -1,0 +1,101 @@
+//! Native `.nodera` document container: ZIP archive containing deflate-compressed
+//! `manifest.json` + `document.json`, written atomically via a temporary file.
+
+use std::fs::File;
+use std::io::{Read, Write};
+use std::path::Path;
+
+use nodera_core::Document;
+use serde::{Deserialize, Serialize};
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
+
+pub const FORMAT_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NoderaManifest {
+    pub app: String,
+    pub format_version: u32,
+    pub page_count: usize,
+    pub title: String,
+}
+
+/// Save `doc` atomically to a `.nodera` ZIP container.
+pub fn save_nodera(path: &Path, doc: &Document) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("create dir: {e}"))?;
+        }
+    }
+    let tmp_path = path.with_extension("nodera.tmp");
+    let file = File::create(&tmp_path).map_err(|e| format!("create tmp: {e}"))?;
+    let mut zip = ZipWriter::new(file);
+    let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+
+    let manifest = NoderaManifest {
+        app: "Nodera".to_string(),
+        format_version: FORMAT_VERSION,
+        page_count: doc.pages.len(),
+        title: doc.title.clone(),
+    };
+    let manifest_bytes =
+        serde_json::to_vec_pretty(&manifest).map_err(|e| format!("serialize manifest: {e}"))?;
+    zip.start_file("manifest.json", opts)
+        .map_err(|e| format!("zip manifest: {e}"))?;
+    zip.write_all(&manifest_bytes)
+        .map_err(|e| format!("write manifest: {e}"))?;
+
+    let doc_bytes = serde_json::to_vec(doc).map_err(|e| format!("serialize document: {e}"))?;
+    zip.start_file("document.json", opts)
+        .map_err(|e| format!("zip document: {e}"))?;
+    zip.write_all(&doc_bytes)
+        .map_err(|e| format!("write document: {e}"))?;
+
+    zip.finish().map_err(|e| format!("finish zip: {e}"))?;
+    std::fs::rename(&tmp_path, path).map_err(|e| format!("atomic rename: {e}"))?;
+    Ok(())
+}
+
+/// Load a `Document` from a `.nodera` ZIP container.
+pub fn load_nodera(path: &Path) -> Result<Document, String> {
+    let file = File::open(path).map_err(|e| format!("open file: {e}"))?;
+    let mut archive = ZipArchive::new(file).map_err(|e| format!("read zip: {e}"))?;
+    let mut doc_entry = archive
+        .by_name("document.json")
+        .map_err(|e| format!("missing document.json: {e}"))?;
+    let mut json = String::new();
+    doc_entry
+        .read_to_string(&mut json)
+        .map_err(|e| format!("read document.json: {e}"))?;
+    serde_json::from_str::<Document>(&json).map_err(|e| format!("parse document: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nodera_core::{Rect, Shape, ShapeKind};
+
+    #[test]
+    fn nodera_zip_round_trip() {
+        let mut doc = Document::default();
+        doc.title = "نقشه شبکه اتاق سرور".to_string();
+        let id = doc.alloc_id();
+        let mut s = Shape::new_basic(
+            id,
+            ShapeKind::RoundedRect,
+            Rect::new(20.0, 40.0, 160.0, 90.0),
+            1,
+        );
+        s.text = "سوئیچ مرکزی ۴۸ پورت".to_string();
+        doc.active_page_mut().shapes.push(s);
+
+        let tmp = std::env::temp_dir().join("nodera_test_roundtrip.nodera");
+        save_nodera(&tmp, &doc).expect("save .nodera");
+        let loaded = load_nodera(&tmp).expect("load .nodera");
+        let _ = std::fs::remove_file(&tmp);
+
+        assert_eq!(loaded.title, doc.title);
+        assert_eq!(loaded.active_page().shapes.len(), 1);
+        assert_eq!(loaded.active_page().shapes[0].text, "سوئیچ مرکزی ۴۸ پورت");
+    }
+}

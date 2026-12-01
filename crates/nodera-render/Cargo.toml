@@ -1,0 +1,11 @@
+[package]
+name = "nodera-render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+nodera-core = { path = "../nodera-core" }
+serde = { workspace = true }
+unicode-bidi = { workspace = true }
+rustybuzz = { workspace = true }

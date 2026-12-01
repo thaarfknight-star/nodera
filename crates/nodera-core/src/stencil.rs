@@ -1,0 +1,173 @@
+//! Data-driven Stencil & Port model for Nodera's vector equipment library.
+//!
+//! All built-in and user-created stencils are described purely as data
+//! (JSON/RON compressed with deflate/zstd inside the binary, zero raster images).
+//! Common hardware sub-parts (RJ45 port, SFP slot, LED indicator, rack ear/screw,
+//! camera lens) are composed from reusable `VectorPrimitive` entries.
+
+use serde::{Deserialize, Serialize};
+
+use crate::geometry::Size;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StencilCategory {
+    RackInfrastructure,
+    ActiveNetwork,
+    CctvSecurity,
+    AccessControl,
+    ServerStorage,
+    Endpoints,
+    BasicShapes,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PortKind {
+    Rj45,
+    Rj45Poe,
+    Sfp,
+    Fiber,
+    Bnc,
+    Power,
+    Serial,
+    Wireless,
+    Generic,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PortDirection {
+    Top,
+    Bottom,
+    Left,
+    Right,
+    Any,
+}
+
+/// Real connection point on a stencil (e.g. a 24-port switch defines 24 `PortDef`s).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PortDef {
+    pub id: String,
+    pub label: String,
+    /// Normalized `(0..1, 0..1)` position within the shape's bounding box.
+    pub nx: f32,
+    pub ny: f32,
+    pub direction: PortDirection,
+    pub kind: PortKind,
+}
+
+/// Shared vector primitives (LOD-aware: `min_zoom` hides fine ports/LEDs when zoomed out).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum VectorPrimitive {
+    Rect {
+        nx: f32,
+        ny: f32,
+        nw: f32,
+        nh: f32,
+        radius: f32,
+        fill_token: Option<String>,
+        stroke_token: Option<String>,
+        min_zoom: f32,
+    },
+    Circle {
+        ncx: f32,
+        ncy: f32,
+        nr: f32,
+        fill_token: Option<String>,
+        stroke_token: Option<String>,
+        min_zoom: f32,
+    },
+    Line {
+        nx1: f32,
+        ny1: f32,
+        nx2: f32,
+        ny2: f32,
+        stroke_token: String,
+        width: f32,
+        min_zoom: f32,
+    },
+    /// Reusable hardware sub-primitives for ultra-compact stencil definitions
+    PortRow {
+        nx: f32,
+        ny: f32,
+        nw: f32,
+        nh: f32,
+        count: u16,
+        kind: PortKind,
+        min_zoom: f32,
+    },
+    LedDot {
+        ncx: f32,
+        ncy: f32,
+        min_zoom: f32,
+    },
+    RackScrew {
+        ncx: f32,
+        ncy: f32,
+        min_zoom: f32,
+    },
+    CameraLens {
+        ncx: f32,
+        ncy: f32,
+        nr: f32,
+        min_zoom: f32,
+    },
+}
+
+/// Adjustable vector Field-of-View cone for CCTV cameras.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FovConfig {
+    pub enabled: bool,
+    /// Horizontal FOV angle in degrees (e.g. 90°, 110°, 360° for Fisheye).
+    pub angle_deg: f32,
+    /// Detection range in meters.
+    pub range_meters: f32,
+    /// Heading angle in degrees (0° = right / east).
+    pub heading_deg: f32,
+    /// RGBA hex tint (e.g. "#00E5E538").
+    pub color_rgba: [u8; 4],
+}
+
+impl Default for FovConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            angle_deg: 90.0,
+            range_meters: 15.0,
+            heading_deg: 0.0,
+            color_rgba: [0, 229, 229, 52],
+        }
+    }
+}
+
+/// Editable engineering metadata attached to any equipment shape (used for BOM export).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct EquipmentMeta {
+    pub display_name: String,
+    pub ip_address: String,
+    pub mac_address: String,
+    pub model: String,
+    pub brand: String,
+    pub serial_number: String,
+    pub location: String,
+    pub vlan: String,
+    pub active: bool,
+    pub rack_u_height: Option<u8>,
+    pub power_watts: Option<u16>,
+    pub notes: String,
+}
+
+/// Complete data-driven stencil definition.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StencilDef {
+    pub id: String,
+    pub name_en: String,
+    pub name_fa: String,
+    pub category: StencilCategory,
+    pub keywords: Vec<String>,
+    pub default_size: Size,
+    pub rack_units: Option<u8>,
+    pub default_watts: Option<u16>,
+    pub supports_fov: bool,
+    pub primitives: Vec<VectorPrimitive>,
+    pub ports: Vec<PortDef>,
+}

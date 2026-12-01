@@ -1,0 +1,34 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/nodera-core",
+    "crates/nodera-render",
+    "crates/nodera-io",
+    "crates/nodera-app",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+authors = ["Taha Arefi"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/thaarfknight-star/nodera"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+unicode-bidi = "0.3"
+rustybuzz = "0.18"
+tiny-skia = "0.11"
+eframe = { version = "0.29", default-features = false, features = ["default_fonts", "glow", "persistence"] }
+egui = "0.29"
+rfd = "0.15"
+
+# Mandatory size optimization profile (< 10 MB binary target)
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
