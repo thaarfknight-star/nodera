@@ -664,7 +664,7 @@ impl NoderaApp {
             while x < rect.max.x {
                 painter.line_segment(
                     [Pos2::new(x, rect.min.y), Pos2::new(x, rect.max.y)],
-                    Stroke::new(1.0, rgba(tokens.grid_minor)),
+                    Stroke::new(1.0f32, rgba(tokens.grid_minor)),
                 );
                 x += step;
             }
@@ -672,7 +672,7 @@ impl NoderaApp {
             while y < rect.max.y {
                 painter.line_segment(
                     [Pos2::new(rect.min.x, y), Pos2::new(rect.max.x, y)],
-                    Stroke::new(1.0, rgba(tokens.grid_minor)),
+                    Stroke::new(1.0f32, rgba(tokens.grid_minor)),
                 );
                 y += step;
             }
@@ -973,13 +973,18 @@ impl NoderaApp {
                     Stroke::new((shape.style.stroke_width * cam.zoom).max(1.0), stroke_col);
                 match shape.kind {
                     ShapeKind::Rectangle | ShapeKind::Stencil => {
-                        painter.rect(sr, 2.0, fill, stroke)
+                        painter.rect(sr, 2.0, fill, stroke);
                     }
                     ShapeKind::RoundedRect => {
-                        painter.rect(sr, shape.style.corner_radius * cam.zoom, fill, stroke)
+                        painter.rect(sr, shape.style.corner_radius * cam.zoom, fill, stroke);
                     }
                     ShapeKind::Ellipse => {
-                        painter.circle(sr.center(), sr.width().min(sr.height()) * 0.5, fill, stroke)
+                        painter.circle(
+                            sr.center(),
+                            sr.width().min(sr.height()) * 0.5,
+                            fill,
+                            stroke,
+                        );
                     }
                     ShapeKind::Diamond => {
                         let pts = vec![
@@ -992,7 +997,7 @@ impl NoderaApp {
                     }
                     ShapeKind::Text => {
                         if is_sel {
-                            painter.rect_stroke(sr, 4.0, Stroke::new(1.0, stroke_col));
+                            painter.rect_stroke(sr, 4.0, Stroke::new(1.0f32, stroke_col));
                         }
                     }
                 }
@@ -1080,7 +1085,7 @@ fn paint_fov_cone(
     painter.add(egui::Shape::convex_polygon(
         pts,
         rgba(fov.color_rgba),
-        Stroke::new(1.0, rgba(BrandPalette::ELECTRIC_CYAN)),
+        Stroke::new(1.0f32, rgba(BrandPalette::ELECTRIC_CYAN)),
     ));
 }
 
@@ -1209,7 +1214,11 @@ fn paint_stencil_primitives(
                         Vec2::new((cell_w - 1.4).max(1.5), ph),
                     );
                     painter.rect_filled(pr, 1.0, Color32::from_rgb(10, 12, 18));
-                    painter.rect_stroke(pr, 1.0, Stroke::new(0.8, Color32::from_rgb(78, 92, 122)));
+                    painter.rect_stroke(
+                        pr,
+                        1.0,
+                        Stroke::new(0.8f32, Color32::from_rgb(78, 92, 122)),
+                    );
                 }
             }
             VectorPrimitive::LedDot { ncx, ncy, min_zoom } => {
@@ -1247,7 +1256,11 @@ fn paint_stencil_primitives(
                 let c = Pos2::new(sr.min.x + ncx * sr.width(), sr.min.y + ncy * sr.height());
                 let rad = nr * sr.width().min(sr.height());
                 painter.circle_filled(c, rad, Color32::from_rgb(8, 12, 20));
-                painter.circle_stroke(c, rad, Stroke::new(1.5, rgba(BrandPalette::ELECTRIC_CYAN)));
+                painter.circle_stroke(
+                    c,
+                    rad,
+                    Stroke::new(1.5f32, rgba(BrandPalette::ELECTRIC_CYAN)),
+                );
             }
         }
     }
