@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.0.1] - 2026-12-01
+
+### Dynamic UI & Automated Nexora-Style Windows Release Pipeline
+- **Animated Network Link Flow & Floating Glass Dock**: Added live animated packet-flow pulses along connectors (`Live Flow` toggle), glassmorphic floating Zoom/Fit/BOM dock, interactive live BOM Preview modal, and ambient radial glow in Gradient Dark mode.
+- **Nexora-Style CI & Release Pipeline**: Upgraded `.github/workflows/ci.yml` + `.github/scripts/publish.py` with `ci`, `prepare-tag`, `build-windows` (`tauri-apps/tauri-action@v0`), and `publish` (automatic GitHub Release + rolling `update-feed/latest.json` for `tauri-plugin-updater`).
+
 ## [1.0.0] - 2026-12-01
 
 ### Milestone 4 — Complete Equipment Library, Templates & Windows NSIS Installer

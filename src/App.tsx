@@ -284,6 +284,10 @@ export default function App() {
   const [connectFrom, setConnectFrom] = useState<number | null>(null);
   const [status, setStatus] = useState("آماده • Tauri v2 + Rust Core");
   const [exportBg, setExportBg] = useState<"dark" | "light" | "transparent">("dark");
+  const [liveFlow, setLiveFlow] = useState(true);
+  const [bomRows, setBomRows] = useState<
+    { equipment_type: string; model: string; brand: string; quantity: number; total_watts: number; total_rack_u: number }[] | null
+  >(null);
   const dragRef = useRef<{ id: number; startX: number; startY: number; origX: number; origY: number } | null>(null);
   const panRef = useRef<{ startX: number; startY: number; origPanX: number; origPanY: number } | null>(null);
 
@@ -611,7 +615,7 @@ export default function App() {
           <button className="nd-win-btn" onClick={() => win.toggleMaximize()}>
             □
           </button>
-          <button className="nd-win-btn" onClick={() => win.close()}>
+          <button className="nd-win-btn close" onClick={() => win.close()}>
             ✕
           </button>
         </div>
@@ -839,7 +843,18 @@ export default function App() {
                       strokeWidth={c.width}
                       strokeLinecap="round"
                       strokeLinejoin="round"
+                      opacity={0.85}
                     />
+                    {liveFlow && (
+                      <polyline
+                        points={pts}
+                        fill="none"
+                        stroke="#00E5E5"
+                        strokeWidth={Math.max(1.5, c.width * 0.8)}
+                        strokeLinecap="round"
+                        className="nd-link-flow"
+                      />
+                    )}
                     {lbl && (
                       <text x={mx} y={(y1 + y2) / 2 - 8} textAnchor="middle" fill="var(--nd-muted)" fontSize="11">
                         {lbl}
@@ -923,6 +938,69 @@ export default function App() {
               })}
             </g>
           </svg>
+          <div className="nd-floating-dock">
+            <button
+              className="nd-btn"
+              onClick={() =>
+                setDoc({
+                  ...doc,
+                  pages: doc.pages.map((p, i) =>
+                    i === doc.active_page_index
+                      ? { ...p, camera: { ...p.camera, zoom: Math.max(0.25, p.camera.zoom / 1.15) } }
+                      : p,
+                  ),
+                })
+              }
+            >
+              −
+            </button>
+            <button
+              className="nd-btn"
+              onClick={() =>
+                setDoc({
+                  ...doc,
+                  pages: doc.pages.map((p, i) =>
+                    i === doc.active_page_index ? { ...p, camera: { pan_x: 60, pan_y: 40, zoom: 1 } } : p,
+                  ),
+                })
+              }
+            >
+              {toPersianDigits(`${Math.round(page.camera.zoom * 100)}%`, persianDigits)}
+            </button>
+            <button
+              className="nd-btn"
+              onClick={() =>
+                setDoc({
+                  ...doc,
+                  pages: doc.pages.map((p, i) =>
+                    i === doc.active_page_index
+                      ? { ...p, camera: { ...p.camera, zoom: Math.min(4.0, p.camera.zoom * 1.15) } }
+                      : p,
+                  ),
+                })
+              }
+            >
+              +
+            </button>
+            <button
+              className={`nd-chip ${liveFlow ? "active" : ""}`}
+              onClick={() => setLiveFlow((v) => !v)}
+            >
+              {liveFlow ? "⚡ Flow ON" : "Flow OFF"}
+            </button>
+            <button
+              className="nd-btn primary"
+              onClick={() =>
+                invoke<
+                  { equipment_type: string; model: string; brand: string; quantity: number; total_watts: number; total_rack_u: number }[]
+                >("get_bom_preview", { doc })
+                  .then(setBomRows)
+                  .catch((e) => setStatus(String(e)))
+              }
+            >
+              BOM Table
+            </button>
+          </div>
         </main>
 
         {/* Right Properties Inspector */}
@@ -1114,6 +1192,41 @@ export default function App() {
           {toPersianDigits(`${Math.round(page.camera.zoom * 100)}%`, persianDigits)} • {status}
         </div>
       </footer>
+
+      {bomRows && (
+        <div className="nd-modal-backdrop" onClick={() => setBomRows(null)}>
+          <div className="nd-modal" onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <strong>Bill of Materials (BOM) — لیست تجهیزات نقشه</strong>
+              <button className="nd-btn" onClick={() => setBomRows(null)}>✕</button>
+            </div>
+            <div style={{ overflowY: "auto" }}>
+              <table className="nd-bom-table">
+                <thead>
+                  <tr>
+                    <th>Equipment</th>
+                    <th>Model</th>
+                    <th>Qty</th>
+                    <th>Watts</th>
+                    <th>Rack U</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {bomRows.map((r, i) => (
+                    <tr key={i}>
+                      <td>{r.equipment_type}</td>
+                      <td>{r.model || "—"}</td>
+                      <td>{toPersianDigits(String(r.quantity), persianDigits)}</td>
+                      <td>{toPersianDigits(`${r.total_watts}W`, persianDigits)}</td>
+                      <td>{toPersianDigits(`${r.total_rack_u}U`, persianDigits)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

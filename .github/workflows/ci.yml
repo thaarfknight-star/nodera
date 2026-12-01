@@ -1,46 +1,126 @@
-name: Nodera CI & Windows Release
+name: CI & Release
 
+# Matches Nexora's CI & Release pipeline: CI on every push/PR,
+# automatic versioned tag + Windows NSIS build + GitHub Release + rolling update-feed on main.
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+    tags:
+      - "v*"
   pull_request:
+    branches:
+      - main
+  workflow_dispatch:
 
 jobs:
-  check-and-test:
+  ci:
     runs-on: windows-latest
+
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
-      - name: Install & Build Frontend
-        run: |
-          npm install
-          npx tsc --noEmit
-          npm run build
+          node-version: 24
+
+      - name: Install frontend dependencies
+        run: npm install
+
+      - name: Type-check & Build frontend
+        run: npm run build
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - run: cargo fmt --all -- --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
-      - name: Build size-optimized release binary
-        run: cargo build --release --bin nodera
-      - name: Report binary size & crate breakdown
-        shell: pwsh
-        run: |
-          $exe = Get-Item target/release/nodera.exe
-          $sizeMb = [math]::Round($exe.Length / 1MB, 2)
-          Write-Host "nodera.exe release size: $sizeMb MB ($($exe.Length) bytes)"
-          $ico = (Get-Item assets/brand/nodera.ico).Length
-          Write-Host "brand nodera.ico size: $([math]::Round($ico / 1KB, 1)) KB"
-      - name: Build Windows NSIS Installer (.nodera file association)
-        working-directory: crates/nodera-app
-        run: npx @tauri-apps/cli@2 build --bundles nsis
-      - name: Upload Windows Installer Artifact
-        uses: actions/upload-artifact@v4
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run Cargo tests
+        run: cargo test --workspace
+
+  prepare-tag:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+
+    steps:
+      - uses: actions/checkout@v4
         with:
-          name: nodera-windows-nsis-v1.0.0
-          path: |
-            target/release/nodera.exe
-            target/release/bundle/nsis/*.exe
+          fetch-depth: 0
+
+      - name: Prepare version tag
+        id: tag
+        run: |
+          VERSION=$(python3 -c 'import json; print(json.load(open("crates/nodera-app/tauri.conf.json"))["version"])')
+          TAG="v${VERSION}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          if git rev-parse "$TAG" >/dev/null 2>&1; then
+            if [ "$(git rev-parse "${TAG}^{commit}" 2>/dev/null)" = "$(git rev-parse HEAD)" ]; then
+              echo "Tag $TAG already exists on HEAD"
+            else
+              echo "::error::Tag $TAG already exists on a different commit; bump version instead of moving tags."
+              exit 1
+            fi
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "$TAG" -m "Release $TAG"
+            git push origin "$TAG"
+          fi
+
+  build-windows:
+    if: github.event_name != 'pull_request'
+    needs: [ci, prepare-tag]
+    runs-on: windows-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare-tag.outputs.tag }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install frontend dependencies
+        run: npm install
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: crates/nodera-app
+          tagName: ${{ needs.prepare-tag.outputs.tag }}
+          releaseName: "Nodera v__VERSION__"
+          releaseDraft: true
+          prerelease: false
+
+  publish:
+    if: github.event_name != 'pull_request'
+    needs: [prepare-tag, build-windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Publish release & update feed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare-tag.outputs.tag }}
+        run: python3 .github/scripts/publish.py

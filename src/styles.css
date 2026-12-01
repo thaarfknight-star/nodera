@@ -6,9 +6,9 @@
   --nd-gradient: linear-gradient(135deg, #d946ef 0%, #8b5cf6 48%, #00e5e5 100%);
   --nd-accent: #168bff;
   --nd-bg-app: #050609;
-  --nd-bg-canvas: #080a10;
-  --nd-bg-panel: #0d1018;
-  --nd-bg-elevated: #141926;
+  --nd-bg-canvas: #070910;
+  --nd-bg-panel: rgba(13, 16, 24, 0.94);
+  --nd-bg-elevated: rgba(22, 27, 42, 0.88);
   --nd-border: rgba(148, 163, 184, 0.16);
   --nd-text: #f4f7fb;
   --nd-muted: #98a2b8;
@@ -20,8 +20,8 @@
 :root[data-theme-mode="light"] {
   --nd-bg-app: #f4f7fb;
   --nd-bg-canvas: #f8fafd;
-  --nd-bg-panel: #ffffff;
-  --nd-bg-elevated: #eef2f9;
+  --nd-bg-panel: rgba(255, 255, 255, 0.96);
+  --nd-bg-elevated: rgba(238, 242, 249, 0.92);
   --nd-border: rgba(15, 23, 42, 0.12);
   --nd-text: #050609;
   --nd-muted: #5a657b;
@@ -29,7 +29,7 @@
 }
 
 :root[data-theme-style="gradient"] {
-  --nd-glow: 0 0 18px rgba(139, 92, 246, 0.35);
+  --nd-glow: 0 0 20px rgba(139, 92, 246, 0.36);
 }
 
 * {
@@ -51,18 +51,25 @@ html, body, #root {
   flex-direction: column;
   width: 100%;
   height: 100%;
+  position: relative;
 }
 
 /* Custom Branded Desktop Title Bar */
 .nd-titlebar {
-  height: 42px;
+  height: 44px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 0 12px;
   background: var(--nd-bg-panel);
   border-bottom: 1px solid var(--nd-border);
+  backdrop-filter: blur(14px);
   gap: 10px;
+  z-index: 10;
+}
+
+:root[data-theme-style="gradient"] .nd-titlebar {
+  border-bottom: 1px solid rgba(139, 92, 246, 0.32);
 }
 
 .nd-brand {
@@ -75,8 +82,8 @@ html, body, #root {
 .nd-brand-name {
   font-family: "Exo 2", "Segoe UI", sans-serif;
   font-weight: 700;
-  font-size: 14px;
-  letter-spacing: 1.4px;
+  font-size: 14.5px;
+  letter-spacing: 1.5px;
 }
 
 .nd-brand-tagline {
@@ -92,17 +99,24 @@ html, body, #root {
   gap: 5px;
   flex-wrap: nowrap;
   overflow-x: auto;
+  scrollbar-width: none;
 }
 
 .nd-btn {
   border: 1px solid var(--nd-border);
   background: var(--nd-bg-elevated);
   color: var(--nd-text);
-  border-radius: 7px;
-  padding: 4px 9px;
+  border-radius: 8px;
+  padding: 4px 10px;
   font-size: 11.5px;
+  font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
+  transition: border-color 160ms ease, background 160ms ease, transform 120ms ease;
+}
+
+.nd-btn:active {
+  transform: scale(0.97);
 }
 
 .nd-btn.primary {
@@ -122,13 +136,24 @@ html, body, #root {
 }
 
 .nd-win-btn {
-  width: 28px;
+  width: 30px;
   height: 26px;
   border: none;
   border-radius: 6px;
   background: transparent;
   color: var(--nd-muted);
   cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.nd-win-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--nd-text);
+}
+
+.nd-win-btn.close:hover {
+  background: #ef4444;
+  color: #ffffff;
 }
 
 /* Main Workspace */
@@ -136,21 +161,23 @@ html, body, #root {
   flex: 1;
   display: flex;
   min-height: 0;
+  position: relative;
 }
 
 .nd-sidebar {
-  width: 248px;
+  width: 256px;
   background: var(--nd-bg-panel);
   border-right: 1px solid var(--nd-border);
-  padding: 10px;
+  padding: 12px 10px;
   display: flex;
   flex-direction: column;
   gap: 10px;
   overflow-y: auto;
+  scrollbar-width: thin;
 }
 
 .nd-inspector {
-  width: 260px;
+  width: 268px;
   background: var(--nd-bg-panel);
   border-left: 1px solid var(--nd-border);
   padding: 12px;
@@ -158,14 +185,16 @@ html, body, #root {
   flex-direction: column;
   gap: 10px;
   overflow-y: auto;
+  scrollbar-width: thin;
 }
 
 .nd-section-title {
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 700;
   color: var(--nd-muted);
   text-transform: uppercase;
-  letter-spacing: 0.6px;
+  letter-spacing: 0.7px;
+  margin-top: 2px;
 }
 
 :root[data-theme-style="gradient"] .nd-section-title {
@@ -176,14 +205,20 @@ html, body, #root {
 
 .nd-input {
   width: 100%;
-  padding: 6px 8px;
-  border-radius: 7px;
+  padding: 6px 9px;
+  border-radius: 8px;
   border: 1px solid var(--nd-border);
   background: var(--nd-bg-elevated);
   color: var(--nd-text);
   font-size: 12px;
   font-family: inherit;
   user-select: text;
+  outline: none;
+  transition: border-color 150ms ease;
+}
+
+.nd-input:focus {
+  border-color: var(--nd-accent);
 }
 
 .nd-chip-row {
@@ -197,9 +232,10 @@ html, body, #root {
   background: var(--nd-bg-elevated);
   color: var(--nd-text);
   border-radius: 999px;
-  padding: 3px 9px;
+  padding: 4px 10px;
   font-size: 11px;
   cursor: pointer;
+  transition: border-color 150ms ease, background 150ms ease;
 }
 
 .nd-chip.active {
@@ -217,14 +253,19 @@ html, body, #root {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 7px 9px;
-  border-radius: 8px;
+  padding: 7px 10px;
+  border-radius: 9px;
   border: 1px solid var(--nd-border);
   background: var(--nd-bg-elevated);
   color: var(--nd-text);
   font-size: 12px;
   cursor: pointer;
   text-align: left;
+  transition: border-color 150ms ease, transform 120ms ease;
+}
+
+.nd-stencil-card:hover {
+  border-color: rgba(0, 229, 229, 0.45);
 }
 
 .nd-stencil-card.active {
@@ -232,6 +273,7 @@ html, body, #root {
   box-shadow: var(--nd-glow);
 }
 
+/* Dynamic Canvas Stage */
 .nd-canvas-wrap {
   flex: 1;
   position: relative;
@@ -239,8 +281,88 @@ html, body, #root {
   overflow: hidden;
 }
 
+:root[data-theme-style="gradient"][data-theme-mode="dark"] .nd-canvas-wrap {
+  background:
+    radial-gradient(circle at 18% 20%, rgba(139, 92, 246, 0.14), transparent 44%),
+    radial-gradient(circle at 82% 78%, rgba(0, 229, 229, 0.10), transparent 46%),
+    var(--nd-bg-canvas);
+}
+
+/* Animated packet pulse along active network connectors */
+@keyframes nd-flow-dash {
+  to {
+    stroke-dashoffset: -28;
+  }
+}
+
+.nd-link-flow {
+  stroke-dasharray: 6 8;
+  animation: nd-flow-dash 0.9s linear infinite;
+}
+
+/* Floating Glassmorphic Zoom & Quick Actions Dock */
+.nd-floating-dock {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: var(--nd-bg-panel);
+  border: 1px solid var(--nd-border);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  z-index: 6;
+}
+
+/* Live BOM Preview Modal */
+.nd-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(5, 6, 9, 0.72);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 50;
+}
+
+.nd-modal {
+  width: 680px;
+  max-width: 92vw;
+  max-height: 78vh;
+  background: var(--nd-bg-panel);
+  border: 1px solid rgba(139, 92, 246, 0.38);
+  border-radius: 16px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+}
+
+.nd-bom-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.nd-bom-table th,
+.nd-bom-table td {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--nd-border);
+  text-align: left;
+}
+
+.nd-bom-table th {
+  color: var(--nd-muted);
+  font-weight: 600;
+}
+
 .nd-statusbar {
-  height: 30px;
+  height: 32px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -266,8 +388,8 @@ html, body, #root {
 }
 
 .nd-accent-dot {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
   border: 2px solid transparent;
   cursor: pointer;
@@ -275,4 +397,10 @@ html, body, #root {
 
 .nd-accent-dot.active {
   border-color: var(--nd-text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nd-link-flow {
+    animation: none;
+  }
 }
