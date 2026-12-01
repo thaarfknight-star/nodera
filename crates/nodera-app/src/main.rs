@@ -1,14 +1,16 @@
-//! Nodera Desktop Application (`nodera.exe`) — Milestone 1
+//! Nodera Desktop Application (`nodera.exe`) — Milestone 1 + Milestone 2
 //!
 //! Includes:
 //! - Frameless branded Desktop Title Bar (`NODERA | Think. Connect. Visualize.`)
-//! - Short (< 0.8 s) branded splash screen with corrected isometric N vector symbol
+//! - Short (< 0.75 s) branded splash screen with corrected isometric N vector symbol
 //! - Simple Dark theme default (#050609 / #F4F7FB / Signal Blue #168BFF) + Light/Gradient toggle
 //! - Embedded Persian-capable font (Vazirmatn) + RTL/BiDi contextual shaping
-//! - Infinite canvas: smooth pan, cursor-centered zoom, grid, snap, rulers, guides
-//! - Basic shapes (Rectangle, Rounded Rect, Ellipse, Diamond, Text), multi-select,
-//!   drag-to-move, resize handle, inline properties inspector, unlimited Undo/Redo,
-//!   multi-page tabs, native `.nodera` Save/Open, and About dialog.
+//! - Infinite canvas: smooth pan, cursor-centered zoom, grid, snap, rulers
+//! - Searchable Stencil Library (19" Racks, Switches with real numbered ports, Routers,
+//!   Firewalls, Patch Panels, UPS, CCTV Bullet/Dome/PTZ/Fisheye/NVR with vector FOV cones)
+//! - Level-of-Detail (LOD) vector stencil rendering, automatic 19" rack U-slot snapping
+//!   + Free-U / Watts calculation, and Smart Connectors (Straight / Orthogonal / Curved)
+//!   that auto-reroute when connected shapes move.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -20,19 +22,23 @@ use eframe::egui::{
     Stroke, Vec2, ViewportCommand,
 };
 use nodera_core::{
-    format_digits, CommandHistory, DigitStyle, Document, DocumentCommand, Page, Point, Rect, Shape,
-    ShapeId, ShapeKind,
+    find_stencil, format_connector_label, format_digits, media_style, route_connector,
+    search_stencils, snap_unit_to_rack, summarize_rack, CommandHistory, Connector,
+    ConnectorEndpoint, ConnectorKind, DigitStyle, Document, DocumentCommand, FovConfig, LinkMedia,
+    Page, Point, Rect, Shape, ShapeId, ShapeKind, StencilCategory, VectorPrimitive,
 };
 use nodera_render::{
     brand_gradient_at, nodera_symbol_strokes, shape_persian_for_display, BrandPalette, ThemeConfig,
     ThemeMode, ThemeStyle, ThemeTokens,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum ActiveTool {
     Select,
     Pan,
-    Place(ShapeKind),
+    PlaceBasic(ShapeKind),
+    PlaceStencil(String),
+    Connect(ConnectorKind, LinkMedia),
 }
 
 struct NoderaApp {
@@ -42,6 +48,9 @@ struct NoderaApp {
     digit_style: DigitStyle,
     tool: ActiveTool,
     selected: Vec<ShapeId>,
+    pending_connect_from: Option<ConnectorEndpoint>,
+    stencil_search: String,
+    stencil_category: Option<StencilCategory>,
     current_file: Option<PathBuf>,
     status_msg: String,
     show_about: bool,
@@ -49,7 +58,6 @@ struct NoderaApp {
     // Interactive drag state
     drag_start_world: Option<Point>,
     drag_accum: (f32, f32),
-    resizing_id: Option<(ShapeId, Rect)>,
     edit_text_buf: String,
     last_selected_for_text: Option<ShapeId>,
 }
@@ -58,16 +66,60 @@ impl NoderaApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         install_fonts(&cc.egui_ctx);
         let mut doc = Document::default();
-        // Seed one clean welcome diagram node so the user sees Persian RTL + brand immediately
-        let id = doc.alloc_id();
-        let mut welcome = Shape::new_basic(
-            id,
-            ShapeKind::RoundedRect,
-            Rect::new(140.0, 120.0, 240.0, 90.0),
+
+        // Seed a clean mini network+CCTV example (Switch + Bullet Camera + Smart Orthogonal Link)
+        let sw_id = doc.alloc_id();
+        let mut sw = Shape::new_basic(
+            sw_id,
+            ShapeKind::Stencil,
+            Rect::new(100.0, 140.0, 220.0, 44.0),
             1,
         );
-        welcome.text = "سوئیچ مرکزی اتاق سرور\nCore Switch 48P".to_string();
-        doc.active_page_mut().shapes.push(welcome);
+        sw.stencil_id = Some("switch_24p_poe".into());
+        sw.text = "سوئیچ ۲۴ پورت PoE".into();
+        sw.meta.rack_u_height = Some(1);
+        sw.meta.power_watts = Some(180);
+        sw.meta.ip_address = "192.168.10.2".into();
+
+        let cam_id = doc.alloc_id();
+        let mut cam = Shape::new_basic(
+            cam_id,
+            ShapeKind::Stencil,
+            Rect::new(450.0, 136.0, 72.0, 44.0),
+            1,
+        );
+        cam.stencil_id = Some("cam_bullet".into());
+        cam.text = "دوربین ورودی ۱".into();
+        cam.meta.power_watts = Some(12);
+        cam.meta.ip_address = "192.168.10.21".into();
+        cam.fov = Some(FovConfig::default());
+
+        let conn_id = doc.alloc_id();
+        let (utp_col, _) = media_style(LinkMedia::Utp);
+        let conn = Connector {
+            id: conn_id,
+            kind: ConnectorKind::Orthogonal,
+            media: LinkMedia::Utp,
+            from: ConnectorEndpoint {
+                shape_id: sw_id,
+                port_id: "P1".into(),
+            },
+            to: ConnectorEndpoint {
+                shape_id: cam_id,
+                port_id: "eth_poe".into(),
+            },
+            label: String::new(),
+            speed_label: "1G PoE".into(),
+            vlan: "20".into(),
+            length_meters: Some(18.0),
+            color: utp_col,
+            width: 2.0,
+        };
+
+        let page = doc.active_page_mut();
+        page.shapes.push(sw);
+        page.shapes.push(cam);
+        page.connectors.push(conn);
 
         Self {
             doc,
@@ -75,16 +127,18 @@ impl NoderaApp {
             theme_cfg: ThemeConfig::default(), // Default: Simple Dark + Signal Blue
             digit_style: DigitStyle::Persian,
             tool: ActiveTool::Select,
-            selected: vec![id],
+            selected: vec![cam_id],
+            pending_connect_from: None,
+            stencil_search: String::new(),
+            stencil_category: None,
             current_file: None,
-            status_msg: "آماده — Ready (Milestone 1)".to_string(),
+            status_msg: "آماده — Ready (Milestone 2)".to_string(),
             show_about: false,
             started_at: Instant::now(),
             drag_start_world: None,
             drag_accum: (0.0, 0.0),
-            resizing_id: None,
-            edit_text_buf: "سوئیچ مرکزی اتاق سرور\nCore Switch 48P".to_string(),
-            last_selected_for_text: Some(id),
+            edit_text_buf: "دوربین ورودی ۱".to_string(),
+            last_selected_for_text: Some(cam_id),
         }
     }
 
@@ -142,6 +196,9 @@ impl NoderaApp {
                     ThemeStyle::Simple => ThemeStyle::Gradient,
                     ThemeStyle::Gradient => ThemeStyle::Simple,
                 };
+            } else if i.key_pressed(egui::Key::Escape) {
+                self.tool = ActiveTool::Select;
+                self.pending_connect_from = None;
             } else if i.key_pressed(egui::Key::Delete) && !self.selected.is_empty() {
                 let page_index = self.doc.active_page_index;
                 let removed: Vec<(usize, Shape)> = self
@@ -174,9 +231,8 @@ impl eframe::App for NoderaApp {
         apply_egui_visuals(ctx, &tokens);
         self.handle_shortcuts(ctx);
 
-        // Short (< 0.75s) branded splash overlay matching Brand Sheet
-        let elapsed = self.started_at.elapsed().as_secs_f32();
-        if elapsed < 0.75 {
+        // Short (< 0.75s) branded splash overlay
+        if self.started_at.elapsed().as_secs_f32() < 0.75 {
             egui::CentralPanel::default()
                 .frame(egui::Frame::none().fill(rgba(BrandPalette::NEAR_BLACK)))
                 .show(ctx, |ui| {
@@ -205,7 +261,7 @@ impl eframe::App for NoderaApp {
             return;
         }
 
-        // 1. Custom Branded Desktop Title Bar (matches Brand Sheet mockup)
+        // 1. Custom Branded Desktop Title Bar
         egui::TopBottomPanel::top("nodera_titlebar")
             .exact_height(40.0)
             .frame(
@@ -229,7 +285,6 @@ impl eframe::App for NoderaApp {
                 }
 
                 ui.horizontal_centered(|ui| {
-                    // Brand symbol (>= 24px rule)
                     let (sym_rect, _) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::hover());
                     paint_nodera_symbol(
                         ui.painter(),
@@ -251,7 +306,7 @@ impl eframe::App for NoderaApp {
                             .color(rgba(tokens.text_muted)),
                     );
 
-                    ui.add_space(16.0);
+                    ui.add_space(14.0);
                     if ui.button("Open").clicked() {
                         self.open_document();
                     }
@@ -300,7 +355,6 @@ impl eframe::App for NoderaApp {
                         self.show_about = true;
                     }
 
-                    // Right-aligned window controls: —  □  ✕
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.button("✕").clicked() {
                             ctx.send_viewport_cmd(ViewportCommand::Close);
@@ -340,7 +394,7 @@ impl eframe::App for NoderaApp {
                         let prev = self.doc.active_page_index;
                         self.history.execute(
                             DocumentCommand::AddPage {
-                                page: Page::new(pid, format!("صفحه {n} / Page {n}")),
+                                page: Box::new(Page::new(pid, format!("صفحه {n} / Page {n}"))),
                                 previous_active: prev,
                             },
                             &mut self.doc,
@@ -357,45 +411,124 @@ impl eframe::App for NoderaApp {
                 });
             });
 
-        // 3. Left Tools & Basic Shapes Sidebar
+        // 3. Left Tools & Searchable Stencil Library Sidebar
         egui::SidePanel::left("nodera_tools")
-            .exact_width(185.0)
+            .exact_width(225.0)
             .frame(
                 egui::Frame::none()
                     .fill(rgba(tokens.bg_panel))
                     .inner_margin(egui::Margin::same(10.0)),
             )
             .show(ctx, |ui| {
-                ui.heading(shape_persian_for_display("ابزارها"));
-                ui.add_space(6.0);
-                for (lbl, t) in [
-                    ("Select (V)", ActiveTool::Select),
-                    ("Pan (Space)", ActiveTool::Pan),
-                    ("Rectangle", ActiveTool::Place(ShapeKind::Rectangle)),
-                    ("Rounded Rect", ActiveTool::Place(ShapeKind::RoundedRect)),
-                    ("Ellipse", ActiveTool::Place(ShapeKind::Ellipse)),
-                    ("Diamond", ActiveTool::Place(ShapeKind::Diamond)),
-                    ("Text (RTL/LTR)", ActiveTool::Place(ShapeKind::Text)),
-                ] {
-                    if ui.selectable_label(self.tool == t, lbl).clicked() {
-                        self.tool = t;
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    ui.heading(shape_persian_for_display("ابزارها و کانکتورها"));
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .selectable_label(self.tool == ActiveTool::Select, "Select")
+                            .clicked()
+                        {
+                            self.tool = ActiveTool::Select;
+                            self.pending_connect_from = None;
+                        }
+                        if ui
+                            .selectable_label(self.tool == ActiveTool::Pan, "Pan")
+                            .clicked()
+                        {
+                            self.tool = ActiveTool::Pan;
+                        }
+                        let is_conn = matches!(self.tool, ActiveTool::Connect(_, _));
+                        if ui.selectable_label(is_conn, "Connect UTP").clicked() {
+                            self.tool =
+                                ActiveTool::Connect(ConnectorKind::Orthogonal, LinkMedia::Utp);
+                            self.pending_connect_from = None;
+                            self.status_msg = "Click source shape, then target shape".into();
+                        }
+                        if ui
+                            .selectable_label(
+                                self.tool
+                                    == ActiveTool::Connect(ConnectorKind::Curved, LinkMedia::Fiber),
+                                "Fiber",
+                            )
+                            .clicked()
+                        {
+                            self.tool =
+                                ActiveTool::Connect(ConnectorKind::Curved, LinkMedia::Fiber);
+                            self.pending_connect_from = None;
+                        }
+                    });
+
+                    ui.separator();
+                    ui.heading(shape_persian_for_display("کتابخانه تجهیزات"));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.stencil_search)
+                            .hint_text("Search (سوئیچ / Rack / Camera)"),
+                    );
+                    ui.horizontal_wrapped(|ui| {
+                        ui.selectable_value(&mut self.stencil_category, None, "All");
+                        ui.selectable_value(
+                            &mut self.stencil_category,
+                            Some(StencilCategory::RackInfrastructure),
+                            "Rack",
+                        );
+                        ui.selectable_value(
+                            &mut self.stencil_category,
+                            Some(StencilCategory::ActiveNetwork),
+                            "Net",
+                        );
+                        ui.selectable_value(
+                            &mut self.stencil_category,
+                            Some(StencilCategory::CctvSecurity),
+                            "CCTV",
+                        );
+                    });
+
+                    ui.add_space(4.0);
+                    for st in search_stencils(&self.stencil_search, self.stencil_category) {
+                        let active = self.tool == ActiveTool::PlaceStencil(st.id.clone());
+                        let label = format!(
+                            "{} ({})",
+                            st.name_en,
+                            shape_persian_for_display(&st.name_fa)
+                        );
+                        if ui.selectable_label(active, label).clicked() {
+                            self.tool = ActiveTool::PlaceStencil(st.id.clone());
+                        }
                     }
-                }
-                ui.separator();
-                ui.checkbox(&mut self.doc.grid.visible, "Grid");
-                ui.checkbox(&mut self.doc.grid.snap_enabled, "Snap to Grid");
-                ui.checkbox(&mut self.doc.grid.show_rulers, "Rulers");
-                ui.separator();
-                ui.label("Digits:");
-                ui.horizontal(|ui| {
-                    ui.selectable_value(&mut self.digit_style, DigitStyle::Persian, "۱۲۳");
-                    ui.selectable_value(&mut self.digit_style, DigitStyle::Latin, "123");
+
+                    ui.separator();
+                    ui.label("Basic Shapes:");
+                    ui.horizontal_wrapped(|ui| {
+                        for (lbl, k) in [
+                            ("Rect", ShapeKind::Rectangle),
+                            ("Rounded", ShapeKind::RoundedRect),
+                            ("Ellipse", ShapeKind::Ellipse),
+                            ("Diamond", ShapeKind::Diamond),
+                            ("Text", ShapeKind::Text),
+                        ] {
+                            if ui
+                                .selectable_label(self.tool == ActiveTool::PlaceBasic(k), lbl)
+                                .clicked()
+                            {
+                                self.tool = ActiveTool::PlaceBasic(k);
+                            }
+                        }
+                    });
+
+                    ui.separator();
+                    ui.checkbox(&mut self.doc.grid.visible, "Grid");
+                    ui.checkbox(&mut self.doc.grid.snap_enabled, "Snap to Grid");
+                    ui.checkbox(&mut self.doc.grid.show_rulers, "Rulers");
+                    ui.horizontal(|ui| {
+                        ui.label("Digits:");
+                        ui.selectable_value(&mut self.digit_style, DigitStyle::Persian, "۱۲۳");
+                        ui.selectable_value(&mut self.digit_style, DigitStyle::Latin, "123");
+                    });
                 });
             });
 
-        // 4. Right Properties Inspector
+        // 4. Right Properties Inspector (Text, Dimensions, Equipment Meta, & CCTV FOV)
         egui::SidePanel::right("nodera_props")
-            .exact_width(240.0)
+            .exact_width(250.0)
             .frame(
                 egui::Frame::none()
                     .fill(rgba(tokens.bg_panel))
@@ -412,9 +545,8 @@ impl eframe::App for NoderaApp {
                         self.last_selected_for_text = Some(sid);
                     }
                     if let Some(shape) = self.doc.active_page_mut().shape_mut(sid) {
-                        ui.label("Text (Unicode / فارسی):");
-                        let resp = ui.text_edit_multiline(&mut self.edit_text_buf);
-                        if resp.changed() {
+                        ui.label("Label (Unicode / فارسی):");
+                        if ui.text_edit_multiline(&mut self.edit_text_buf).changed() {
                             shape.text = self.edit_text_buf.clone();
                         }
                         ui.separator();
@@ -424,15 +556,8 @@ impl eframe::App for NoderaApp {
                             ui.label("H:");
                             ui.add(egui::DragValue::new(&mut shape.rect.h).range(24.0..=1200.0));
                         });
-                        ui.horizontal(|ui| {
-                            ui.label("Stroke:");
-                            ui.add(
-                                egui::DragValue::new(&mut shape.style.stroke_width)
-                                    .speed(0.1)
-                                    .range(0.5..=10.0),
-                            );
-                        });
                         ui.checkbox(&mut shape.style.shadow, "Drop Shadow");
+
                         ui.separator();
                         ui.label("Equipment Metadata:");
                         ui.horizontal(|ui| {
@@ -443,10 +568,31 @@ impl eframe::App for NoderaApp {
                             ui.label("VLAN:");
                             ui.text_edit_singleline(&mut shape.meta.vlan);
                         });
-                        ui.checkbox(&mut shape.meta.active, "Active (LED Green)");
+                        ui.horizontal(|ui| {
+                            ui.label("Model:");
+                            ui.text_edit_singleline(&mut shape.meta.model);
+                        });
+                        ui.checkbox(&mut shape.meta.active, "Status Active (Green LED)");
+
+                        if let Some(fov) = &mut shape.fov {
+                            ui.separator();
+                            ui.heading("CCTV FOV Cone");
+                            ui.checkbox(&mut fov.enabled, "Show FOV Cone");
+                            ui.add(
+                                egui::Slider::new(&mut fov.angle_deg, 15.0..=360.0).text("Angle °"),
+                            );
+                            ui.add(
+                                egui::Slider::new(&mut fov.range_meters, 3.0..=60.0)
+                                    .text("Range (m)"),
+                            );
+                            ui.add(
+                                egui::Slider::new(&mut fov.heading_deg, -180.0..=180.0)
+                                    .text("Heading °"),
+                            );
+                        }
                     }
                 } else {
-                    ui.label("Select a shape on the canvas.");
+                    ui.label("Select a shape or equipment on the canvas.");
                 }
             });
 
@@ -488,7 +634,7 @@ impl NoderaApp {
         let response = ui.allocate_rect(rect, Sense::click_and_drag());
         let painter = ui.painter_at(rect);
 
-        // Cursor-centered zoom with scroll wheel
+        // Cursor-centered zoom
         let scroll_y = ui.input(|i| i.raw_scroll_delta.y);
         if scroll_y.abs() > 0.1 && response.hovered() {
             if let Some(pos) = ui.input(|i| i.pointer.hover_pos()) {
@@ -500,7 +646,7 @@ impl NoderaApp {
             }
         }
 
-        // Pan with middle-drag or Pan tool
+        // Pan
         let pan_active = self.tool == ActiveTool::Pan
             || ui.input(|i| i.pointer.middle_down() || i.key_down(egui::Key::Space));
         if pan_active && response.dragged() {
@@ -510,13 +656,11 @@ impl NoderaApp {
             cam.pan_y += d.y;
         }
 
-        // Draw grid
+        // Grid
         let cam = self.doc.active_page().camera;
         if self.doc.grid.visible {
             let step = (self.doc.grid.spacing * cam.zoom).max(8.0);
-            let start_x = rect.min.x + (cam.pan_x.rem_euclid(step));
-            let start_y = rect.min.y + (cam.pan_y.rem_euclid(step));
-            let mut x = start_x;
+            let mut x = rect.min.x + cam.pan_x.rem_euclid(step);
             while x < rect.max.x {
                 painter.line_segment(
                     [Pos2::new(x, rect.min.y), Pos2::new(x, rect.max.y)],
@@ -524,7 +668,7 @@ impl NoderaApp {
                 );
                 x += step;
             }
-            let mut y = start_y;
+            let mut y = rect.min.y + cam.pan_y.rem_euclid(step);
             while y < rect.max.y {
                 painter.line_segment(
                     [Pos2::new(rect.min.x, y), Pos2::new(rect.max.x, y)],
@@ -534,15 +678,15 @@ impl NoderaApp {
             }
         }
 
-        // Place new shape on click
+        // Click handling: Place basic shape, Place stencil, Connect port-to-port, or Select
         if !pan_active && response.clicked() {
             if let Some(ptr) = response.interact_pointer_pos() {
                 let world_pt = self
                     .doc
                     .grid
                     .snap_point(cam.screen_to_world(Point::new(ptr.x, ptr.y), origin));
-                match self.tool {
-                    ActiveTool::Place(kind) => {
+                match self.tool.clone() {
+                    ActiveTool::PlaceBasic(kind) => {
                         let id = self.doc.alloc_id();
                         let shape = Shape::new_basic(
                             id,
@@ -552,14 +696,97 @@ impl NoderaApp {
                         );
                         let page_index = self.doc.active_page_index;
                         self.history.execute(
-                            DocumentCommand::AddShape { page_index, shape },
+                            DocumentCommand::AddShape {
+                                page_index,
+                                shape: Box::new(shape),
+                            },
                             &mut self.doc,
                         );
                         self.selected = vec![id];
                         self.tool = ActiveTool::Select;
                     }
+                    ActiveTool::PlaceStencil(st_id) => {
+                        if let Some(st) = find_stencil(&st_id) {
+                            let id = self.doc.alloc_id();
+                            let w = st.default_size.w;
+                            let h = st.default_size.h;
+                            let mut shape = Shape::new_basic(
+                                id,
+                                ShapeKind::Stencil,
+                                Rect::new(world_pt.x - w * 0.5, world_pt.y - h * 0.5, w, h),
+                                1,
+                            );
+                            shape.stencil_id = Some(st.id.clone());
+                            shape.text = st.name_fa.clone();
+                            shape.meta.rack_u_height = st.rack_units;
+                            shape.meta.power_watts = st.default_watts;
+                            if st.supports_fov {
+                                shape.fov = Some(FovConfig::default());
+                            }
+                            let page_index = self.doc.active_page_index;
+                            self.history.execute(
+                                DocumentCommand::AddShape {
+                                    page_index,
+                                    shape: Box::new(shape),
+                                },
+                                &mut self.doc,
+                            );
+                            self.selected = vec![id];
+                            self.tool = ActiveTool::Select;
+                        }
+                    }
+                    ActiveTool::Connect(ckind, media) => {
+                        let raw_world = cam.screen_to_world(Point::new(ptr.x, ptr.y), origin);
+                        if let Some(hit_id) = self.doc.active_page().hit_test(raw_world) {
+                            let port_id =
+                                pick_nearest_port(self.doc.active_page(), hit_id, raw_world);
+                            if let Some(from_ep) = self.pending_connect_from.take() {
+                                if from_ep.shape_id != hit_id {
+                                    let cid = self.doc.alloc_id();
+                                    let (col, _) = media_style(media);
+                                    let conn = Connector {
+                                        id: cid,
+                                        kind: ckind,
+                                        media,
+                                        from: from_ep,
+                                        to: ConnectorEndpoint {
+                                            shape_id: hit_id,
+                                            port_id,
+                                        },
+                                        label: String::new(),
+                                        speed_label: if media == LinkMedia::Fiber {
+                                            "10G".into()
+                                        } else {
+                                            "1G".into()
+                                        },
+                                        vlan: String::new(),
+                                        length_meters: None,
+                                        color: col,
+                                        width: 2.0,
+                                    };
+                                    let page_index = self.doc.active_page_index;
+                                    self.history.execute(
+                                        DocumentCommand::AddConnector {
+                                            page_index,
+                                            connector: Box::new(conn),
+                                        },
+                                        &mut self.doc,
+                                    );
+                                    self.status_msg = "Connected!".into();
+                                }
+                            } else {
+                                self.pending_connect_from = Some(ConnectorEndpoint {
+                                    shape_id: hit_id,
+                                    port_id: port_id.clone(),
+                                });
+                                self.status_msg =
+                                    format!("Source port {port_id} selected — click target");
+                            }
+                        }
+                    }
                     ActiveTool::Select => {
-                        let hit = self.doc.active_page().hit_test(world_pt);
+                        let raw_world = cam.screen_to_world(Point::new(ptr.x, ptr.y), origin);
+                        let hit = self.doc.active_page().hit_test(raw_world);
                         let shift = ui.input(|i| i.modifiers.shift);
                         if let Some(id) = hit {
                             if shift {
@@ -578,7 +805,7 @@ impl NoderaApp {
             }
         }
 
-        // Drag selected shapes with Undo/Redo command commit on release
+        // Drag selected shapes + auto-snap 1U/2U units into 19" racks on release
         if !pan_active && self.tool == ActiveTool::Select {
             if response.drag_started_by(egui::PointerButton::Primary) {
                 if let Some(ptr) = response.interact_pointer_pos() {
@@ -611,7 +838,6 @@ impl NoderaApp {
             {
                 let (adx, ady) = self.drag_accum;
                 if adx.abs() > 0.1 || ady.abs() > 0.1 {
-                    // Revert live offset then commit via CommandHistory for exact Undo/Redo
                     for s in &mut self.doc.active_page_mut().shapes {
                         if self.selected.contains(&s.id) {
                             s.rect.x -= adx;
@@ -628,57 +854,146 @@ impl NoderaApp {
                         },
                         &mut self.doc,
                     );
+                    // Snap single rack-mountable unit cleanly into any overlapping 19" rack
+                    if self.selected.len() == 1 {
+                        let moved_id = self.selected[0];
+                        let snap_target = {
+                            let page = self.doc.active_page();
+                            page.shape(moved_id).and_then(|unit| {
+                                let unit_u = unit.meta.rack_u_height?;
+                                if unit
+                                    .stencil_id
+                                    .as_deref()
+                                    .is_some_and(|s| s.starts_with("rack_"))
+                                {
+                                    return None;
+                                }
+                                page.shapes.iter().find_map(|cand| {
+                                    if cand.id != moved_id
+                                        && cand
+                                            .stencil_id
+                                            .as_deref()
+                                            .is_some_and(|s| s.starts_with("rack_"))
+                                        && cand.rect.contains(unit.rect.center())
+                                    {
+                                        let total_u = cand.meta.rack_u_height.unwrap_or(12);
+                                        Some(snap_unit_to_rack(
+                                            cand.rect, total_u, unit.rect, unit_u,
+                                        ))
+                                    } else {
+                                        None
+                                    }
+                                })
+                            })
+                        };
+                        if let Some((snapped_rect, u_num)) = snap_target {
+                            if let Some(u) = self.doc.active_page_mut().shape_mut(moved_id) {
+                                u.rect = snapped_rect;
+                                self.status_msg = format!("Snapped to U{u_num}");
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        // Paint shapes
+        // Paint CCTV FOV Cones behind shapes
         let cam = self.doc.active_page().camera;
         for shape in &self.doc.active_page().shapes {
+            if let Some(fov) = &shape.fov {
+                if fov.enabled {
+                    paint_fov_cone(&painter, shape, fov, cam, origin);
+                }
+            }
+        }
+
+        // Paint Smart Connectors (auto-routed from live shape/port positions)
+        let page = self.doc.active_page();
+        for conn in &page.connectors {
+            let world_pts = route_connector(conn, page, find_stencil);
+            if world_pts.len() >= 2 {
+                let screen_pts: Vec<Pos2> = world_pts
+                    .iter()
+                    .map(|p| {
+                        let sp = cam.world_to_screen(*p, origin);
+                        Pos2::new(sp.x, sp.y)
+                    })
+                    .collect();
+                painter.add(egui::Shape::line(
+                    screen_pts.clone(),
+                    Stroke::new((conn.width * cam.zoom).max(1.2), rgba(conn.color)),
+                ));
+                // Automatic midpoint link label (media / speed / VLAN / length)
+                let mid = screen_pts[screen_pts.len() / 2];
+                let lbl = format_digits(&format_connector_label(conn), self.digit_style);
+                painter.text(
+                    mid - Vec2::new(0.0, 10.0),
+                    egui::Align2::CENTER_CENTER,
+                    lbl,
+                    FontId::proportional((11.0 * cam.zoom).clamp(8.0, 16.0)),
+                    rgba(tokens.text_muted),
+                );
+            }
+        }
+
+        // Paint Shapes & LOD Stencils
+        for shape in &page.shapes {
             let p0 = cam.world_to_screen(Point::new(shape.rect.x, shape.rect.y), origin);
             let p1 =
                 cam.world_to_screen(Point::new(shape.rect.right(), shape.rect.bottom()), origin);
             let sr = EguiRect::from_min_max(Pos2::new(p0.x, p0.y), Pos2::new(p1.x, p1.y));
             let is_sel = self.selected.contains(&shape.id);
-            let fill = rgba(shape.style.fill);
             let stroke_col = if is_sel {
                 rgba(tokens.selection)
             } else {
                 rgba(shape.style.stroke)
             };
-            let stroke = Stroke::new((shape.style.stroke_width * cam.zoom).max(1.0), stroke_col);
 
-            if shape.style.shadow {
-                painter.rect_filled(
-                    sr.translate(Vec2::new(4.0, 5.0)),
-                    shape.style.corner_radius * cam.zoom,
-                    Color32::from_black_alpha(90),
-                );
-            }
-
-            match shape.kind {
-                ShapeKind::Rectangle | ShapeKind::Stencil => {
-                    painter.rect(sr, 2.0, fill, stroke);
+            if let Some(st_id) = shape.stencil_id.as_deref() {
+                if let Some(st) = find_stencil(st_id) {
+                    paint_stencil_primitives(&painter, sr, st, shape, cam.zoom, tokens, is_sel);
+                    if st_id.starts_with("rack_") {
+                        let summary = summarize_rack(shape, &page.shapes);
+                        let header = format!(
+                            "Free {}U / {}U  •  {}W",
+                            summary.free_u, summary.total_u, summary.total_watts
+                        );
+                        painter.text(
+                            Pos2::new(sr.center().x, sr.min.y + 11.0 * cam.zoom),
+                            egui::Align2::CENTER_CENTER,
+                            format_digits(&header, self.digit_style),
+                            FontId::proportional((10.5 * cam.zoom).clamp(7.0, 15.0)),
+                            rgba(BrandPalette::ELECTRIC_CYAN),
+                        );
+                    }
                 }
-                ShapeKind::RoundedRect => {
-                    painter.rect(sr, shape.style.corner_radius * cam.zoom, fill, stroke);
-                }
-                ShapeKind::Ellipse => {
-                    let r = sr.width().min(sr.height()) * 0.5;
-                    painter.circle(sr.center(), r, fill, stroke);
-                }
-                ShapeKind::Diamond => {
-                    let pts = vec![
-                        Pos2::new(sr.center().x, sr.min.y),
-                        Pos2::new(sr.max.x, sr.center().y),
-                        Pos2::new(sr.center().x, sr.max.y),
-                        Pos2::new(sr.min.x, sr.center().y),
-                    ];
-                    painter.add(egui::Shape::convex_polygon(pts, fill, stroke));
-                }
-                ShapeKind::Text => {
-                    if is_sel {
-                        painter.rect_stroke(sr, 4.0, Stroke::new(1.0, stroke_col));
+            } else {
+                let fill = rgba(shape.style.fill);
+                let stroke =
+                    Stroke::new((shape.style.stroke_width * cam.zoom).max(1.0), stroke_col);
+                match shape.kind {
+                    ShapeKind::Rectangle | ShapeKind::Stencil => {
+                        painter.rect(sr, 2.0, fill, stroke)
+                    }
+                    ShapeKind::RoundedRect => {
+                        painter.rect(sr, shape.style.corner_radius * cam.zoom, fill, stroke)
+                    }
+                    ShapeKind::Ellipse => {
+                        painter.circle(sr.center(), sr.width().min(sr.height()) * 0.5, fill, stroke)
+                    }
+                    ShapeKind::Diamond => {
+                        let pts = vec![
+                            Pos2::new(sr.center().x, sr.min.y),
+                            Pos2::new(sr.max.x, sr.center().y),
+                            Pos2::new(sr.center().x, sr.max.y),
+                            Pos2::new(sr.min.x, sr.center().y),
+                        ];
+                        painter.add(egui::Shape::convex_polygon(pts, fill, stroke));
+                    }
+                    ShapeKind::Text => {
+                        if is_sel {
+                            painter.rect_stroke(sr, 4.0, Stroke::new(1.0, stroke_col));
+                        }
                     }
                 }
             }
@@ -686,17 +1001,22 @@ impl NoderaApp {
             if !shape.text.is_empty() {
                 let with_digits = format_digits(&shape.text, self.digit_style);
                 let shaped = shape_persian_for_display(&with_digits);
+                let label_pos = if shape.stencil_id.is_some() {
+                    Pos2::new(sr.center().x, sr.max.y + 12.0 * cam.zoom)
+                } else {
+                    sr.center()
+                };
                 painter.text(
-                    sr.center(),
+                    label_pos,
                     egui::Align2::CENTER_CENTER,
                     shaped,
-                    FontId::proportional((shape.style.font_size * cam.zoom).clamp(8.0, 48.0)),
+                    FontId::proportional((shape.style.font_size * cam.zoom).clamp(8.0, 32.0)),
                     rgba(shape.style.text_color),
                 );
             }
         }
 
-        // Draw subtle top/left rulers
+        // Top/left rulers
         if self.doc.grid.show_rulers {
             let ruler_bg = rgba(tokens.bg_elevated);
             painter.rect_filled(
@@ -709,6 +1029,226 @@ impl NoderaApp {
                 0.0,
                 ruler_bg,
             );
+        }
+    }
+}
+
+fn pick_nearest_port(page: &Page, shape_id: ShapeId, world_pt: Point) -> String {
+    let Some(shape) = page.shape(shape_id) else {
+        return "right".into();
+    };
+    if let Some(st) = shape.stencil_id.as_deref().and_then(find_stencil) {
+        if let Some(best) = st.ports.iter().min_by(|a, b| {
+            let da = shape
+                .rect
+                .normalized_point(a.nx, a.ny)
+                .distance_to(world_pt);
+            let db = shape
+                .rect
+                .normalized_point(b.nx, b.ny)
+                .distance_to(world_pt);
+            da.total_cmp(&db)
+        }) {
+            return best.id.clone();
+        }
+    }
+    "right".into()
+}
+
+fn paint_fov_cone(
+    painter: &egui::Painter,
+    shape: &Shape,
+    fov: &FovConfig,
+    cam: nodera_core::Camera,
+    origin: Point,
+) {
+    let center_w = shape.rect.center();
+    let center_s = cam.world_to_screen(center_w, origin);
+    let radius = (fov.range_meters * 12.0 * cam.zoom).clamp(20.0, 900.0);
+    let half_rad = (fov.angle_deg.clamp(10.0, 360.0) * 0.5).to_radians();
+    let heading_rad = fov.heading_deg.to_radians();
+    let steps = 20;
+    let mut pts = Vec::with_capacity(steps + 2);
+    pts.push(Pos2::new(center_s.x, center_s.y));
+    for i in 0..=steps {
+        let a = heading_rad - half_rad + (i as f32 / steps as f32) * (half_rad * 2.0);
+        pts.push(Pos2::new(
+            center_s.x + a.cos() * radius,
+            center_s.y + a.sin() * radius,
+        ));
+    }
+    painter.add(egui::Shape::convex_polygon(
+        pts,
+        rgba(fov.color_rgba),
+        Stroke::new(1.0, rgba(BrandPalette::ELECTRIC_CYAN)),
+    ));
+}
+
+fn resolve_token(token: Option<&str>, tokens: &ThemeTokens, is_sel: bool) -> Color32 {
+    if is_sel && token == Some("accent") {
+        return rgba(tokens.selection);
+    }
+    match token {
+        Some("chassis") => Color32::from_rgb(20, 25, 38),
+        Some("rack_bg") => Color32::from_rgba_unmultiplied(12, 15, 24, 210),
+        Some("accent") => rgba(tokens.accent),
+        Some("cyan") => rgba(BrandPalette::ELECTRIC_CYAN),
+        Some("violet") => rgba(BrandPalette::DIGITAL_VIOLET),
+        Some("magenta") => rgba(BrandPalette::NEON_MAGENTA),
+        Some("border") => rgba(tokens.border_subtle),
+        _ => Color32::TRANSPARENT,
+    }
+}
+
+fn paint_stencil_primitives(
+    painter: &egui::Painter,
+    sr: EguiRect,
+    st: &nodera_core::StencilDef,
+    shape: &Shape,
+    zoom: f32,
+    tokens: &ThemeTokens,
+    is_sel: bool,
+) {
+    for prim in &st.primitives {
+        match prim {
+            VectorPrimitive::Rect {
+                nx,
+                ny,
+                nw,
+                nh,
+                radius,
+                fill_token,
+                stroke_token,
+                min_zoom,
+            } => {
+                if zoom < *min_zoom {
+                    continue;
+                }
+                let r = EguiRect::from_min_size(
+                    Pos2::new(sr.min.x + nx * sr.width(), sr.min.y + ny * sr.height()),
+                    Vec2::new(nw * sr.width(), nh * sr.height()),
+                );
+                let fill = resolve_token(fill_token.as_deref(), tokens, is_sel);
+                let stroke_c = if is_sel {
+                    rgba(tokens.selection)
+                } else {
+                    resolve_token(stroke_token.as_deref(), tokens, false)
+                };
+                painter.rect(
+                    r,
+                    radius * zoom,
+                    fill,
+                    Stroke::new((1.6 * zoom).max(1.0), stroke_c),
+                );
+            }
+            VectorPrimitive::Circle {
+                ncx,
+                ncy,
+                nr,
+                fill_token,
+                stroke_token,
+                min_zoom,
+            } => {
+                if zoom < *min_zoom {
+                    continue;
+                }
+                let c = Pos2::new(sr.min.x + ncx * sr.width(), sr.min.y + ncy * sr.height());
+                let rad = nr * sr.width().min(sr.height());
+                let fill = resolve_token(fill_token.as_deref(), tokens, is_sel);
+                let stroke_c = if is_sel {
+                    rgba(tokens.selection)
+                } else {
+                    resolve_token(stroke_token.as_deref(), tokens, false)
+                };
+                painter.circle(c, rad, fill, Stroke::new((1.6 * zoom).max(1.0), stroke_c));
+            }
+            VectorPrimitive::Line {
+                nx1,
+                ny1,
+                nx2,
+                ny2,
+                stroke_token,
+                width,
+                min_zoom,
+            } => {
+                if zoom < *min_zoom {
+                    continue;
+                }
+                painter.line_segment(
+                    [
+                        Pos2::new(sr.min.x + nx1 * sr.width(), sr.min.y + ny1 * sr.height()),
+                        Pos2::new(sr.min.x + nx2 * sr.width(), sr.min.y + ny2 * sr.height()),
+                    ],
+                    Stroke::new(
+                        (width * zoom).max(1.0),
+                        resolve_token(Some(stroke_token), tokens, false),
+                    ),
+                );
+            }
+            VectorPrimitive::PortRow {
+                nx,
+                ny,
+                nw,
+                nh,
+                count,
+                min_zoom,
+                ..
+            } => {
+                if zoom < *min_zoom {
+                    continue;
+                }
+                let cols = (*count).min(24) as f32;
+                let row_w = nw * sr.width();
+                let cell_w = (row_w / cols.max(1.0)).max(2.0);
+                let py = sr.min.y + ny * sr.height();
+                let ph = (nh * sr.height()).max(4.0);
+                for i in 0..(*count).min(24) {
+                    let px = sr.min.x + nx * sr.width() + i as f32 * cell_w + 0.6;
+                    let pr = EguiRect::from_min_size(
+                        Pos2::new(px, py),
+                        Vec2::new((cell_w - 1.4).max(1.5), ph),
+                    );
+                    painter.rect_filled(pr, 1.0, Color32::from_rgb(10, 12, 18));
+                    painter.rect_stroke(pr, 1.0, Stroke::new(0.8, Color32::from_rgb(78, 92, 122)));
+                }
+            }
+            VectorPrimitive::LedDot { ncx, ncy, min_zoom } => {
+                if zoom < *min_zoom {
+                    continue;
+                }
+                let c = Pos2::new(sr.min.x + ncx * sr.width(), sr.min.y + ncy * sr.height());
+                let col = if shape.meta.active {
+                    Color32::from_rgb(52, 211, 153)
+                } else {
+                    Color32::from_rgb(239, 68, 68)
+                };
+                painter.circle_filled(c, (3.2 * zoom).clamp(2.0, 6.0), col);
+            }
+            VectorPrimitive::RackScrew { ncx, ncy, min_zoom } => {
+                if zoom < *min_zoom {
+                    continue;
+                }
+                let c = Pos2::new(sr.min.x + ncx * sr.width(), sr.min.y + ncy * sr.height());
+                painter.circle_filled(
+                    c,
+                    (2.2 * zoom).clamp(1.2, 4.0),
+                    Color32::from_rgb(120, 132, 156),
+                );
+            }
+            VectorPrimitive::CameraLens {
+                ncx,
+                ncy,
+                nr,
+                min_zoom,
+            } => {
+                if zoom < *min_zoom {
+                    continue;
+                }
+                let c = Pos2::new(sr.min.x + ncx * sr.width(), sr.min.y + ncy * sr.height());
+                let rad = nr * sr.width().min(sr.height());
+                painter.circle_filled(c, rad, Color32::from_rgb(8, 12, 20));
+                painter.circle_stroke(c, rad, Stroke::new(1.5, rgba(BrandPalette::ELECTRIC_CYAN)));
+            }
         }
     }
 }
@@ -754,7 +1294,6 @@ fn apply_egui_visuals(ctx: &egui::Context, tokens: &ThemeTokens) {
     ctx.set_visuals(visuals);
 }
 
-/// Register embedded Vazirmatn / Persian font if present at runtime or bundled in `assets/fonts/`.
 fn install_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     let candidates = [

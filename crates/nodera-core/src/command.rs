@@ -1,13 +1,15 @@
 //! Unlimited Undo/Redo stack implemented via the Command pattern.
+//! Large variants are boxed to satisfy `clippy::large_enum_variant` and keep
+//! undo stack memory footprint minimal.
 
 use crate::geometry::Rect;
-use crate::model::{Document, Page, Shape, ShapeId, ShapeStyle};
+use crate::model::{Connector, ConnectorId, Document, Page, Shape, ShapeId, ShapeStyle};
 
 #[derive(Debug, Clone)]
 pub enum DocumentCommand {
     AddShape {
         page_index: usize,
-        shape: Shape,
+        shape: Box<Shape>,
     },
     RemoveShapes {
         page_index: usize,
@@ -34,11 +36,19 @@ pub enum DocumentCommand {
     UpdateStyle {
         page_index: usize,
         id: ShapeId,
-        old_style: ShapeStyle,
-        new_style: ShapeStyle,
+        old_style: Box<ShapeStyle>,
+        new_style: Box<ShapeStyle>,
+    },
+    AddConnector {
+        page_index: usize,
+        connector: Box<Connector>,
+    },
+    RemoveConnector {
+        page_index: usize,
+        connector: Box<Connector>,
     },
     AddPage {
-        page: Page,
+        page: Box<Page>,
         previous_active: usize,
     },
 }
@@ -48,7 +58,7 @@ impl DocumentCommand {
         match self {
             Self::AddShape { page_index, shape } => {
                 if let Some(p) = doc.pages.get_mut(*page_index) {
-                    p.shapes.push(shape.clone());
+                    p.shapes.push((**shape).clone());
                 }
             }
             Self::RemoveShapes {
@@ -114,11 +124,28 @@ impl DocumentCommand {
                     .get_mut(*page_index)
                     .and_then(|p| p.shape_mut(*id))
                 {
-                    s.style = new_style.clone();
+                    s.style = (**new_style).clone();
+                }
+            }
+            Self::AddConnector {
+                page_index,
+                connector,
+            } => {
+                if let Some(p) = doc.pages.get_mut(*page_index) {
+                    p.connectors.push((**connector).clone());
+                }
+            }
+            Self::RemoveConnector {
+                page_index,
+                connector,
+            } => {
+                let cid: ConnectorId = connector.id;
+                if let Some(p) = doc.pages.get_mut(*page_index) {
+                    p.connectors.retain(|c| c.id != cid);
                 }
             }
             Self::AddPage { page, .. } => {
-                doc.pages.push(page.clone());
+                doc.pages.push((**page).clone());
                 doc.active_page_index = doc.pages.len() - 1;
             }
         }
@@ -196,7 +223,23 @@ impl DocumentCommand {
                     .get_mut(*page_index)
                     .and_then(|p| p.shape_mut(*id))
                 {
-                    s.style = old_style.clone();
+                    s.style = (**old_style).clone();
+                }
+            }
+            Self::AddConnector {
+                page_index,
+                connector,
+            } => {
+                if let Some(p) = doc.pages.get_mut(*page_index) {
+                    p.connectors.retain(|c| c.id != connector.id);
+                }
+            }
+            Self::RemoveConnector {
+                page_index,
+                connector,
+            } => {
+                if let Some(p) = doc.pages.get_mut(*page_index) {
+                    p.connectors.push((**connector).clone());
                 }
             }
             Self::AddPage {
@@ -277,7 +320,7 @@ mod tests {
         hist.execute(
             DocumentCommand::AddShape {
                 page_index: 0,
-                shape,
+                shape: Box::new(shape),
             },
             &mut doc,
         );
