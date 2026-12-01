@@ -29,7 +29,7 @@ pub fn search_stencils(query: &str, category: Option<StencilCategory>) -> Vec<&'
     let q = query.trim().to_lowercase();
     builtin_stencils()
         .iter()
-        .filter(|s| category.map_or(true, |cat| s.category == cat))
+        .filter(|s| category.is_none_or(|cat| s.category == cat))
         .filter(|s| {
             if q.is_empty() {
                 return true;
