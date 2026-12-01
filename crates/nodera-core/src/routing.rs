@@ -40,9 +40,9 @@ fn dir_offset(p: Point, dir: PortDirection, stub: f32) -> Point {
 }
 
 /// Compute a world-space polyline for `connector` based on current shape positions.
-pub fn route_connector<F>(connector: &Connector, page: &Page, lookup_stencil: F) -> Vec<Point>
+pub fn route_connector<'a, F>(connector: &Connector, page: &Page, lookup_stencil: F) -> Vec<Point>
 where
-    F: Fn(&str) -> Option<&StencilDef>,
+    F: Fn(&str) -> Option<&'a StencilDef>,
 {
     let Some(from_shape) = page.shape(connector.from.shape_id) else {
         return Vec::new();
