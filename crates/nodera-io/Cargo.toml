@@ -12,3 +12,4 @@ serde_json = { workspace = true }
 zip = { workspace = true }
 quick-xml = "0.37"
 tiny-skia = { workspace = true }
+ab_glyph = { workspace = true }

@@ -5,6 +5,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -13,6 +14,7 @@ REPO = "thaarfknight-star/nodera"
 FEED_TAG = "update-feed"
 TAG = os.environ["TAG"]
 VERSION = TAG.lstrip("v")
+REQUIRE_SIGNATURE = os.environ.get("REQUIRE_UPDATER_SIGNATURE", "0") == "1"
 CHANGELOG = Path("CHANGELOG.md")
 FA_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٫", "0123456789.")
 
@@ -103,12 +105,25 @@ def build_fresh_feed(
         next((name for name in assets if name.endswith(".msi")), None),
     )
     if installer is None:
-        print("WARNING: no installer asset in the release; feed has no platforms")
-        return feed
+        print("ERROR: no installer asset found in release!", file=sys.stderr)
+        sys.exit(1)
     signature = ""
     sig_path = download_asset(tag, installer + ".sig", tmp)
     if sig_path is not None:
         signature = sig_path.read_text(encoding="utf-8").strip()
+    if not signature:
+        if REQUIRE_SIGNATURE:
+            print(
+                f"ERROR: updater signature ({installer}.sig) is missing or empty while "
+                "REQUIRE_UPDATER_SIGNATURE=1. Aborting publish.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        print(
+            f"WARNING: {installer}.sig is missing/empty (TAURI_SIGNING_PRIVATE_KEY not configured). "
+            "In-app auto-updates will remain disabled until a signing keypair is configured.",
+            file=sys.stderr,
+        )
     feed["platforms"]["windows-x86_64"] = {
         "signature": signature,
         "url": f"https://github.com/{REPO}/releases/download/{tag}/{installer}",
@@ -143,13 +158,23 @@ def main() -> None:
         if downloaded.returncode == 0 and latest_path.exists():
             feed = json.loads(latest_path.read_text(encoding="utf-8"))
             release_exists = True
+            if REQUIRE_SIGNATURE:
+                sig = (
+                    feed.get("platforms", {})
+                    .get("windows-x86_64", {})
+                    .get("signature", "")
+                    .strip()
+                )
+                if not sig:
+                    print("ERROR: latest.json has empty signature while REQUIRE_UPDATER_SIGNATURE=1.", file=sys.stderr)
+                    sys.exit(1)
         else:
             assets = release_asset_names(TAG)
             if assets is None:
-                feed = build_fresh_feed(VERSION, notes, [], TAG, tmp)
-            else:
-                release_exists = True
-                feed = build_fresh_feed(VERSION, notes, assets, TAG, tmp)
+                print(f"ERROR: release {TAG} not found.", file=sys.stderr)
+                sys.exit(1)
+            release_exists = True
+            feed = build_fresh_feed(VERSION, notes, assets, TAG, tmp)
 
         if notes:
             feed["notes"] = notes
@@ -193,7 +218,6 @@ def main() -> None:
             )
 
         if not release_exists:
-            print(f"No release {TAG} to publish; feed published on its own.")
             return
         edit_cmd = [
             "gh",

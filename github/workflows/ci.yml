@@ -20,12 +20,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Verify manifest version sync
+        run: python scripts/check_versions.py
+
       - uses: actions/setup-node@v4
         with:
           node-version: 24
 
       - name: Install frontend dependencies
         run: npm install
+
+      - name: Run frontend unit tests
+        run: npm test
 
       - name: Type-check & Build frontend
         run: npm run build
@@ -84,6 +90,8 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: write
+    outputs:
+      signed: ${{ steps.signing.outputs.signed }}
 
     steps:
       - uses: actions/checkout@v4
@@ -99,6 +107,21 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      - name: Detect updater signing key
+        id: signing
+        shell: pwsh
+        env:
+          SIGN_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:SIGN_KEY)) {
+            echo "signed=false" >> $env:GITHUB_OUTPUT
+            echo "args=--config tauri.unsigned.json" >> $env:GITHUB_OUTPUT
+            '{"bundle":{"createUpdaterArtifacts":false}}' | Out-File -Encoding ascii crates/nodera-app/tauri.unsigned.json
+          } else {
+            echo "signed=true" >> $env:GITHUB_OUTPUT
+            echo "args=" >> $env:GITHUB_OUTPUT
+          }
+
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -106,6 +129,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           projectPath: crates/nodera-app
+          args: ${{ steps.signing.outputs.args }}
           tagName: ${{ needs.prepare-tag.outputs.tag }}
           releaseName: "Nodera v__VERSION__"
           releaseDraft: true
@@ -125,4 +149,5 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.prepare-tag.outputs.tag }}
+          REQUIRE_UPDATER_SIGNATURE: ${{ needs.build-windows.outputs.signed == 'true' && '1' || '0' }}
         run: python3 .github/scripts/publish.py

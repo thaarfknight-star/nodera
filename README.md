@@ -146,3 +146,7 @@ Dual-licensed under **MIT** or **Apache-2.0**, at your option (`MIT OR Apache-2.
 <p align="center">
   <a href="https://github.com/thaarfknight-star/nodera/stargazers"><img src="docs/media/star-history.svg" alt="Nodera Star History" width="680"></a>
 </p>
+
+### Signed Auto-Updates (`tauri-plugin-updater`)
+
+Generate a Tauri updater keypair with `npx tauri signer generate -w ~/.tauri/nodera.key`, paste the generated public key into `crates/nodera-app/tauri.conf.json` (`plugins.updater.pubkey`), and add `TAURI_SIGNING_PRIVATE_KEY` (and optional `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`) to GitHub Actions Secrets.

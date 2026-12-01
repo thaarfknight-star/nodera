@@ -1,0 +1,244 @@
+export type ShapeKind = "Rectangle" | "RoundedRect" | "Ellipse" | "Diamond" | "Text" | "Stencil";
+export type ConnectorKind = "Straight" | "Orthogonal" | "Curved";
+export type LinkMedia = "Utp" | "Fiber" | "Serial" | "Wireless" | "Vpn" | "Power";
+export type PortDirection = "Top" | "Bottom" | "Left" | "Right" | "Any";
+export type PortKind =
+  | "Rj45"
+  | "Rj45Poe"
+  | "Sfp"
+  | "Fiber"
+  | "Bnc"
+  | "Power"
+  | "Serial"
+  | "Wireless"
+  | "Generic";
+
+export type StencilCategory =
+  | "RackInfrastructure"
+  | "ActiveNetwork"
+  | "CctvSecurity"
+  | "AccessControl"
+  | "ServerStorage"
+  | "Endpoints"
+  | "BasicShapes";
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface Camera {
+  pan: Point;
+  zoom: number;
+}
+
+export interface GridConfig {
+  visible: boolean;
+  snap: boolean;
+  step: number;
+  show_rulers: boolean;
+  show_guides: boolean;
+}
+
+export interface ShapeStyle {
+  fill: [number, number, number, number];
+  stroke: [number, number, number, number];
+  stroke_width: number;
+  corner_radius: number;
+  shadow: boolean;
+  text_color: [number, number, number, number];
+  font_size: number;
+  font_family: string;
+  use_theme_colors: boolean;
+}
+
+export interface EquipmentMeta {
+  display_name: string;
+  ip_address: string;
+  mac_address: string;
+  model: string;
+  brand: string;
+  serial_number: string;
+  location: string;
+  vlan: string;
+  active: boolean;
+  rack_u_height: number | null;
+  power_watts: number | null;
+  notes: string;
+}
+
+export interface FovConfig {
+  enabled: boolean;
+  angle_deg: number;
+  range_meters: number;
+  heading_deg: number;
+  color_rgba: [number, number, number, number];
+}
+
+export interface Shape {
+  id: number;
+  kind: ShapeKind;
+  stencil_id: string | null;
+  rect: Rect;
+  rotation_deg: number;
+  layer_id: number;
+  group_id: number | null;
+  text: string;
+  style: ShapeStyle;
+  meta: EquipmentMeta;
+  fov: FovConfig | null;
+}
+
+export interface ConnectorEndpoint {
+  shape_id: number;
+  port_id: string;
+}
+
+export interface Connector {
+  id: number;
+  kind: ConnectorKind;
+  media: LinkMedia;
+  from: ConnectorEndpoint;
+  to: ConnectorEndpoint;
+  label: string;
+  speed_label: string;
+  vlan: string;
+  length_meters: number | null;
+  color: [number, number, number, number];
+  width: number;
+}
+
+export interface Layer {
+  id: number;
+  name: string;
+  visible: boolean;
+  locked: boolean;
+}
+
+export interface Page {
+  id: number;
+  name: string;
+  layers: Layer[];
+  shapes: Shape[];
+  connectors: Connector[];
+  camera: Camera;
+}
+
+export interface DocumentModel {
+  schema_version: number;
+  title: string;
+  pages: Page[];
+  active_page_index: number;
+  grid: GridConfig;
+  next_id: number;
+}
+
+export interface PortDef {
+  id: string;
+  label: string;
+  nx: number;
+  ny: number;
+  direction: PortDirection;
+  kind: PortKind;
+}
+
+export type VectorPrimitive =
+  | {
+      op: "rect";
+      nx: number;
+      ny: number;
+      nw: number;
+      nh: number;
+      radius: number;
+      fill_token: string | null;
+      stroke_token: string | null;
+      min_zoom: number;
+    }
+  | {
+      op: "circle";
+      ncx: number;
+      ncy: number;
+      nr: number;
+      fill_token: string | null;
+      stroke_token: string | null;
+      min_zoom: number;
+    }
+  | {
+      op: "line";
+      nx1: number;
+      ny1: number;
+      nx2: number;
+      ny2: number;
+      stroke_token: string;
+      width: number;
+      min_zoom: number;
+    }
+  | {
+      op: "port_row";
+      nx: number;
+      ny: number;
+      nw: number;
+      nh: number;
+      count: number;
+      kind: PortKind;
+      min_zoom: number;
+    }
+  | { op: "led_dot"; ncx: number; ncy: number; min_zoom: number }
+  | { op: "rack_screw"; ncx: number; ncy: number; min_zoom: number }
+  | { op: "camera_lens"; ncx: number; ncy: number; nr: number; min_zoom: number };
+
+export interface StencilDef {
+  id: string;
+  name_en: string;
+  name_fa: string;
+  category: StencilCategory;
+  keywords: string[];
+  default_size: { w: number; h: number };
+  rack_units: number | null;
+  default_watts: number | null;
+  supports_fov: boolean;
+  primitives: VectorPrimitive[];
+  ports: PortDef[];
+}
+
+export interface TemplateInfo {
+  id: string;
+  name_en: string;
+  name_fa: string;
+  description: string;
+}
+
+export interface BomRow {
+  stencil_id: string;
+  display_name: string;
+  brand: string;
+  model: string;
+  location: string;
+  quantity: number;
+  unit_watts: number;
+  total_watts: number;
+  rack_u: number;
+  ips: string;
+}
+
+export interface UpdateInfo {
+  current_version: string;
+  update_available: boolean;
+  available_version: string | null;
+  notes: string | null;
+  error: string | null;
+}
+
+export interface RackSummary {
+  total_u: number;
+  used_u: number;
+  free_u: number;
+  total_watts: number;
+}

@@ -1,804 +1,1872 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import logoImg from "./assets/nodera-logo.png";
+import { StencilRenderer } from "./components/StencilRenderer";
+import {
+  alignShapes,
+  clampZoom,
+  computeFitCamera,
+  distributeShapes,
+  findNearestPort,
+  formatConnectorLabel,
+  formatDisplayDigits,
+  isRackCabinet,
+  mediaStyle,
+  positiveMod,
+  rectsIntersect,
+  routeConnectorLocal,
+  screenToWorld,
+  snapToGrid,
+  snapUnitToRackLocal,
+  summarizeRackLocal,
+  zoomAroundPoint,
+} from "./editor/geometry";
+import {
+  beginTransaction,
+  commitChange,
+  createHistory,
+  endTransaction,
+  redoHistory,
+  resetHistory,
+  undoHistory,
+} from "./editor/history";
+import type {
+  BomRow,
+  Connector,
+  ConnectorKind,
+  DocumentModel,
+  LinkMedia,
+  Page,
+  Point,
+  PortDef,
+  Rect,
+  Shape,
+  ShapeKind,
+  StencilCategory,
+  StencilDef,
+  TemplateInfo,
+  UpdateInfo,
+} from "./editor/types";
 
-interface Rect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
+type Tool = "select" | "pan" | "connect" | "rect" | "ellipse" | "diamond" | "text" | "stencil";
+type MenuKey = "file" | "edit" | "view" | "export" | "help" | null;
+type ResizeHandle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
 
-interface FovConfig {
-  enabled: boolean;
-  angle_deg: number;
-  range_meters: number;
-  heading_deg: number;
-  color_rgba: [number, number, number, number];
-}
+const RECENT_FILES_KEY = "nodera.recentFiles.v1";
 
-interface EquipmentMeta {
-  display_name: string;
-  ip_address: string;
-  mac_address: string;
-  model: string;
-  brand: string;
-  serial_number: string;
-  location: string;
-  vlan: string;
-  active: boolean;
-  rack_u_height: number | null;
-  power_watts: number | null;
-  notes: string;
-}
-
-interface ShapeStyle {
-  fill: [number, number, number, number];
-  stroke: [number, number, number, number];
-  stroke_width: number;
-  corner_radius: number;
-  shadow: boolean;
-  text_color: [number, number, number, number];
-  font_size: number;
-  font_family: string;
-  use_theme_colors: boolean;
-}
-
-interface Shape {
-  id: number;
-  kind: "Rectangle" | "RoundedRect" | "Ellipse" | "Diamond" | "Text" | "Stencil";
-  stencil_id: string | null;
-  rect: Rect;
-  rotation_deg: number;
-  layer_id: number;
-  group_id: number | null;
-  text: string;
-  style: ShapeStyle;
-  meta: EquipmentMeta;
-  fov: FovConfig | null;
-}
-
-interface Connector {
-  id: number;
-  kind: "Straight" | "Orthogonal" | "Curved";
-  media: "Utp" | "Fiber" | "Serial" | "Wireless" | "Vpn" | "Power";
-  from: { shape_id: number; port_id: string };
-  to: { shape_id: number; port_id: string };
-  label: string;
-  speed_label: string;
-  vlan: string;
-  length_meters: number | null;
-  color: [number, number, number, number];
-  width: number;
-}
-
-interface Page {
-  id: number;
-  name: string;
-  layers: { id: number; name: string; visible: boolean; locked: boolean }[];
-  shapes: Shape[];
-  connectors: Connector[];
-  camera: { pan_x: number; pan_y: number; zoom: number };
-}
-
-interface DocumentModel {
-  schema_version: number;
-  title: string;
-  pages: Page[];
-  active_page_index: number;
-  grid: {
-    visible: boolean;
-    snap_enabled: boolean;
-    spacing: number;
-    show_rulers: boolean;
-    show_guides: boolean;
-  };
-  next_id: number;
-}
-
-interface StencilDef {
-  id: string;
-  name_en: string;
-  name_fa: string;
-  category: string;
-  keywords: string[];
-  default_size: { w: number; h: number };
-  rack_units: number | null;
-  default_watts: number | null;
-  supports_fov: boolean;
-  ports: { id: string; label: string; nx: number; ny: number; direction: string; kind: string }[];
-}
-
-const BRAND_ACCENTS = ["#168BFF", "#00E5E5", "#8B5CF6", "#D946EF"];
-
-const DEFAULT_STYLE: ShapeStyle = {
-  fill: [18, 22, 34, 240],
-  stroke: [22, 139, 255, 255],
-  stroke_width: 1.8,
-  corner_radius: 10,
-  shadow: false,
-  text_color: [244, 247, 251, 255],
-  font_size: 13,
-  font_family: "Vazirmatn",
-  use_theme_colors: false,
-};
-
-function createInitialDoc(): DocumentModel {
+function createBlankDocument(): DocumentModel {
   return {
     schema_version: 1,
-    title: "Network & CCTV Plan",
-    active_page_index: 0,
-    next_id: 20,
-    grid: { visible: true, snap_enabled: true, spacing: 20, show_rulers: true, show_guides: true },
+    title: "Untitled Diagram",
     pages: [
       {
         id: 1,
-        name: "صفحه ۱ / Main",
+        name: "صفحه ۱ / Page 1",
         layers: [{ id: 1, name: "Layer 1", visible: true, locked: false }],
-        camera: { pan_x: 60, pan_y: 40, zoom: 1 },
-        shapes: [
-          {
-            id: 10,
-            kind: "Stencil",
-            stencil_id: "rack_12u",
-            rect: { x: 60, y: 60, w: 240, h: 280 },
-            rotation_deg: 0,
-            layer_id: 1,
-            group_id: null,
-            text: "رک اتاق سرور ۱۲U",
-            style: { ...DEFAULT_STYLE },
-            meta: {
-              display_name: "Main Rack",
-              ip_address: "",
-              mac_address: "",
-              model: "19\" 12U",
-              brand: "Nodera",
-              serial_number: "",
-              location: "Server Room",
-              vlan: "",
-              active: true,
-              rack_u_height: 12,
-              power_watts: 0,
-              notes: "",
-            },
-            fov: null,
-          },
-          {
-            id: 11,
-            kind: "Stencil",
-            stencil_id: "switch_24p_poe",
-            rect: { x: 76, y: 104, w: 208, h: 42 },
-            rotation_deg: 0,
-            layer_id: 1,
-            group_id: null,
-            text: "سوئیچ ۲۴ پورت PoE+",
-            style: { ...DEFAULT_STYLE },
-            meta: {
-              display_name: "SW-CORE-01",
-              ip_address: "192.168.10.2",
-              mac_address: "",
-              model: "SG350-24P",
-              brand: "Cisco",
-              serial_number: "",
-              location: "Server Room",
-              vlan: "10,20",
-              active: true,
-              rack_u_height: 1,
-              power_watts: 240,
-              notes: "",
-            },
-            fov: null,
-          },
-          {
-            id: 12,
-            kind: "Stencil",
-            stencil_id: "cam_bullet",
-            rect: { x: 470, y: 110, w: 74, h: 44 },
-            rotation_deg: 0,
-            layer_id: 1,
-            group_id: null,
-            text: "دوربین ورودی ۱",
-            style: { ...DEFAULT_STYLE },
-            meta: {
-              display_name: "CAM-01",
-              ip_address: "192.168.20.11",
-              mac_address: "",
-              model: "DS-2CD2043G2",
-              brand: "Hikvision",
-              serial_number: "",
-              location: "Main Gate",
-              vlan: "20",
-              active: true,
-              rack_u_height: null,
-              power_watts: 12,
-              notes: "",
-            },
-            fov: {
-              enabled: true,
-              angle_deg: 92,
-              range_meters: 18,
-              heading_deg: 15,
-              color_rgba: [0, 229, 229, 46],
-            },
-          },
-        ],
-        connectors: [
-          {
-            id: 15,
-            kind: "Orthogonal",
-            media: "Utp",
-            from: { shape_id: 11, port_id: "SFP1" },
-            to: { shape_id: 12, port_id: "eth_poe" },
-            label: "",
-            speed_label: "1G PoE",
-            vlan: "20",
-            length_meters: 24,
-            color: [22, 139, 255, 255],
-            width: 2,
-          },
-        ],
+        shapes: [],
+        connectors: [],
+        camera: { pan: { x: 40, y: 40 }, zoom: 1 },
       },
     ],
+    active_page_index: 0,
+    grid: { visible: true, snap: true, step: 20, show_rulers: true, show_guides: true },
+    next_id: 10,
   };
 }
 
-function toPersianDigits(s: string, enabled: boolean): string {
-  if (!enabled) return s;
-  const fa = ["۰", "۱", "۲", "۳", "۴", "۵", "۶", "۷", "۸", "۹"];
-  return s.replace(/\d/g, (d) => fa[Number(d)]);
-}
-
-function NoderaSymbol({ size = 24 }: { size?: number }) {
+function rgbaToHex(c: [number, number, number, number]): string {
   return (
-    <svg width={size} height={size} viewBox="0 0 100 100" fill="none">
-      <defs>
-        <linearGradient id="ndBrandGrad" x1="0" y1="1" x2="1" y2="0">
-          <stop offset="0%" stopColor="#D946EF" />
-          <stop offset="48%" stopColor="#8B5CF6" />
-          <stop offset="100%" stopColor="#00E5E5" />
-        </linearGradient>
-      </defs>
-      <g stroke="url(#ndBrandGrad)" strokeWidth="6.5" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M16 22 L64 40 L64 16" />
-        <path d="M16 88 L16 34 L74 56 L74 12" />
-        <path d="M27 82 L27 47 L84 69 L84 8" />
-        <path d="M38 76 L38 60 L84 79" />
-      </g>
-    </svg>
+    "#" +
+    [c[0], c[1], c[2]]
+      .map((v) => Math.max(0, Math.min(255, v)).toString(16).padStart(2, "0"))
+      .join("")
   );
 }
+
+function hexToRgba(hex: string, alpha = 255): [number, number, number, number] {
+  const clean = hex.replace("#", "");
+  if (clean.length !== 6) return [22, 139, 255, alpha];
+  return [
+    parseInt(clean.slice(0, 2), 16),
+    parseInt(clean.slice(2, 4), 16),
+    parseInt(clean.slice(4, 6), 16),
+    alpha,
+  ];
+}
+
+function loadRecentFiles(): string[] {
+  try {
+    const raw = localStorage.getItem(RECENT_FILES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string").slice(0, 8) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentFile(path: string, prev: string[]): string[] {
+  const next = [path, ...prev.filter((p) => p !== path)].slice(0, 8);
+  try {
+    localStorage.setItem(RECENT_FILES_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage errors
+  }
+  return next;
+}
+
+const CATEGORIES: { key: StencilCategory | "All"; labelFa: string; labelEn: string }[] = [
+  { key: "All", labelFa: "همه", labelEn: "All" },
+  { key: "RackInfrastructure", labelFa: "رک و زیرساخت", labelEn: "Rack" },
+  { key: "ActiveNetwork", labelFa: "شبکه اکتیو", labelEn: "Network" },
+  { key: "CctvSecurity", labelFa: "دوربین و امنیت", labelEn: "CCTV" },
+  { key: "AccessControl", labelFa: "کنترل تردد", labelEn: "Access" },
+  { key: "ServerStorage", labelFa: "سرور و استوریج", labelEn: "Server" },
+  { key: "Endpoints", labelFa: "تجهیزات کاربر", labelEn: "Endpoints" },
+];
 
 export default function App() {
-  const [doc, setDoc] = useState<DocumentModel>(createInitialDoc);
-  const [undoStack, setUndoStack] = useState<DocumentModel[]>([]);
-  const [redoStack, setRedoStack] = useState<DocumentModel[]>([]);
+  const [history, setHistory] = useState(() => createHistory<DocumentModel>(createBlankDocument()));
+  const doc = history.present;
+  const activePage: Page = doc.pages[Math.min(doc.active_page_index, doc.pages.length - 1)] ?? doc.pages[0];
+
   const [stencils, setStencils] = useState<StencilDef[]>([]);
-  const [themeStyle, setThemeStyle] = useState<"simple" | "gradient">("simple");
+  const [stencilsError, setStencilsError] = useState<string | null>(null);
+  const [templates, setTemplates] = useState<TemplateInfo[]>([]);
+  const [recentFiles, setRecentFiles] = useState<string[]>(() => loadRecentFiles());
+
+  const [currentFilePath, setCurrentFilePath] = useState<string | null>(null);
+  const [isDirty, setIsDirty] = useState(false);
+
+  const [lang, setLang] = useState<"fa" | "en">("fa");
   const [themeMode, setThemeMode] = useState<"dark" | "light">("dark");
-  const [accent, setAccent] = useState("#168BFF");
+  const [themeStyle, setThemeStyle] = useState<"gradient" | "simple">("gradient");
   const [persianDigits, setPersianDigits] = useState(true);
-  const [search, setSearch] = useState("");
-  const [catFilter, setCatFilter] = useState<string>("All");
-  const [tool, setTool] = useState<string>("select");
-  const [selectedId, setSelectedId] = useState<number | null>(12);
-  const [connectFrom, setConnectFrom] = useState<number | null>(null);
-  const [status, setStatus] = useState("آماده • Tauri v2 + Rust Core");
-  const [exportBg, setExportBg] = useState<"dark" | "light" | "transparent">("dark");
-  const [liveFlow, setLiveFlow] = useState(true);
-  const [bomRows, setBomRows] = useState<
-    { equipment_type: string; model: string; brand: string; quantity: number; total_watts: number; total_rack_u: number }[] | null
-  >(null);
-  const dragRef = useRef<{ id: number; startX: number; startY: number; origX: number; origY: number } | null>(null);
-  const panRef = useRef<{ startX: number; startY: number; origPanX: number; origPanY: number } | null>(null);
+  const [isMaximized, setIsMaximized] = useState(false);
 
-  const page = doc.pages[doc.active_page_index] ?? doc.pages[0];
+  const [tool, setTool] = useState<Tool>("select");
+  const [activeStencilId, setActiveStencilId] = useState<string | null>(null);
+  const [sidebarTab, setSidebarTab] = useState<"stencils" | "layers" | "templates">("stencils");
+  const [category, setCategory] = useState<StencilCategory | "All">("All");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [openMenu, setOpenMenu] = useState<MenuKey>(null);
 
-  useEffect(() => {
-    document.documentElement.setAttribute("data-theme-style", themeStyle);
-    document.documentElement.setAttribute("data-theme-mode", themeMode);
-    document.documentElement.style.setProperty("--nd-accent", accent);
-  }, [themeStyle, themeMode, accent]);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [selectedConnId, setSelectedConnId] = useState<number | null>(null);
+  const [clipboard, setClipboard] = useState<Shape[]>([]);
 
-  useEffect(() => {
-    invoke<StencilDef[]>("get_builtin_stencils")
-      .then(setStencils)
-      .catch(() => {});
+  const [connectKind, setConnectKind] = useState<ConnectorKind>("Orthogonal");
+  const [connectMedia, setConnectMedia] = useState<LinkMedia>("Utp");
+  const [pendingConnect, setPendingConnect] = useState<{ shapeId: number; portId: string } | null>(null);
+  const [hoveredPort, setHoveredPort] = useState<{ shapeId: number; portId: string } | null>(null);
+
+  const [rubberBand, setRubberBand] = useState<Rect | null>(null);
+  const [guideLines, setGuideLines] = useState<{ x?: number; y?: number }>({});
+  const [spacePressed, setSpacePressed] = useState(false);
+
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState<string>("");
+  const [bomRows, setBomRows] = useState<BomRow[] | null>(null);
+  const [updateModal, setUpdateModal] = useState<{
+    info: UpdateInfo | null;
+    checking: boolean;
+    installing: boolean;
+    installed: boolean;
+    error: string | null;
+  } | null>(null);
+
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const dragStateRef = useRef<{
+    kind: "none" | "pan" | "move" | "resize" | "rotate" | "rubber";
+    pointerId: number;
+    startScreen: Point;
+    startWorld: Point;
+    moved: boolean;
+    origPan: Point;
+    origRects: Map<number, Rect>;
+    resizeHandle?: ResizeHandle;
+    resizeShapeId?: number;
+    rotateShapeId?: number;
+    rotateCenter?: Point;
+  }>({
+    kind: "none",
+    pointerId: -1,
+    startScreen: { x: 0, y: 0 },
+    startWorld: { x: 0, y: 0 },
+    moved: false,
+    origPan: { x: 0, y: 0 },
+    origRects: new Map(),
+  });
+
+  const stencilMap = useMemo(() => {
+    const m = new Map<string, StencilDef>();
+    for (const s of stencils) m.set(s.id, s);
+    return m;
+  }, [stencils]);
+
+  const mutateDoc = useCallback((updater: (prev: DocumentModel) => DocumentModel, markDirty = true) => {
+    setHistory((h) => commitChange(h, updater(h.present)));
+    if (markDirty) setIsDirty(true);
   }, []);
 
-  const commitDoc = (next: DocumentModel) => {
-    setUndoStack((u) => [...u.slice(-49), doc]);
-    setRedoStack([]);
-    setDoc(next);
-  };
-
-  const undo = () => {
-    if (!undoStack.length) return;
-    const prev = undoStack[undoStack.length - 1];
-    setUndoStack((u) => u.slice(0, -1));
-    setRedoStack((r) => [...r, doc]);
-    setDoc(prev);
-  };
-
-  const redo = () => {
-    if (!redoStack.length) return;
-    const next = redoStack[redoStack.length - 1];
-    setRedoStack((r) => r.slice(0, -1));
-    setUndoStack((u) => [...u, doc]);
-    setDoc(next);
-  };
-
-  const selectedShape = useMemo(
-    () => page.shapes.find((s) => s.id === selectedId) ?? null,
-    [page.shapes, selectedId],
+  const mutateActivePage = useCallback(
+    (updater: (page: Page, doc: DocumentModel) => Page, markDirty = true) => {
+      mutateDoc((prev) => {
+        const idx = Math.min(prev.active_page_index, prev.pages.length - 1);
+        const pages = prev.pages.map((p, i) => (i === idx ? updater(p, prev) : p));
+        return { ...prev, pages };
+      }, markDirty);
+    },
+    [mutateDoc]
   );
 
-  const filteredStencils = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return stencils.filter((st) => {
-      if (catFilter !== "All" && st.category !== catFilter) return false;
-      if (!q) return true;
-      return (
-        st.name_en.toLowerCase().includes(q) ||
-        st.name_fa.includes(search.trim()) ||
-        st.keywords.some((k) => k.toLowerCase().includes(q))
-      );
-    });
-  }, [stencils, search, catFilter]);
+  const replaceDocument = useCallback((nextDoc: DocumentModel, filePath: string | null) => {
+    setHistory(resetHistory(nextDoc));
+    setSelectedIds(new Set());
+    setSelectedConnId(null);
+    setPendingConnect(null);
+    setCurrentFilePath(filePath);
+    setIsDirty(false);
+    if (filePath) {
+      setRecentFiles((prev) => saveRecentFile(filePath, prev));
+    }
+  }, []);
 
-  const updateSelected = (patch: Partial<Shape>) => {
-    if (!selectedShape) return;
-    const nextPages = doc.pages.map((p, i) =>
-      i === doc.active_page_index
-        ? { ...p, shapes: p.shapes.map((s) => (s.id === selectedShape.id ? { ...s, ...patch } : s)) }
-        : p,
-    );
-    setDoc({ ...doc, pages: nextPages });
-  };
-
-  const handleCanvasClick = (e: React.MouseEvent<SVGSVGElement>) => {
-    if (tool === "select" || tool === "connect") return;
-    const bounds = e.currentTarget.getBoundingClientRect();
-    const wx = (e.clientX - bounds.left - page.camera.pan_x) / page.camera.zoom;
-    const wy = (e.clientY - bounds.top - page.camera.pan_y) / page.camera.zoom;
-    const snap = (v: number) => (doc.grid.snap_enabled ? Math.round(v / doc.grid.spacing) * doc.grid.spacing : v);
-
-    const st = stencils.find((s) => s.id === tool);
-    const id = doc.next_id;
-    const w = st ? st.default_size.w : 140;
-    const h = st ? st.default_size.h : 72;
-    const newShape: Shape = {
-      id,
-      kind: st ? "Stencil" : "RoundedRect",
-      stencil_id: st ? st.id : null,
-      rect: { x: snap(wx - w / 2), y: snap(wy - h / 2), w, h },
-      rotation_deg: 0,
-      layer_id: 1,
-      group_id: null,
-      text: st ? st.name_fa : "گره جدید",
-      style: { ...DEFAULT_STYLE },
-      meta: {
-        display_name: st ? st.name_en : "Node",
-        ip_address: "",
-        mac_address: "",
-        model: "",
-        brand: "",
-        serial_number: "",
-        location: "",
-        vlan: "",
-        active: true,
-        rack_u_height: st?.rack_units ?? null,
-        power_watts: st?.default_watts ?? null,
-        notes: "",
-      },
-      fov: st?.supports_fov
-        ? { enabled: true, angle_deg: 90, range_meters: 15, heading_deg: 0, color_rgba: [0, 229, 229, 46] }
-        : null,
-    };
-
-    const nextPages = doc.pages.map((p, i) =>
-      i === doc.active_page_index ? { ...p, shapes: [...p.shapes, newShape] } : p,
-    );
-    commitDoc({ ...doc, next_id: id + 1, pages: nextPages });
-    setSelectedId(id);
-    setTool("select");
-  };
-
-  const handleShapePointerDown = (e: React.PointerEvent, s: Shape) => {
-    e.stopPropagation();
-    if (tool === "connect") {
-      if (connectFrom === null) {
-        setConnectFrom(s.id);
-        setStatus("تجهیز مبدا انتخاب شد — روی مقصد کلیک کنید");
-      } else if (connectFrom !== s.id) {
-        const cid = doc.next_id;
-        const conn: Connector = {
-          id: cid,
-          kind: "Orthogonal",
-          media: "Utp",
-          from: { shape_id: connectFrom, port_id: "right" },
-          to: { shape_id: s.id, port_id: "left" },
-          label: "",
-          speed_label: "1G",
-          vlan: "",
-          length_meters: null,
-          color: [22, 139, 255, 255],
-          width: 2,
-        };
-        const nextPages = doc.pages.map((p, i) =>
-          i === doc.active_page_index ? { ...p, connectors: [...p.connectors, conn] } : p,
-        );
-        commitDoc({ ...doc, next_id: cid + 1, pages: nextPages });
-        setConnectFrom(null);
-        setTool("select");
-        setStatus("لینک هوشمند متصل شد");
+  const loadStencilsAndStartup = useCallback(async () => {
+    setStencilsError(null);
+    try {
+      const list = await invoke<StencilDef[]>("get_builtin_stencils");
+      setStencils(list);
+    } catch (err) {
+      const msg = `Failed to load built-in stencils: ${String(err)}`;
+      setStencilsError(msg);
+      setErrorBanner(msg);
+    }
+    try {
+      const tmpls = await invoke<TemplateInfo[]>("get_templates");
+      setTemplates(tmpls);
+    } catch (err) {
+      setErrorBanner(`Failed to load templates: ${String(err)}`);
+    }
+    try {
+      const launchPath = await invoke<string | null>("get_launch_file");
+      if (launchPath) {
+        const loaded = await invoke<DocumentModel>("open_nodera_path", { path: launchPath });
+        replaceDocument(loaded, launchPath);
+        setStatusMsg(lang === "fa" ? `باز شد: ${launchPath}` : `Opened: ${launchPath}`);
       }
+    } catch (err) {
+      setErrorBanner(`Failed to open launch file: ${String(err)}`);
+    }
+  }, [lang, replaceDocument]);
+
+  useEffect(() => {
+    void loadStencilsAndStartup();
+  }, [loadStencilsAndStartup]);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    document.documentElement.dir = lang === "fa" ? "rtl" : "ltr";
+  }, [lang]);
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    try {
+      const win = getCurrentWindow();
+      win.isMaximized().then(setIsMaximized).catch(() => {});
+      win
+        .onResized(() => {
+          win.isMaximized().then(setIsMaximized).catch(() => {});
+        })
+        .then((fn) => {
+          unlisten = fn;
+        })
+        .catch(() => {});
+    } catch {
+      // non-Tauri browser preview
+    }
+    return () => {
+      unlisten?.();
+    };
+  }, []);
+
+  const confirmDiscardIfDirty = useCallback((): boolean => {
+    if (!isDirty) return true;
+    return window.confirm(
+      lang === "fa"
+        ? "تغییرات ذخیره نشده‌اند. آیا مطمئن هستید که ادامه دهید؟"
+        : "You have unsaved changes. Discard them and continue?"
+    );
+  }, [isDirty, lang]);
+
+  // File Actions
+  const handleNewDoc = useCallback(() => {
+    setOpenMenu(null);
+    if (!confirmDiscardIfDirty()) return;
+    replaceDocument(createBlankDocument(), null);
+    setStatusMsg(lang === "fa" ? "سند جدید ایجاد شد" : "Created new document");
+  }, [confirmDiscardIfDirty, lang, replaceDocument]);
+
+  const handleOpenDoc = useCallback(async () => {
+    setOpenMenu(null);
+    if (!confirmDiscardIfDirty()) return;
+    try {
+      const res = await invoke<[string, DocumentModel] | null>("open_nodera_dialog");
+      if (res) {
+        replaceDocument(res[1], res[0]);
+        setStatusMsg(lang === "fa" ? `باز شد: ${res[0]}` : `Opened: ${res[0]}`);
+      }
+    } catch (err) {
+      setErrorBanner(`Open failed: ${String(err)}`);
+    }
+  }, [confirmDiscardIfDirty, lang, replaceDocument]);
+
+  const handleOpenRecent = useCallback(
+    async (path: string) => {
+      setOpenMenu(null);
+      if (!confirmDiscardIfDirty()) return;
+      try {
+        const loaded = await invoke<DocumentModel>("open_nodera_path", { path });
+        replaceDocument(loaded, path);
+        setStatusMsg(lang === "fa" ? `باز شد: ${path}` : `Opened: ${path}`);
+      } catch (err) {
+        setErrorBanner(`Failed to open ${path}: ${String(err)}`);
+      }
+    },
+    [confirmDiscardIfDirty, lang, replaceDocument]
+  );
+
+  const handleSaveAs = useCallback(async () => {
+    setOpenMenu(null);
+    try {
+      const savedPath = await invoke<string | null>("save_nodera_dialog", { doc });
+      if (savedPath) {
+        setCurrentFilePath(savedPath);
+        setIsDirty(false);
+        setRecentFiles((prev) => saveRecentFile(savedPath, prev));
+        setStatusMsg(lang === "fa" ? `ذخیره شد: ${savedPath}` : `Saved: ${savedPath}`);
+      }
+    } catch (err) {
+      setErrorBanner(`Save failed: ${String(err)}`);
+    }
+  }, [doc, lang]);
+
+  const handleSave = useCallback(async () => {
+    setOpenMenu(null);
+    if (!currentFilePath) {
+      await handleSaveAs();
       return;
     }
-    setSelectedId(s.id);
-    dragRef.current = { id: s.id, startX: e.clientX, startY: e.clientY, origX: s.rect.x, origY: s.rect.y };
-  };
-
-  const handleSvgPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (dragRef.current) {
-      const d = dragRef.current;
-      const dx = (e.clientX - d.startX) / page.camera.zoom;
-      const dy = (e.clientY - d.startY) / page.camera.zoom;
-      const nextPages = doc.pages.map((p, i) =>
-        i === doc.active_page_index
-          ? {
-              ...p,
-              shapes: p.shapes.map((s) =>
-                s.id === d.id ? { ...s, rect: { ...s.rect, x: d.origX + dx, y: d.origY + dy } } : s,
-              ),
-            }
-          : p,
-      );
-      setDoc({ ...doc, pages: nextPages });
-    } else if (panRef.current) {
-      const p0 = panRef.current;
-      const nextPages = doc.pages.map((p, i) =>
-        i === doc.active_page_index
-          ? { ...p, camera: { ...p.camera, pan_x: p0.origPanX + (e.clientX - p0.startX), pan_y: p0.origPanY + (e.clientY - p0.startY) } }
-          : p,
-      );
-      setDoc({ ...doc, pages: nextPages });
+    try {
+      await invoke("save_nodera_path", { path: currentFilePath, doc });
+      setIsDirty(false);
+      setStatusMsg(lang === "fa" ? `ذخیره شد: ${currentFilePath}` : `Saved: ${currentFilePath}`);
+    } catch (err) {
+      setErrorBanner(`Save failed: ${String(err)}`);
     }
-  };
+  }, [currentFilePath, doc, handleSaveAs, lang]);
 
-  const handleSvgPointerUp = () => {
-    dragRef.current = null;
-    panRef.current = null;
+  const handleImportVsdx = useCallback(async () => {
+    setOpenMenu(null);
+    if (!confirmDiscardIfDirty()) return;
+    try {
+      const res = await invoke<[string, DocumentModel] | null>("import_vsdx_dialog");
+      if (res) {
+        replaceDocument(res[1], null);
+        setStatusMsg(`Imported VSDX: ${res[0]}`);
+      }
+    } catch (err) {
+      setErrorBanner(`VSDX import failed: ${String(err)}`);
+    }
+  }, [confirmDiscardIfDirty, replaceDocument]);
+
+  const handleExportVsdx = useCallback(async () => {
+    setOpenMenu(null);
+    try {
+      const out = await invoke<string | null>("export_vsdx_dialog", { doc });
+      if (out) setStatusMsg(`Exported VSDX: ${out}`);
+    } catch (err) {
+      setErrorBanner(`VSDX export failed: ${String(err)}`);
+    }
+  }, [doc]);
+
+  const handleExportDiagram = useCallback(
+    async (format: "svg" | "png" | "pdf", background: "dark" | "light" | "transparent") => {
+      setOpenMenu(null);
+      try {
+        const out = await invoke<string | null>("export_diagram_dialog", {
+          doc,
+          format,
+          options: { background, watermark: false, padding: 40 },
+        });
+        if (out) setStatusMsg(`Exported ${format.toUpperCase()}: ${out}`);
+      } catch (err) {
+        setErrorBanner(`Export ${format.toUpperCase()} failed: ${String(err)}`);
+      }
+    },
+    [doc]
+  );
+
+  const handleLoadTemplate = useCallback(
+    async (templateId: string) => {
+      if (!confirmDiscardIfDirty()) return;
+      try {
+        const loaded = await invoke<DocumentModel>("load_template", { templateId });
+        replaceDocument(loaded, null);
+        setStatusMsg(lang === "fa" ? "قالب بارگذاری شد" : "Template loaded");
+      } catch (err) {
+        setErrorBanner(`Template load failed: ${String(err)}`);
+      }
+    },
+    [confirmDiscardIfDirty, lang, replaceDocument]
+  );
+
+  const handleOpenBom = useCallback(async () => {
+    setOpenMenu(null);
+    try {
+      const rows = await invoke<BomRow[]>("get_bom_preview", { doc });
+      setBomRows(rows);
+    } catch (err) {
+      setErrorBanner(`BOM preview failed: ${String(err)}`);
+    }
+  }, [doc]);
+
+  const handleExportBom = useCallback(
+    async (format: "csv" | "xlsx") => {
+      try {
+        const out = await invoke<string | null>("export_bom_dialog", { doc, format });
+        if (out) setStatusMsg(`Exported BOM (${format.toUpperCase()}): ${out}`);
+      } catch (err) {
+        setErrorBanner(`BOM export failed: ${String(err)}`);
+      }
+    },
+    [doc]
+  );
+
+  const handleCheckUpdates = useCallback(async () => {
+    setOpenMenu(null);
+    setUpdateModal({ info: null, checking: true, installing: false, installed: false, error: null });
+    try {
+      const info = await invoke<UpdateInfo>("check_updates");
+      setUpdateModal({
+        info,
+        checking: false,
+        installing: false,
+        installed: false,
+        error: info.error,
+      });
+    } catch (err) {
+      setUpdateModal({
+        info: null,
+        checking: false,
+        installing: false,
+        installed: false,
+        error: String(err),
+      });
+    }
+  }, []);
+
+  const handleInstallUpdate = useCallback(async () => {
+    setUpdateModal((prev) => (prev ? { ...prev, installing: true, error: null } : prev));
+    try {
+      const installed = await invoke<boolean>("download_and_install_update");
+      setUpdateModal((prev) =>
+        prev
+          ? {
+              ...prev,
+              installing: false,
+              installed,
+              error: installed ? null : "No update package was available to install.",
+            }
+          : prev
+      );
+    } catch (err) {
+      setUpdateModal((prev) => (prev ? { ...prev, installing: false, error: String(err) } : prev));
+    }
+  }, []);
+
+  // Edit Operations
+  const handleDeleteSelection = useCallback(() => {
+    if (selectedConnId !== null) {
+      const cid = selectedConnId;
+      mutateActivePage((p) => ({
+        ...p,
+        connectors: p.connectors.filter((c) => c.id !== cid),
+      }));
+      setSelectedConnId(null);
+      return;
+    }
+    if (selectedIds.size === 0) return;
+    const ids = new Set(selectedIds);
+    mutateActivePage((p) => ({
+      ...p,
+      shapes: p.shapes.filter((s) => !ids.has(s.id)),
+      connectors: p.connectors.filter((c) => !ids.has(c.from.shape_id) && !ids.has(c.to.shape_id)),
+    }));
+    setSelectedIds(new Set());
+  }, [mutateActivePage, selectedConnId, selectedIds]);
+
+  const handleCopy = useCallback(() => {
+    const items = activePage.shapes.filter((s) => selectedIds.has(s.id));
+    if (items.length > 0) {
+      setClipboard(items.map((s) => structuredClone(s)));
+      setStatusMsg(lang === "fa" ? `${items.length} شکل کپی شد` : `Copied ${items.length} shape(s)`);
+    }
+  }, [activePage.shapes, lang, selectedIds]);
+
+  const handlePaste = useCallback(() => {
+    if (clipboard.length === 0) return;
+    const newIds = new Set<number>();
+    mutateDoc((prev) => {
+      let nextId = prev.next_id;
+      const clones = clipboard.map((s) => {
+        const id = nextId++;
+        newIds.add(id);
+        return {
+          ...structuredClone(s),
+          id,
+          rect: { ...s.rect, x: s.rect.x + 24, y: s.rect.y + 24 },
+        };
+      });
+      const idx = Math.min(prev.active_page_index, prev.pages.length - 1);
+      const pages = prev.pages.map((p, i) => (i === idx ? { ...p, shapes: [...p.shapes, ...clones] } : p));
+      return { ...prev, pages, next_id: nextId };
+    });
+    setSelectedIds(newIds);
+    setSelectedConnId(null);
+  }, [clipboard, mutateDoc]);
+
+  const handleDuplicate = useCallback(() => {
+    const items = activePage.shapes.filter((s) => selectedIds.has(s.id));
+    if (items.length === 0) return;
+    const newIds = new Set<number>();
+    mutateDoc((prev) => {
+      let nextId = prev.next_id;
+      const clones = items.map((s) => {
+        const id = nextId++;
+        newIds.add(id);
+        return {
+          ...structuredClone(s),
+          id,
+          rect: { ...s.rect, x: s.rect.x + 24, y: s.rect.y + 24 },
+        };
+      });
+      const idx = Math.min(prev.active_page_index, prev.pages.length - 1);
+      const pages = prev.pages.map((p, i) => (i === idx ? { ...p, shapes: [...p.shapes, ...clones] } : p));
+      return { ...prev, pages, next_id: nextId };
+    });
+    setSelectedIds(newIds);
+  }, [activePage.shapes, mutateDoc, selectedIds]);
+
+  const handleGroupToggle = useCallback(
+    (group: boolean) => {
+      if (selectedIds.size < (group ? 2 : 1)) return;
+      mutateDoc((prev) => {
+        const gid = group ? prev.next_id : null;
+        const idx = Math.min(prev.active_page_index, prev.pages.length - 1);
+        const pages = prev.pages.map((p, i) =>
+          i === idx
+            ? {
+                ...p,
+                shapes: p.shapes.map((s) => (selectedIds.has(s.id) ? { ...s, group_id: gid } : s)),
+              }
+            : p
+        );
+        return { ...prev, pages, next_id: group ? prev.next_id + 1 : prev.next_id };
+      });
+    },
+    [mutateDoc, selectedIds]
+  );
+
+  const handleZOrder = useCallback(
+    (dir: "front" | "back") => {
+      if (selectedIds.size === 0) return;
+      mutateActivePage((p) => {
+        const sel = p.shapes.filter((s) => selectedIds.has(s.id));
+        const rest = p.shapes.filter((s) => !selectedIds.has(s.id));
+        return { ...p, shapes: dir === "front" ? [...rest, ...sel] : [...sel, ...rest] };
+      });
+    },
+    [mutateActivePage, selectedIds]
+  );
+
+  const handleAlign = useCallback(
+    (mode: "left" | "centerH" | "right" | "top" | "centerV" | "bottom") => {
+      mutateActivePage((p) => ({ ...p, shapes: alignShapes(p.shapes, selectedIds, mode) }));
+    },
+    [mutateActivePage, selectedIds]
+  );
+
+  const handleDistribute = useCallback(
+    (axis: "horizontal" | "vertical") => {
+      mutateActivePage((p) => ({ ...p, shapes: distributeShapes(p.shapes, selectedIds, axis) }));
+    },
+    [mutateActivePage, selectedIds]
+  );
+
+  const handleFitView = useCallback(
+    (selectionOnly: boolean) => {
+      setOpenMenu(null);
+      const svg = svgRef.current;
+      if (!svg) return;
+      const box = svg.getBoundingClientRect();
+      const targets = selectionOnly
+        ? activePage.shapes.filter((s) => selectedIds.has(s.id))
+        : activePage.shapes;
+      const cam = computeFitCamera(targets.length > 0 ? targets : activePage.shapes, box.width, box.height);
+      mutateActivePage((p) => ({ ...p, camera: cam }), false);
+    },
+    [activePage.shapes, mutateActivePage, selectedIds]
+  );
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT");
+
+      if (e.code === "Space" && !inInput) {
+        setSpacePressed(true);
+        return;
+      }
+      if (inInput) return;
+
+      const ctrl = e.ctrlKey || e.metaKey;
+      if (ctrl && e.key.toLowerCase() === "z" && !e.shiftKey) {
+        e.preventDefault();
+        setHistory((h) => undoHistory(h));
+      } else if ((ctrl && e.key.toLowerCase() === "y") || (ctrl && e.shiftKey && e.key.toLowerCase() === "z")) {
+        e.preventDefault();
+        setHistory((h) => redoHistory(h));
+      } else if (ctrl && e.key.toLowerCase() === "c") {
+        e.preventDefault();
+        handleCopy();
+      } else if (ctrl && e.key.toLowerCase() === "v") {
+        e.preventDefault();
+        handlePaste();
+      } else if (ctrl && e.key.toLowerCase() === "d") {
+        e.preventDefault();
+        handleDuplicate();
+      } else if (ctrl && e.key.toLowerCase() === "a") {
+        e.preventDefault();
+        setSelectedIds(new Set(activePage.shapes.map((s) => s.id)));
+        setSelectedConnId(null);
+      } else if (ctrl && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        void handleSave();
+      } else if (ctrl && e.key.toLowerCase() === "o") {
+        e.preventDefault();
+        void handleOpenDoc();
+      } else if (ctrl && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        handleNewDoc();
+      } else if (ctrl && e.key === "0") {
+        e.preventDefault();
+        handleFitView(false);
+      } else if (e.key === "Delete" || e.key === "Backspace") {
+        e.preventDefault();
+        handleDeleteSelection();
+      } else if (e.key === "Escape") {
+        setPendingConnect(null);
+        setOpenMenu(null);
+        setTool("select");
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === "Space") setSpacePressed(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+    };
+  }, [
+    activePage.shapes,
+    handleCopy,
+    handleDeleteSelection,
+    handleDuplicate,
+    handleFitView,
+    handleNewDoc,
+    handleOpenDoc,
+    handlePaste,
+    handleSave,
+  ]);
+
+  // Canvas pointer handlers
+  const getScreenPt = (e: React.PointerEvent | React.WheelEvent): Point => {
+    const rect = svgRef.current?.getBoundingClientRect();
+    return {
+      x: e.clientX - (rect?.left ?? 0),
+      y: e.clientY - (rect?.top ?? 0),
+    };
   };
 
   const handleWheel = (e: React.WheelEvent<SVGSVGElement>) => {
-    const factor = e.deltaY < 0 ? 1.1 : 1 / 1.1;
-    const nextZoom = Math.max(0.2, Math.min(4.5, page.camera.zoom * factor));
-    const nextPages = doc.pages.map((p, i) =>
-      i === doc.active_page_index ? { ...p, camera: { ...p.camera, zoom: nextZoom } } : p,
-    );
-    setDoc({ ...doc, pages: nextPages });
-  };
-
-  const runCheckUpdates = async () => {
-    setStatus("Checking updates via tauri-plugin-updater...");
-    try {
-      const res = await invoke<{ update_available: boolean; available_version?: string; error?: string }>(
-        "check_updates",
-      );
-      if (res.update_available) {
-        setStatus(`Update v${res.available_version} available!`);
-      } else if (res.error) {
-        setStatus(`Updater: ${res.error}`);
-      } else {
-        setStatus("Nodera is up to date.");
-      }
-    } catch (err) {
-      setStatus(String(err));
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      const cursor = getScreenPt(e);
+      const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+      const nextCam = zoomAroundPoint(activePage.camera, activePage.camera.zoom * factor, cursor);
+      mutateActivePage((p) => ({ ...p, camera: nextCam }), false);
+    } else {
+      const nextPan = {
+        x: activePage.camera.pan.x - e.deltaX,
+        y: activePage.camera.pan.y - e.deltaY,
+      };
+      mutateActivePage((p) => ({ ...p, camera: { ...p.camera, pan: nextPan } }), false);
     }
   };
 
-  const win = getCurrentWindow();
+  const createShapeAt = (worldPt: Point) => {
+    const snappedX = snapToGrid(worldPt.x, doc.grid.step, doc.grid.snap);
+    const snappedY = snapToGrid(worldPt.y, doc.grid.step, doc.grid.snap);
+    const activeLayer = activePage.layers.find((l) => l.visible && !l.locked)?.id ?? 1;
+
+    let kind: ShapeKind = "RoundedRect";
+    let w = 150;
+    let h = 72;
+    let text = lang === "fa" ? "تجهیز جدید" : "New Item";
+    let stencilId: string | null = null;
+    let rackUnits: number | null = null;
+    let watts: number | null = null;
+    let fov: Shape["fov"] = null;
+
+    if (tool === "rect") kind = "Rectangle";
+    else if (tool === "ellipse") kind = "Ellipse";
+    else if (tool === "diamond") kind = "Diamond";
+    else if (tool === "text") {
+      kind = "Text";
+      w = 160;
+      h = 40;
+      text = lang === "fa" ? "متن نمونه" : "Sample Text";
+    } else if (tool === "stencil" && activeStencilId) {
+      const st = stencilMap.get(activeStencilId);
+      if (st) {
+        kind = "Stencil";
+        stencilId = st.id;
+        w = st.default_size.w;
+        h = st.default_size.h;
+        text = lang === "fa" ? st.name_fa : st.name_en;
+        rackUnits = st.rack_units;
+        watts = st.default_watts;
+        if (st.supports_fov) {
+          fov = { enabled: true, angle_deg: 90, range_meters: 15, heading_deg: 0, color_rgba: [0, 229, 229, 52] };
+        }
+      }
+    }
+
+    let createdId = 0;
+    mutateDoc((prev) => {
+      createdId = prev.next_id;
+      const newShape: Shape = {
+        id: createdId,
+        kind,
+        stencil_id: stencilId,
+        rect: { x: snappedX - w * 0.5, y: snappedY - h * 0.5, w, h },
+        rotation_deg: 0,
+        layer_id: activeLayer,
+        group_id: null,
+        text,
+        style: {
+          fill: themeMode === "dark" ? [18, 22, 34, 240] : [255, 255, 255, 245],
+          stroke: [22, 139, 255, 255],
+          stroke_width: 1.8,
+          corner_radius: 10,
+          shadow: false,
+          text_color: themeMode === "dark" ? [244, 247, 251, 255] : [11, 18, 32, 255],
+          font_size: 13,
+          font_family: "Vazirmatn",
+          use_theme_colors: false,
+        },
+        meta: {
+          display_name: text,
+          ip_address: "",
+          mac_address: "",
+          model: "",
+          brand: "",
+          serial_number: "",
+          location: "",
+          vlan: "",
+          active: true,
+          rack_u_height: rackUnits,
+          power_watts: watts,
+          notes: "",
+        },
+        fov,
+      };
+      const idx = Math.min(prev.active_page_index, prev.pages.length - 1);
+      const pages = prev.pages.map((p, i) => (i === idx ? { ...p, shapes: [...p.shapes, newShape] } : p));
+      return { ...prev, pages, next_id: prev.next_id + 1 };
+    });
+    setSelectedIds(new Set([createdId]));
+    setSelectedConnId(null);
+    setTool("select");
+  };
+
+  const completeConnection = (toShapeId: number, toPortId: string) => {
+    if (!pendingConnect) {
+      setPendingConnect({ shapeId: toShapeId, portId: toPortId });
+      return;
+    }
+    if (pendingConnect.shapeId === toShapeId && pendingConnect.portId === toPortId) {
+      setPendingConnect(null);
+      return;
+    }
+    const { color } = mediaStyle(connectMedia);
+    let newConnId = 0;
+    mutateDoc((prev) => {
+      newConnId = prev.next_id;
+      const conn: Connector = {
+        id: newConnId,
+        kind: connectKind,
+        media: connectMedia,
+        from: { shape_id: pendingConnect.shapeId, port_id: pendingConnect.portId },
+        to: { shape_id: toShapeId, port_id: toPortId },
+        label: "",
+        speed_label: connectMedia === "Fiber" ? "10G" : "1G",
+        vlan: "",
+        length_meters: null,
+        color,
+        width: 2.2,
+      };
+      const idx = Math.min(prev.active_page_index, prev.pages.length - 1);
+      const pages = prev.pages.map((p, i) => (i === idx ? { ...p, connectors: [...p.connectors, conn] } : p));
+      return { ...prev, pages, next_id: prev.next_id + 1 };
+    });
+    setPendingConnect(null);
+    setSelectedIds(new Set());
+    setSelectedConnId(newConnId);
+  };
+
+  const handleCanvasPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    setOpenMenu(null);
+    const screenPt = getScreenPt(e);
+    const worldPt = screenToWorld(screenPt, activePage.camera);
+
+    if (e.button === 1 || tool === "pan" || spacePressed) {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      dragStateRef.current = {
+        kind: "pan",
+        pointerId: e.pointerId,
+        startScreen: screenPt,
+        startWorld: worldPt,
+        moved: false,
+        origPan: { ...activePage.camera.pan },
+        origRects: new Map(),
+      };
+      return;
+    }
+
+    if (tool === "rect" || tool === "ellipse" || tool === "diamond" || tool === "text" || tool === "stencil") {
+      createShapeAt(worldPt);
+      return;
+    }
+
+    if (tool === "connect") {
+      setPendingConnect(null);
+      return;
+    }
+
+    // Empty canvas click in select mode -> rubber-band multi-select
+    if (!e.shiftKey) {
+      setSelectedIds(new Set());
+      setSelectedConnId(null);
+    }
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragStateRef.current = {
+      kind: "rubber",
+      pointerId: e.pointerId,
+      startScreen: screenPt,
+      startWorld: worldPt,
+      moved: false,
+      origPan: { ...activePage.camera.pan },
+      origRects: new Map(),
+    };
+    setRubberBand({ x: worldPt.x, y: worldPt.y, w: 0, h: 0 });
+  };
+
+  const handleShapePointerDown = (e: React.PointerEvent, shape: Shape) => {
+    e.stopPropagation();
+    setOpenMenu(null);
+    const layer = activePage.layers.find((l) => l.id === shape.layer_id);
+    if (layer?.locked) return;
+
+    const screenPt = getScreenPt(e);
+    const worldPt = screenToWorld(screenPt, activePage.camera);
+
+    if (tool === "connect") {
+      const nearest = findNearestPort(shape, shape.stencil_id ? stencilMap.get(shape.stencil_id) : undefined, worldPt);
+      completeConnection(shape.id, nearest.port.id);
+      return;
+    }
+
+    // Never place a new shape when clicking an existing shape
+    let nextSelected = new Set(selectedIds);
+    if (e.shiftKey) {
+      if (nextSelected.has(shape.id)) nextSelected.delete(shape.id);
+      else nextSelected.add(shape.id);
+    } else if (!nextSelected.has(shape.id)) {
+      nextSelected = new Set([shape.id]);
+      if (shape.group_id !== null) {
+        activePage.shapes
+          .filter((s) => s.group_id === shape.group_id)
+          .forEach((s) => nextSelected.add(s.id));
+      }
+    }
+    setSelectedIds(nextSelected);
+    setSelectedConnId(null);
+
+    const origRects = new Map<number, Rect>();
+    activePage.shapes.forEach((s) => {
+      if (nextSelected.has(s.id)) origRects.set(s.id, { ...s.rect });
+    });
+
+    svgRef.current?.setPointerCapture(e.pointerId);
+    setHistory((h) => beginTransaction(h));
+    dragStateRef.current = {
+      kind: "move",
+      pointerId: e.pointerId,
+      startScreen: screenPt,
+      startWorld: worldPt,
+      moved: false,
+      origPan: { ...activePage.camera.pan },
+      origRects,
+    };
+  };
+
+  const handleResizePointerDown = (e: React.PointerEvent, shape: Shape, handle: ResizeHandle) => {
+    e.stopPropagation();
+    const screenPt = getScreenPt(e);
+    const worldPt = screenToWorld(screenPt, activePage.camera);
+    const origRects = new Map<number, Rect>([[shape.id, { ...shape.rect }]]);
+    svgRef.current?.setPointerCapture(e.pointerId);
+    setHistory((h) => beginTransaction(h));
+    dragStateRef.current = {
+      kind: "resize",
+      pointerId: e.pointerId,
+      startScreen: screenPt,
+      startWorld: worldPt,
+      moved: false,
+      origPan: { ...activePage.camera.pan },
+      origRects,
+      resizeHandle: handle,
+      resizeShapeId: shape.id,
+    };
+  };
+
+  const handleRotatePointerDown = (e: React.PointerEvent, shape: Shape) => {
+    e.stopPropagation();
+    const screenPt = getScreenPt(e);
+    const worldPt = screenToWorld(screenPt, activePage.camera);
+    svgRef.current?.setPointerCapture(e.pointerId);
+    setHistory((h) => beginTransaction(h));
+    dragStateRef.current = {
+      kind: "rotate",
+      pointerId: e.pointerId,
+      startScreen: screenPt,
+      startWorld: worldPt,
+      moved: false,
+      origPan: { ...activePage.camera.pan },
+      origRects: new Map(),
+      rotateShapeId: shape.id,
+      rotateCenter: { x: shape.rect.x + shape.rect.w * 0.5, y: shape.rect.y + shape.rect.h * 0.5 },
+    };
+  };
+
+  const handleCanvasPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    const st = dragStateRef.current;
+    if (st.kind === "none") return;
+    const screenPt = getScreenPt(e);
+    const worldPt = screenToWorld(screenPt, activePage.camera);
+    const dxScreen = screenPt.x - st.startScreen.x;
+    const dyScreen = screenPt.y - st.startScreen.y;
+    if (Math.hypot(dxScreen, dyScreen) > 2) st.moved = true;
+
+    if (st.kind === "pan") {
+      mutateActivePage(
+        (p) => ({
+          ...p,
+          camera: {
+            ...p.camera,
+            pan: { x: st.origPan.x + dxScreen, y: st.origPan.y + dyScreen },
+          },
+        }),
+        false
+      );
+      return;
+    }
+
+    if (st.kind === "rubber") {
+      const rx = Math.min(st.startWorld.x, worldPt.x);
+      const ry = Math.min(st.startWorld.y, worldPt.y);
+      const rw = Math.abs(worldPt.x - st.startWorld.x);
+      const rh = Math.abs(worldPt.y - st.startWorld.y);
+      const box = { x: rx, y: ry, w: rw, h: rh };
+      setRubberBand(box);
+      const hits = new Set<number>();
+      for (const s of activePage.shapes) {
+        const layer = activePage.layers.find((l) => l.id === s.layer_id);
+        if (layer && (!layer.visible || layer.locked)) continue;
+        if (rectsIntersect(box, s.rect)) hits.add(s.id);
+      }
+      setSelectedIds(hits);
+      return;
+    }
+
+    const dxWorld = worldPt.x - st.startWorld.x;
+    const dyWorld = worldPt.y - st.startWorld.y;
+
+    if (st.kind === "move") {
+      let guideX: number | undefined;
+      let guideY: number | undefined;
+      mutateActivePage((p) => {
+        const racks = p.shapes.filter((s) => isRackCabinet(s) && !st.origRects.has(s.id));
+        const nextShapes = p.shapes.map((s) => {
+          const orig = st.origRects.get(s.id);
+          if (!orig) return s;
+          let nx = snapToGrid(orig.x + dxWorld, doc.grid.step, doc.grid.snap);
+          let ny = snapToGrid(orig.y + dyWorld, doc.grid.step, doc.grid.snap);
+          let nw = orig.w;
+          let nh = orig.h;
+          let loc = s.meta.location;
+
+          // Automatic 19" rack U-slot snapping
+          if (!isRackCabinet(s) && s.meta.rack_u_height && st.origRects.size === 1) {
+            const cx = nx + nw * 0.5;
+            const cy = ny + nh * 0.5;
+            const hostRack = racks.find(
+              (r) => cx >= r.rect.x && cx <= r.rect.x + r.rect.w && cy >= r.rect.y && cy <= r.rect.y + r.rect.h
+            );
+            if (hostRack) {
+              const snapped = snapUnitToRackLocal(
+                hostRack.rect,
+                hostRack.meta.rack_u_height ?? 12,
+                { x: nx, y: ny, w: nw, h: nh },
+                s.meta.rack_u_height
+              );
+              nx = snapped.rect.x;
+              ny = snapped.rect.y;
+              nw = snapped.rect.w;
+              nh = snapped.rect.h;
+              loc = `U${snapped.bottomU}`;
+            }
+          }
+
+          if (doc.grid.show_guides && st.origRects.size === 1) {
+            for (const other of p.shapes) {
+              if (other.id === s.id) continue;
+              if (Math.abs(other.rect.x - nx) < 6) {
+                nx = other.rect.x;
+                guideX = other.rect.x;
+              }
+              if (Math.abs(other.rect.y - ny) < 6) {
+                ny = other.rect.y;
+                guideY = other.rect.y;
+              }
+            }
+          }
+          return { ...s, rect: { x: nx, y: ny, w: nw, h: nh }, meta: { ...s.meta, location: loc } };
+        });
+        return { ...p, shapes: nextShapes };
+      });
+      setGuideLines({ x: guideX, y: guideY });
+      return;
+    }
+
+    if (st.kind === "resize" && st.resizeShapeId !== undefined && st.resizeHandle) {
+      const orig = st.origRects.get(st.resizeShapeId);
+      if (!orig) return;
+      const handle = st.resizeHandle;
+      let { x, y, w, h } = orig;
+      if (handle.includes("e")) w = Math.max(24, snapToGrid(orig.w + dxWorld, doc.grid.step, doc.grid.snap));
+      if (handle.includes("s")) h = Math.max(20, snapToGrid(orig.h + dyWorld, doc.grid.step, doc.grid.snap));
+      if (handle.includes("w")) {
+        const right = orig.x + orig.w;
+        x = Math.min(right - 24, snapToGrid(orig.x + dxWorld, doc.grid.step, doc.grid.snap));
+        w = right - x;
+      }
+      if (handle.includes("n")) {
+        const bottom = orig.y + orig.h;
+        y = Math.min(bottom - 20, snapToGrid(orig.y + dyWorld, doc.grid.step, doc.grid.snap));
+        h = bottom - y;
+      }
+      const sid = st.resizeShapeId;
+      mutateActivePage((p) => ({
+        ...p,
+        shapes: p.shapes.map((s) => (s.id === sid ? { ...s, rect: { x, y, w, h } } : s)),
+      }));
+      return;
+    }
+
+    if (st.kind === "rotate" && st.rotateShapeId !== undefined && st.rotateCenter) {
+      const angle = (Math.atan2(worldPt.y - st.rotateCenter.y, worldPt.x - st.rotateCenter.x) * 180) / Math.PI + 90;
+      const snappedDeg = e.shiftKey ? Math.round(angle / 15) * 15 : Math.round(angle);
+      const sid = st.rotateShapeId;
+      mutateActivePage((p) => ({
+        ...p,
+        shapes: p.shapes.map((s) => (s.id === sid ? { ...s, rotation_deg: snappedDeg } : s)),
+      }));
+    }
+  };
+
+  const handleCanvasPointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    const st = dragStateRef.current;
+    if (st.kind === "none") return;
+    if (st.pointerId >= 0) {
+      try {
+        e.currentTarget.releasePointerCapture(st.pointerId);
+      } catch {
+        // ignore
+      }
+    }
+    if (st.kind === "move" || st.kind === "resize" || st.kind === "rotate") {
+      setHistory((h) => endTransaction(h));
+    }
+    setRubberBand(null);
+    setGuideLines({});
+    dragStateRef.current = {
+      kind: "none",
+      pointerId: -1,
+      startScreen: { x: 0, y: 0 },
+      startWorld: { x: 0, y: 0 },
+      moved: false,
+      origPan: { x: 0, y: 0 },
+      origRects: new Map(),
+    };
+  };
+
+  // Pages management
+  const addPage = () => {
+    mutateDoc((prev) => {
+      const id = prev.next_id;
+      const num = prev.pages.length + 1;
+      const page: Page = {
+        id,
+        name: lang === "fa" ? `صفحه ${num}` : `Page ${num}`,
+        layers: [{ id: 1, name: "Layer 1", visible: true, locked: false }],
+        shapes: [],
+        connectors: [],
+        camera: { pan: { x: 40, y: 40 }, zoom: 1 },
+      };
+      return {
+        ...prev,
+        pages: [...prev.pages, page],
+        active_page_index: prev.pages.length,
+        next_id: id + 1,
+      };
+    });
+    setSelectedIds(new Set());
+    setSelectedConnId(null);
+  };
+
+  const renamePage = (idx: number) => {
+    const current = doc.pages[idx]?.name ?? "";
+    const next = window.prompt(lang === "fa" ? "نام جدید صفحه:" : "Rename page:", current);
+    if (!next || !next.trim()) return;
+    mutateDoc((prev) => ({
+      ...prev,
+      pages: prev.pages.map((p, i) => (i === idx ? { ...p, name: next.trim() } : p)),
+    }));
+  };
+
+  const deletePage = (idx: number) => {
+    if (doc.pages.length <= 1) return;
+    mutateDoc((prev) => {
+      const pages = prev.pages.filter((_, i) => i !== idx);
+      return {
+        ...prev,
+        pages,
+        active_page_index: Math.min(prev.active_page_index, pages.length - 1),
+      };
+    });
+    setSelectedIds(new Set());
+    setSelectedConnId(null);
+  };
+
+  const movePage = (idx: number, delta: -1 | 1) => {
+    const target = idx + delta;
+    if (target < 0 || target >= doc.pages.length) return;
+    mutateDoc((prev) => {
+      const pages = [...prev.pages];
+      const [item] = pages.splice(idx, 1);
+      pages.splice(target, 0, item);
+      return { ...prev, pages, active_page_index: target };
+    });
+  };
+
+  // Filtered stencils
+  const filteredStencils = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return stencils.filter((s) => {
+      if (category !== "All" && s.category !== category) return false;
+      if (!q) return true;
+      return (
+        s.name_en.toLowerCase().includes(q) ||
+        s.name_fa.toLowerCase().includes(q) ||
+        s.keywords.some((k) => k.toLowerCase().includes(q))
+      );
+    });
+  }, [category, searchQuery, stencils]);
+
+  const singleSelectedShape =
+    selectedIds.size === 1 ? activePage.shapes.find((s) => selectedIds.has(s.id)) ?? null : null;
+  const selectedConnector =
+    selectedConnId !== null ? activePage.connectors.find((c) => c.id === selectedConnId) ?? null : null;
+
+  const gridStepPx = Math.max(8, doc.grid.step * activePage.camera.zoom);
+  const gridOffsetX = positiveMod(activePage.camera.pan.x, gridStepPx);
+  const gridOffsetY = positiveMod(activePage.camera.pan.y, gridStepPx);
+
+  const startResize = (dir: "North" | "South" | "East" | "West" | "NorthWest" | "NorthEast" | "SouthWest" | "SouthEast") => {
+    try {
+      void getCurrentWindow().startResizeDragging(dir);
+    } catch {
+      // ignore outside Tauri
+    }
+  };
+
+  const handleCloseWindow = () => {
+    if (!confirmDiscardIfDirty()) return;
+    try {
+      void getCurrentWindow().close();
+    } catch {
+      window.close();
+    }
+  };
+
+  const handleToggleMaximize = async () => {
+    try {
+      const win = getCurrentWindow();
+      await win.toggleMaximize();
+      setIsMaximized(await win.isMaximized());
+    } catch {
+      // ignore
+    }
+  };
 
   return (
-    <div className="nd-shell">
-      {/* 1. Custom Branded Desktop Title Bar */}
-      <header className="nd-titlebar" data-tauri-drag-region>
-        <div className="nd-brand" data-tauri-drag-region>
-          <NoderaSymbol size={24} />
-          <span className="nd-brand-name">NODERA</span>
-          <span className="nd-brand-tagline">Think. Connect. Visualize.</span>
+    <div className="app-shell" data-theme={themeMode} data-style={themeStyle}>
+      {/* Frameless Windows 8-direction resize borders */}
+      <div className="resize-edge resize-n" onPointerDown={() => startResize("North")} />
+      <div className="resize-edge resize-s" onPointerDown={() => startResize("South")} />
+      <div className="resize-edge resize-w" onPointerDown={() => startResize("West")} />
+      <div className="resize-edge resize-e" onPointerDown={() => startResize("East")} />
+      <div className="resize-edge resize-nw" onPointerDown={() => startResize("NorthWest")} />
+      <div className="resize-edge resize-ne" onPointerDown={() => startResize("NorthEast")} />
+      <div className="resize-edge resize-sw" onPointerDown={() => startResize("SouthWest")} />
+      <div className="resize-edge resize-se" onPointerDown={() => startResize("SouthEast")} />
+
+      {/* Titlebar + Structured Menu Bar */}
+      <header className="titlebar" onDoubleClick={() => void handleToggleMaximize()}>
+        <div className="titlebar-left">
+          <div className="brand-pill">
+            <img src={logoImg} alt="Nodera" />
+            <span>NODERA</span>
+          </div>
+
+          <nav className="menubar" onDoubleClick={(e) => e.stopPropagation()}>
+            {/* FILE */}
+            <div style={{ position: "relative" }}>
+              <button
+                className={`menu-trigger ${openMenu === "file" ? "open" : ""}`}
+                onClick={() => setOpenMenu(openMenu === "file" ? null : "file")}
+              >
+                {lang === "fa" ? "فایل" : "File"}
+              </button>
+              {openMenu === "file" && (
+                <div className="menu-dropdown">
+                  <button className="menu-item" onClick={handleNewDoc}>
+                    <span>{lang === "fa" ? "سند جدید" : "New"}</span>
+                    <span className="menu-shortcut">Ctrl+N</span>
+                  </button>
+                  <button className="menu-item" onClick={() => void handleOpenDoc()}>
+                    <span>{lang === "fa" ? "باز کردن .nodera..." : "Open .nodera..."}</span>
+                    <span className="menu-shortcut">Ctrl+O</span>
+                  </button>
+                  <button className="menu-item" onClick={() => void handleSave()}>
+                    <span>{lang === "fa" ? "ذخیره" : "Save"}</span>
+                    <span className="menu-shortcut">Ctrl+S</span>
+                  </button>
+                  <button className="menu-item" onClick={() => void handleSaveAs()}>
+                    <span>{lang === "fa" ? "ذخیره با نام..." : "Save As..."}</span>
+                  </button>
+                  <div className="menu-sep" />
+                  <button className="menu-item" onClick={() => void handleImportVsdx()}>
+                    <span>{lang === "fa" ? "ورود Visio (.vsdx)..." : "Import Visio (.vsdx)..."}</span>
+                  </button>
+                  {recentFiles.length > 0 && (
+                    <>
+                      <div className="menu-sep" />
+                      {recentFiles.slice(0, 4).map((rf) => (
+                        <button key={rf} className="menu-item" onClick={() => void handleOpenRecent(rf)}>
+                          <span style={{ overflow: "hidden", textOverflow: "ellipsis", maxWidth: 185 }}>
+                            {rf.split(/[\\/]/).pop()}
+                          </span>
+                        </button>
+                      ))}
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* EDIT */}
+            <div style={{ position: "relative" }}>
+              <button
+                className={`menu-trigger ${openMenu === "edit" ? "open" : ""}`}
+                onClick={() => setOpenMenu(openMenu === "edit" ? null : "edit")}
+              >
+                {lang === "fa" ? "ویرایش" : "Edit"}
+              </button>
+              {openMenu === "edit" && (
+                <div className="menu-dropdown">
+                  <button
+                    className="menu-item"
+                    disabled={history.past.length === 0}
+                    onClick={() => {
+                      setHistory((h) => undoHistory(h));
+                      setOpenMenu(null);
+                    }}
+                  >
+                    <span>{lang === "fa" ? "واگرد" : "Undo"}</span>
+                    <span className="menu-shortcut">Ctrl+Z</span>
+                  </button>
+                  <button
+                    className="menu-item"
+                    disabled={history.future.length === 0}
+                    onClick={() => {
+                      setHistory((h) => redoHistory(h));
+                      setOpenMenu(null);
+                    }}
+                  >
+                    <span>{lang === "fa" ? "انجام دوباره" : "Redo"}</span>
+                    <span className="menu-shortcut">Ctrl+Y</span>
+                  </button>
+                  <div className="menu-sep" />
+                  <button className="menu-item" disabled={selectedIds.size === 0} onClick={() => { handleCopy(); setOpenMenu(null); }}>
+                    <span>{lang === "fa" ? "کپی" : "Copy"}</span>
+                    <span className="menu-shortcut">Ctrl+C</span>
+                  </button>
+                  <button className="menu-item" disabled={clipboard.length === 0} onClick={() => { handlePaste(); setOpenMenu(null); }}>
+                    <span>{lang === "fa" ? "چسباندن" : "Paste"}</span>
+                    <span className="menu-shortcut">Ctrl+V</span>
+                  </button>
+                  <button className="menu-item" disabled={selectedIds.size === 0} onClick={() => { handleDuplicate(); setOpenMenu(null); }}>
+                    <span>{lang === "fa" ? "تکثیر" : "Duplicate"}</span>
+                    <span className="menu-shortcut">Ctrl+D</span>
+                  </button>
+                  <button
+                    className="menu-item"
+                    disabled={selectedIds.size === 0 && selectedConnId === null}
+                    onClick={() => { handleDeleteSelection(); setOpenMenu(null); }}
+                  >
+                    <span>{lang === "fa" ? "حذف" : "Delete"}</span>
+                    <span className="menu-shortcut">Del</span>
+                  </button>
+                  <div className="menu-sep" />
+                  <button className="menu-item" disabled={selectedIds.size < 2} onClick={() => { handleGroupToggle(true); setOpenMenu(null); }}>
+                    <span>{lang === "fa" ? "گروه‌بندی" : "Group"}</span>
+                  </button>
+                  <button className="menu-item" disabled={selectedIds.size === 0} onClick={() => { handleGroupToggle(false); setOpenMenu(null); }}>
+                    <span>{lang === "fa" ? "خروج از گروه" : "Ungroup"}</span>
+                  </button>
+                  <button className="menu-item" disabled={selectedIds.size === 0} onClick={() => { handleZOrder("front"); setOpenMenu(null); }}>
+                    <span>{lang === "fa" ? "آوردن به جلو" : "Bring to Front"}</span>
+                  </button>
+                  <button className="menu-item" disabled={selectedIds.size === 0} onClick={() => { handleZOrder("back"); setOpenMenu(null); }}>
+                    <span>{lang === "fa" ? "فرستادن به عقب" : "Send to Back"}</span>
+                  </button>
+                  <div className="menu-sep" />
+                  <button className="menu-item" disabled={selectedIds.size < 2} onClick={() => { handleAlign("left"); setOpenMenu(null); }}>
+                    <span>{lang === "fa" ? "تراز چپ" : "Align Left"}</span>
+                  </button>
+                  <button className="menu-item" disabled={selectedIds.size < 2} onClick={() => { handleAlign("centerH"); setOpenMenu(null); }}>
+                    <span>{lang === "fa" ? "تراز وسط افقی" : "Align Center H"}</span>
+                  </button>
+                  <button className="menu-item" disabled={selectedIds.size < 3} onClick={() => { handleDistribute("horizontal"); setOpenMenu(null); }}>
+                    <span>{lang === "fa" ? "توزیع افقی" : "Distribute H"}</span>
+                  </button>
+                  <button className="menu-item" disabled={selectedIds.size < 3} onClick={() => { handleDistribute("vertical"); setOpenMenu(null); }}>
+                    <span>{lang === "fa" ? "توزیع عمودی" : "Distribute V"}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* VIEW */}
+            <div style={{ position: "relative" }}>
+              <button
+                className={`menu-trigger ${openMenu === "view" ? "open" : ""}`}
+                onClick={() => setOpenMenu(openMenu === "view" ? null : "view")}
+              >
+                {lang === "fa" ? "نمایش" : "View"}
+              </button>
+              {openMenu === "view" && (
+                <div className="menu-dropdown">
+                  <button className="menu-item" onClick={() => handleFitView(false)}>
+                    <span>{lang === "fa" ? "جای دادن کل نقشه" : "Fit to Content"}</span>
+                    <span className="menu-shortcut">Ctrl+0</span>
+                  </button>
+                  <button className="menu-item" disabled={selectedIds.size === 0} onClick={() => handleFitView(true)}>
+                    <span>{lang === "fa" ? "جای دادن انتخاب" : "Fit Selection"}</span>
+                  </button>
+                  <div className="menu-sep" />
+                  <button
+                    className="menu-item"
+                    onClick={() => mutateDoc((p) => ({ ...p, grid: { ...p.grid, visible: !p.grid.visible } }), false)}
+                  >
+                    <span>{doc.grid.visible ? "✓ " : ""}{lang === "fa" ? "گرید" : "Grid"}</span>
+                  </button>
+                  <button
+                    className="menu-item"
+                    onClick={() => mutateDoc((p) => ({ ...p, grid: { ...p.grid, snap: !p.grid.snap } }), false)}
+                  >
+                    <span>{doc.grid.snap ? "✓ " : ""}{lang === "fa" ? "چسبیدن به گرید (Snap)" : "Snap to Grid"}</span>
+                  </button>
+                  <button
+                    className="menu-item"
+                    onClick={() => mutateDoc((p) => ({ ...p, grid: { ...p.grid, show_rulers: !p.grid.show_rulers } }), false)}
+                  >
+                    <span>{doc.grid.show_rulers ? "✓ " : ""}{lang === "fa" ? "خط‌کش‌ها" : "Rulers"}</span>
+                  </button>
+                  <button
+                    className="menu-item"
+                    onClick={() => mutateDoc((p) => ({ ...p, grid: { ...p.grid, show_guides: !p.grid.show_guides } }), false)}
+                  >
+                    <span>{doc.grid.show_guides ? "✓ " : ""}{lang === "fa" ? "راهنماهای هوشمند" : "Smart Guides"}</span>
+                  </button>
+                  <div className="menu-sep" />
+                  <button className="menu-item" onClick={() => setThemeMode((m) => (m === "dark" ? "light" : "dark"))}>
+                    <span>{lang === "fa" ? `تم: ${themeMode === "dark" ? "تیره" : "روشن"}` : `Theme: ${themeMode}`}</span>
+                  </button>
+                  <button className="menu-item" onClick={() => setThemeStyle((s) => (s === "gradient" ? "simple" : "gradient"))}>
+                    <span>{lang === "fa" ? `سبک: ${themeStyle === "gradient" ? "گرادیانت" : "ساده"}` : `Style: ${themeStyle}`}</span>
+                  </button>
+                  <button className="menu-item" onClick={() => setLang((l) => (l === "fa" ? "en" : "fa"))}>
+                    <span>{lang === "fa" ? "Language: English" : "زبان: فارسی"}</span>
+                  </button>
+                  <button className="menu-item" onClick={() => setPersianDigits((v) => !v)}>
+                    <span>{persianDigits ? "✓ " : ""}{lang === "fa" ? "اعداد فارسی (فقط نمایش)" : "Persian Display Digits"}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* EXPORT */}
+            <div style={{ position: "relative" }}>
+              <button
+                className={`menu-trigger ${openMenu === "export" ? "open" : ""}`}
+                onClick={() => setOpenMenu(openMenu === "export" ? null : "export")}
+              >
+                {lang === "fa" ? "خروجی" : "Export"}
+              </button>
+              {openMenu === "export" && (
+                <div className="menu-dropdown">
+                  <button className="menu-item" onClick={() => void handleExportDiagram("svg", themeMode)}>
+                    <span>SVG ({themeMode})</span>
+                  </button>
+                  <button className="menu-item" onClick={() => void handleExportDiagram("png", themeMode)}>
+                    <span>PNG ({themeMode})</span>
+                  </button>
+                  <button className="menu-item" onClick={() => void handleExportDiagram("png", "transparent")}>
+                    <span>PNG (Transparent)</span>
+                  </button>
+                  <button className="menu-item" onClick={() => void handleExportDiagram("pdf", themeMode)}>
+                    <span>PDF ({themeMode})</span>
+                  </button>
+                  <div className="menu-sep" />
+                  <button className="menu-item" onClick={() => void handleExportVsdx()}>
+                    <span>Visio (.vsdx)</span>
+                  </button>
+                  <button className="menu-item" onClick={() => void handleOpenBom()}>
+                    <span>{lang === "fa" ? "لیست تجهیزات (BOM / Excel)" : "Bill of Materials (BOM)"}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* HELP */}
+            <div style={{ position: "relative" }}>
+              <button
+                className={`menu-trigger ${openMenu === "help" ? "open" : ""}`}
+                onClick={() => setOpenMenu(openMenu === "help" ? null : "help")}
+              >
+                {lang === "fa" ? "راهنما" : "Help"}
+              </button>
+              {openMenu === "help" && (
+                <div className="menu-dropdown">
+                  <button className="menu-item" onClick={() => void handleCheckUpdates()}>
+                    <span>{lang === "fa" ? "بررسی به‌روزرسانی..." : "Check for Updates..."}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </nav>
         </div>
 
-        <div className="nd-toolbar">
+        <div className="doc-title-bar" data-tauri-drag-region style={{ flex: 1, textAlign: "center" }}>
+          {doc.title}
+          {isDirty ? " ●" : ""}
+        </div>
+
+        <div className="win-controls" onDoubleClick={(e) => e.stopPropagation()}>
           <button
-            className="nd-btn"
-            onClick={() =>
-              invoke<[string, DocumentModel] | null>("open_nodera_dialog")
-                .then((r) => {
-                  if (r) {
-                    setDoc(r[1]);
-                    setStatus(`Opened ${r[0]}`);
-                  }
-                })
-                .catch((e) => setStatus(String(e)))
-            }
-          >
-            Open .nodera
-          </button>
-          <button
-            className="nd-btn primary"
-            onClick={() =>
-              invoke<string | null>("save_nodera_dialog", { doc })
-                .then((p) => p && setStatus(`Saved ${p}`))
-                .catch((e) => setStatus(String(e)))
-            }
-          >
-            Save
-          </button>
-          <button
-            className="nd-btn"
-            onClick={() =>
-              invoke<[string, DocumentModel] | null>("import_vsdx_dialog")
-                .then((r) => {
-                  if (r) {
-                    setDoc(r[1]);
-                    setStatus(`Imported VSDX: ${r[0]}`);
-                  }
-                })
-                .catch((e) => setStatus(String(e)))
-            }
-          >
-            Import .vsdx
-          </button>
-          <button
-            className="nd-btn"
-            onClick={() =>
-              invoke<string | null>("export_vsdx_dialog", { doc })
-                .then((p) => p && setStatus(`Exported VSDX: ${p}`))
-                .catch((e) => setStatus(String(e)))
-            }
-          >
-            Export .vsdx
-          </button>
-          {(["svg", "png", "pdf"] as const).map((fmt) => (
-            <button
-              key={fmt}
-              className="nd-btn"
-              onClick={() =>
-                invoke<string | null>("export_diagram_dialog", {
-                  doc,
-                  format: fmt,
-                  options: { background: exportBg, watermark: false, padding: 40 },
-                })
-                  .then((p) => p && setStatus(`Exported ${fmt.toUpperCase()}: ${p}`))
-                  .catch((e) => setStatus(String(e)))
+            className="win-btn"
+            title="Minimize"
+            onClick={() => {
+              try {
+                void getCurrentWindow().minimize();
+              } catch {
+                // ignore
               }
-            >
-              {fmt.toUpperCase()}
-            </button>
-          ))}
-          <button
-            className="nd-btn"
-            onClick={() =>
-              invoke<string | null>("export_bom_dialog", { doc, format: "xlsx" })
-                .then((p) => p && setStatus(`BOM Excel: ${p}`))
-                .catch((e) => setStatus(String(e)))
-            }
+            }}
           >
-            BOM .xlsx
+            ─
           </button>
           <button
-            className="nd-btn"
-            onClick={() =>
-              invoke<string | null>("export_bom_dialog", { doc, format: "csv" })
-                .then((p) => p && setStatus(`BOM CSV: ${p}`))
-                .catch((e) => setStatus(String(e)))
-            }
+            className="win-btn"
+            title={isMaximized ? "Restore" : "Maximize"}
+            onClick={() => void handleToggleMaximize()}
           >
-            BOM .csv
+            {isMaximized ? "❐" : "▢"}
           </button>
-          <button className="nd-btn" onClick={undo} disabled={!undoStack.length}>
-            Undo
-          </button>
-          <button className="nd-btn" onClick={redo} disabled={!redoStack.length}>
-            Redo
-          </button>
-          <button className="nd-btn" onClick={runCheckUpdates}>
-            Updates
-          </button>
-        </div>
-
-        <div className="nd-win-controls">
-          <button className="nd-win-btn" onClick={() => win.minimize()}>
-            —
-          </button>
-          <button className="nd-win-btn" onClick={() => win.toggleMaximize()}>
-            □
-          </button>
-          <button className="nd-win-btn close" onClick={() => win.close()}>
+          <button className="win-btn close" title="Close" onClick={handleCloseWindow}>
             ✕
           </button>
         </div>
       </header>
 
-      {/* 2. Main 3-Pane Workspace */}
-      <div className="nd-workspace">
-        {/* Left Equipment & Tools Sidebar */}
-        <aside className="nd-sidebar">
-          <div className="nd-section-title">Tools • ابزارها</div>
-          <div className="nd-chip-row">
-            <button className={`nd-chip ${tool === "select" ? "active" : ""}`} onClick={() => setTool("select")}>
-              Select
+      {/* Compact Tool Strip */}
+      <div className="toolbar">
+        <div className="tool-group">
+          <button className={`btn ${tool === "select" ? "active" : ""}`} onClick={() => setTool("select")}>
+            {lang === "fa" ? "انتخاب" : "Select"}
+          </button>
+          <button className={`btn ${tool === "pan" ? "active" : ""}`} onClick={() => setTool("pan")}>
+            {lang === "fa" ? "جابه‌جایی" : "Pan"}
+          </button>
+          <button className={`btn ${tool === "connect" ? "active" : ""}`} onClick={() => setTool("connect")}>
+            {lang === "fa" ? "کانکتور هوشمند" : "Connect"}
+          </button>
+        </div>
+
+        <div className="tool-group">
+          <button className={`btn ${tool === "rect" ? "active" : ""}`} onClick={() => setTool("rect")}>
+            ▭
+          </button>
+          <button className={`btn ${tool === "ellipse" ? "active" : ""}`} onClick={() => setTool("ellipse")}>
+            ◯
+          </button>
+          <button className={`btn ${tool === "diamond" ? "active" : ""}`} onClick={() => setTool("diamond")}>
+            ◇
+          </button>
+          <button className={`btn ${tool === "text" ? "active" : ""}`} onClick={() => setTool("text")}>
+            T
+          </button>
+        </div>
+
+        {tool === "connect" && (
+          <div className="tool-group">
+            <select
+              className="select"
+              style={{ width: 105 }}
+              value={connectKind}
+              onChange={(e) => setConnectKind(e.target.value as ConnectorKind)}
+            >
+              <option value="Orthogonal">Orthogonal</option>
+              <option value="Straight">Straight</option>
+              <option value="Curved">Curved</option>
+            </select>
+            <select
+              className="select"
+              style={{ width: 95 }}
+              value={connectMedia}
+              onChange={(e) => setConnectMedia(e.target.value as LinkMedia)}
+            >
+              <option value="Utp">UTP</option>
+              <option value="Fiber">Fiber</option>
+              <option value="Wireless">Wireless</option>
+              <option value="Vpn">VPN</option>
+              <option value="Serial">Serial</option>
+              <option value="Power">Power</option>
+            </select>
+          </div>
+        )}
+
+        <div className="tool-group">
+          <button
+            className="btn"
+            disabled={history.past.length === 0}
+            onClick={() => setHistory((h) => undoHistory(h))}
+            title="Undo (Ctrl+Z)"
+          >
+            ↶
+          </button>
+          <button
+            className="btn"
+            disabled={history.future.length === 0}
+            onClick={() => setHistory((h) => redoHistory(h))}
+            title="Redo (Ctrl+Y)"
+          >
+            ↷
+          </button>
+          <button className="btn" onClick={() => handleFitView(false)}>
+            {lang === "fa" ? "نمای کامل" : "Fit"}
+          </button>
+        </div>
+
+        <span style={{ color: "var(--muted)", fontSize: 11, marginInlineStart: "auto" }}>
+          {statusMsg}
+        </span>
+      </div>
+
+      {/* Visible Error Banner (never swallowed) */}
+      {(errorBanner || stencilsError) && (
+        <div className="error-banner">
+          <span>{errorBanner || stencilsError}</span>
+          <div style={{ display: "flex", gap: 6 }}>
+            {stencilsError && (
+              <button className="btn" onClick={() => void loadStencilsAndStartup()}>
+                {lang === "fa" ? "تلاش مجدد" : "Retry"}
+              </button>
+            )}
+            <button className="btn" onClick={() => setErrorBanner(null)}>
+              ✕
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Main Workspace */}
+      <div className="workspace">
+        {/* Left Sidebar: Stencils / Layers / Templates */}
+        <aside className="sidebar">
+          <div className="sidebar-tabs">
+            <button
+              className={`sidebar-tab ${sidebarTab === "stencils" ? "active" : ""}`}
+              onClick={() => setSidebarTab("stencils")}
+            >
+              {lang === "fa" ? "تجهیزات" : "Stencils"}
             </button>
             <button
-              className={`nd-chip ${tool === "connect" ? "active" : ""}`}
-              onClick={() => {
-                setTool("connect");
-                setConnectFrom(null);
-              }}
+              className={`sidebar-tab ${sidebarTab === "layers" ? "active" : ""}`}
+              onClick={() => setSidebarTab("layers")}
             >
-              Connect UTP
+              {lang === "fa" ? "لایه‌ها" : "Layers"}
             </button>
-            <button className={`nd-chip ${tool === "basic" ? "active" : ""}`} onClick={() => setTool("basic")}>
-              + Box
+            <button
+              className={`sidebar-tab ${sidebarTab === "templates" ? "active" : ""}`}
+              onClick={() => setSidebarTab("templates")}
+            >
+              {lang === "fa" ? "قالب‌ها" : "Templates"}
             </button>
           </div>
 
-          <div className="nd-section-title">Theme • تم و ظاهر</div>
-          <div className="nd-chip-row">
-            <button
-              className={`nd-chip ${themeStyle === "simple" ? "active" : ""}`}
-              onClick={() => setThemeStyle("simple")}
-            >
-              Simple
-            </button>
-            <button
-              className={`nd-chip ${themeStyle === "gradient" ? "active" : ""}`}
-              onClick={() => setThemeStyle("gradient")}
-            >
-              Gradient
-            </button>
-            <button
-              className="nd-chip"
-              onClick={() => setThemeMode((m) => (m === "dark" ? "light" : "dark"))}
-            >
-              {themeMode === "dark" ? "Dark" : "Light"}
-            </button>
-          </div>
-          <div className="nd-chip-row">
-            {BRAND_ACCENTS.map((c) => (
-              <button
-                key={c}
-                className={`nd-accent-dot ${accent === c ? "active" : ""}`}
-                style={{ background: c }}
-                onClick={() => setAccent(c)}
-                title={c}
+          {sidebarTab === "stencils" && (
+            <div className="sidebar-body">
+              <input
+                className="input"
+                placeholder={lang === "fa" ? "جستجوی تجهیز..." : "Search stencils..."}
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
               />
-            ))}
-          </div>
+              <select
+                className="select"
+                value={category}
+                onChange={(e) => setCategory(e.target.value as StencilCategory | "All")}
+              >
+                {CATEGORIES.map((c) => (
+                  <option key={c.key} value={c.key}>
+                    {lang === "fa" ? c.labelFa : c.labelEn}
+                  </option>
+                ))}
+              </select>
+              <div className="stencil-grid">
+                {filteredStencils.map((st) => (
+                  <button
+                    key={st.id}
+                    className={`stencil-card ${tool === "stencil" && activeStencilId === st.id ? "active" : ""}`}
+                    onClick={() => {
+                      setActiveStencilId(st.id);
+                      setTool("stencil");
+                    }}
+                  >
+                    <strong>{lang === "fa" ? st.name_fa : st.name_en}</strong>
+                    <span style={{ color: "var(--muted)", fontSize: 10 }}>
+                      {st.rack_units ? `${st.rack_units}U` : `${st.ports.length}p`}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
-          <div className="nd-section-title">Templates • الگوهای آماده</div>
-          <div className="nd-chip-row">
-            {[
-              ["building_cctv", "CCTV"],
-              ["office_lan_vlan", "LAN VLAN"],
-              ["server_room_racks", "Rack 42U"],
-              ["multifloor_wifi", "Wi-Fi"],
-            ].map(([tid, lbl]) => (
+          {sidebarTab === "layers" && (
+            <div className="sidebar-body">
               <button
-                key={tid}
-                className="nd-chip"
+                className="btn"
                 onClick={() =>
-                  invoke<DocumentModel>("load_template", { templateId: tid })
-                    .then((d) => {
-                      commitDoc(d);
-                      setSelectedId(null);
-                      setStatus(`Template loaded: ${lbl}`);
-                    })
-                    .catch((e) => setStatus(String(e)))
+                  mutateDoc((prev) => {
+                    const id = prev.next_id;
+                    const idx = Math.min(prev.active_page_index, prev.pages.length - 1);
+                    const pages = prev.pages.map((p, i) =>
+                      i === idx
+                        ? {
+                            ...p,
+                            layers: [
+                              ...p.layers,
+                              { id, name: `Layer ${p.layers.length + 1}`, visible: true, locked: false },
+                            ],
+                          }
+                        : p
+                    );
+                    return { ...prev, pages, next_id: id + 1 };
+                  })
                 }
               >
-                {lbl}
+                + {lang === "fa" ? "افزودن لایه" : "Add Layer"}
               </button>
-            ))}
-          </div>
-
-          <div className="nd-section-title">Equipment Library • تجهیزات</div>
-          <input
-            className="nd-input"
-            placeholder="جستجو (سوئیچ / Rack / دوربین)..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            dir="auto"
-          />
-          <div className="nd-chip-row">
-            {[
-              ["All", "همه"],
-              ["RackInfrastructure", "رک"],
-              ["ActiveNetwork", "شبکه"],
-              ["CctvSecurity", "CCTV"],
-              ["AccessControl", "تردد"],
-              ["ServerStorage", "سرور"],
-              ["Endpoints", "انتهایی"],
-            ].map(([id, lbl]) => (
-              <button
-                key={id}
-                className={`nd-chip ${catFilter === id ? "active" : ""}`}
-                onClick={() => setCatFilter(id)}
-              >
-                {lbl}
-              </button>
-            ))}
-          </div>
-
-          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            {filteredStencils.map((st) => (
-              <button
-                key={st.id}
-                className={`nd-stencil-card ${tool === st.id ? "active" : ""}`}
-                onClick={() => setTool(st.id)}
-              >
-                <div>
-                  <div style={{ fontWeight: 600 }}>{st.name_en}</div>
-                  <div style={{ fontSize: 11, color: "var(--nd-muted)" }} dir="rtl">
-                    {st.name_fa}
+              {activePage.layers.map((layer) => (
+                <div
+                  key={layer.id}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    background: "var(--panel-alt)",
+                    padding: "6px 8px",
+                    borderRadius: 6,
+                    border: "1px solid var(--border)",
+                  }}
+                >
+                  <span>{layer.name}</span>
+                  <div style={{ display: "flex", gap: 4 }}>
+                    <button
+                      className="btn"
+                      onClick={() =>
+                        mutateActivePage((p) => ({
+                          ...p,
+                          layers: p.layers.map((l) => (l.id === layer.id ? { ...l, visible: !l.visible } : l)),
+                        }))
+                      }
+                    >
+                      {layer.visible ? "👁" : "✕"}
+                    </button>
+                    <button
+                      className="btn"
+                      onClick={() =>
+                        mutateActivePage((p) => ({
+                          ...p,
+                          layers: p.layers.map((l) => (l.id === layer.id ? { ...l, locked: !l.locked } : l)),
+                        }))
+                      }
+                    >
+                      {layer.locked ? "🔒" : "🔓"}
+                    </button>
+                    {activePage.layers.length > 1 && (
+                      <button
+                        className="btn danger"
+                        onClick={() =>
+                          mutateActivePage((p) => ({
+                            ...p,
+                            layers: p.layers.filter((l) => l.id !== layer.id),
+                          }))
+                        }
+                      >
+                        🗑
+                      </button>
+                    )}
                   </div>
                 </div>
-                {st.rack_units && <span style={{ fontSize: 10.5, color: "var(--nd-cyan)" }}>{st.rack_units}U</span>}
-              </button>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
+
+          {sidebarTab === "templates" && (
+            <div className="sidebar-body">
+              {templates.map((t) => (
+                <button
+                  key={t.id}
+                  className="stencil-card"
+                  style={{ textAlign: "start", padding: 10 }}
+                  onClick={() => void handleLoadTemplate(t.id)}
+                >
+                  <strong>{lang === "fa" ? t.name_fa : t.name_en}</strong>
+                  <span style={{ color: "var(--muted)", fontSize: 11 }}>{t.description}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </aside>
 
-        {/* Center Interactive SVG Vector Canvas */}
-        <main className="nd-canvas-wrap">
+        {/* Center Canvas */}
+        <main className="canvas-wrap">
+          {doc.grid.show_rulers && (
+            <>
+              <div className="ruler-top" />
+              <div className="ruler-left" />
+            </>
+          )}
+
           <svg
+            ref={svgRef}
             width="100%"
             height="100%"
-            onClick={handleCanvasClick}
-            onPointerDown={(e) => {
-              if (e.button === 1 || e.altKey) {
-                panRef.current = {
-                  startX: e.clientX,
-                  startY: e.clientY,
-                  origPanX: page.camera.pan_x,
-                  origPanY: page.camera.pan_y,
-                };
-              } else {
-                setSelectedId(null);
-              }
+            style={{
+              cursor:
+                tool === "pan" || spacePressed
+                  ? "grab"
+                  : tool === "connect"
+                  ? "crosshair"
+                  : tool !== "select"
+                  ? "copy"
+                  : "default",
             }}
-            onPointerMove={handleSvgPointerMove}
-            onPointerUp={handleSvgPointerUp}
             onWheel={handleWheel}
+            onPointerDown={handleCanvasPointerDown}
+            onPointerMove={handleCanvasPointerMove}
+            onPointerUp={handleCanvasPointerUp}
           >
             <defs>
               <pattern
-                id="ndGrid"
-                width={doc.grid.spacing * page.camera.zoom}
-                height={doc.grid.spacing * page.camera.zoom}
+                id="nodera-grid"
+                width={gridStepPx}
+                height={gridStepPx}
+                x={gridOffsetX}
+                y={gridOffsetY}
                 patternUnits="userSpaceOnUse"
-                x={page.camera.pan_x % (doc.grid.spacing * page.camera.zoom)}
-                y={page.camera.pan_y % (doc.grid.spacing * page.camera.zoom)}
               >
-                <path
-                  d={`M ${doc.grid.spacing * page.camera.zoom} 0 L 0 0 0 ${doc.grid.spacing * page.camera.zoom}`}
-                  fill="none"
-                  stroke="var(--nd-grid)"
-                  strokeWidth="1"
+                <circle
+                  cx={1}
+                  cy={1}
+                  r={1}
+                  fill={themeMode === "dark" ? "rgba(148,163,184,0.22)" : "rgba(15,23,42,0.18)"}
                 />
               </pattern>
             </defs>
 
-            {doc.grid.visible && <rect width="100%" height="100%" fill="url(#ndGrid)" />}
+            {doc.grid.visible && <rect width="100%" height="100%" fill="url(#nodera-grid)" />}
 
-            <g transform={`translate(${page.camera.pan_x}, ${page.camera.pan_y}) scale(${page.camera.zoom})`}>
-              {/* FOV Cones */}
-              {page.shapes.map((s) => {
+            <g transform={`translate(${activePage.camera.pan.x} ${activePage.camera.pan.y}) scale(${activePage.camera.zoom})`}>
+              {/* Smart alignment guides */}
+              {guideLines.x !== undefined && (
+                <line x1={guideLines.x} y1={-4000} x2={guideLines.x} y2={4000} stroke="#00E5E5" strokeDasharray="4 4" strokeWidth={1} />
+              )}
+              {guideLines.y !== undefined && (
+                <line x1={-4000} y1={guideLines.y} x2={4000} y2={guideLines.y} stroke="#00E5E5" strokeDasharray="4 4" strokeWidth={1} />
+              )}
+
+              {/* Camera FOV cones */}
+              {activePage.shapes.map((s) => {
                 if (!s.fov?.enabled) return null;
-                const cx = s.rect.x + s.rect.w / 2;
-                const cy = s.rect.y + s.rect.h / 2;
-                const r = Math.min(420, Math.max(30, s.fov.range_meters * 12));
+                const layer = activePage.layers.find((l) => l.id === s.layer_id);
+                if (layer && !layer.visible) return null;
+                const cx = s.rect.x + s.rect.w * 0.5;
+                const cy = s.rect.y + s.rect.h * 0.5;
+                const r = Math.max(24, Math.min(500, s.fov.range_meters * 12));
                 const half = ((s.fov.angle_deg * 0.5) * Math.PI) / 180;
                 const hd = (s.fov.heading_deg * Math.PI) / 180;
                 const x0 = cx + Math.cos(hd - half) * r;
@@ -810,420 +1878,680 @@ export default function App() {
                   <path
                     key={`fov-${s.id}`}
                     d={`M ${cx} ${cy} L ${x0} ${y0} A ${r} ${r} 0 ${large} 1 ${x1} ${y1} Z`}
-                    fill={`rgba(${s.fov.color_rgba[0]},${s.fov.color_rgba[1]},${s.fov.color_rgba[2]},${s.fov.color_rgba[3] / 255})`}
+                    fill={`rgba(${s.fov.color_rgba[0]},${s.fov.color_rgba[1]},${s.fov.color_rgba[2]},${(
+                      s.fov.color_rgba[3] / 255
+                    ).toFixed(3)})`}
                     stroke="#00E5E5"
                     strokeWidth={1}
+                    pointerEvents="none"
                   />
                 );
               })}
 
-              {/* Smart Orthogonal Connectors */}
-              {page.connectors.map((c) => {
-                const s1 = page.shapes.find((s) => s.id === c.from.shape_id);
-                const s2 = page.shapes.find((s) => s.id === c.to.shape_id);
-                if (!s1 || !s2) return null;
-                const x1 = s1.rect.x + s1.rect.w;
-                const y1 = s1.rect.y + s1.rect.h / 2;
-                const x2 = s2.rect.x;
-                const y2 = s2.rect.y + s2.rect.h / 2;
-                const mx = (x1 + x2) / 2;
-                const pts = `${x1},${y1} ${mx},${y1} ${mx},${y2} ${x2},${y2}`;
-                const lbl = toPersianDigits(
-                  [c.speed_label, c.vlan ? `VLAN ${c.vlan}` : "", c.length_meters ? `${c.length_meters}m` : ""]
-                    .filter(Boolean)
-                    .join(" • "),
-                  persianDigits,
-                );
+              {/* Smart Connectors (live rerouting + clickable selection) */}
+              {activePage.connectors.map((conn) => {
+                const pts = routeConnectorLocal(conn, activePage, stencilMap);
+                if (pts.length < 2) return null;
+                const pointsStr = pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+                const mid = pts[Math.floor(pts.length / 2)];
+                const isSel = selectedConnId === conn.id;
+                const strokeCol = isSel ? "#00E5E5" : rgbaToHex(conn.color);
+                const lbl = formatConnectorLabel(conn);
                 return (
-                  <g key={c.id}>
+                  <g
+                    key={`conn-${conn.id}`}
+                    style={{ cursor: "pointer" }}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      setSelectedIds(new Set());
+                      setSelectedConnId(conn.id);
+                    }}
+                  >
+                    <polyline points={pointsStr} fill="none" stroke="transparent" strokeWidth={12} />
                     <polyline
-                      points={pts}
+                      points={pointsStr}
                       fill="none"
-                      stroke={`rgb(${c.color[0]},${c.color[1]},${c.color[2]})`}
-                      strokeWidth={c.width}
+                      stroke={strokeCol}
+                      strokeWidth={isSel ? conn.width + 1.4 : conn.width}
                       strokeLinecap="round"
                       strokeLinejoin="round"
-                      opacity={0.85}
+                      strokeDasharray={conn.media === "Wireless" || conn.media === "Vpn" ? "6 4" : undefined}
                     />
-                    {liveFlow && (
-                      <polyline
-                        points={pts}
-                        fill="none"
-                        stroke="#00E5E5"
-                        strokeWidth={Math.max(1.5, c.width * 0.8)}
-                        strokeLinecap="round"
-                        className="nd-link-flow"
-                      />
-                    )}
                     {lbl && (
-                      <text x={mx} y={(y1 + y2) / 2 - 8} textAnchor="middle" fill="var(--nd-muted)" fontSize="11">
-                        {lbl}
+                      <text
+                        x={mid.x}
+                        y={mid.y - 8}
+                        textAnchor="middle"
+                        fill={themeMode === "dark" ? "#CBD5E1" : "#334155"}
+                        fontSize={11}
+                        fontFamily="Vazirmatn, Exo 2, sans-serif"
+                      >
+                        {formatDisplayDigits(lbl, persianDigits)}
                       </text>
                     )}
                   </g>
                 );
               })}
 
-              {/* Shapes & Vector Equipment */}
-              {page.shapes.map((s) => {
-                const isSel = s.id === selectedId;
-                const isRack = s.stencil_id?.startsWith("rack_");
-                const isCam = s.stencil_id?.startsWith("cam_");
-                const isSwitch = s.stencil_id?.startsWith("switch_") || s.stencil_id === "nvr_16ch";
-                const strokeCol = isSel ? "var(--nd-cyan)" : isCam ? "#00E5E5" : "var(--nd-accent)";
+              {/* Shapes + Real Stencil VectorPrimitives + Ports + Rack Summary */}
+              {activePage.shapes.map((shape) => {
+                const layer = activePage.layers.find((l) => l.id === shape.layer_id);
+                if (layer && !layer.visible) return null;
+                const isSel = selectedIds.has(shape.id);
+                const st = shape.stencil_id ? stencilMap.get(shape.stencil_id) : undefined;
+                const rackSum = isRackCabinet(shape) ? summarizeRackLocal(shape, activePage.shapes) : null;
+
                 return (
-                  <g
-                    key={s.id}
-                    onPointerDown={(e) => handleShapePointerDown(e, s)}
-                    style={{ cursor: "grab" }}
-                  >
-                    <rect
-                      x={s.rect.x}
-                      y={s.rect.y}
-                      width={s.rect.w}
-                      height={s.rect.h}
-                      rx={isCam ? s.rect.h / 2 : 7}
-                      fill={isRack ? "rgba(12,15,24,0.82)" : "rgba(20,25,38,0.94)"}
-                      stroke={strokeCol}
-                      strokeWidth={isSel ? 2.4 : 1.5}
+                  <g key={shape.id} onPointerDown={(e) => handleShapePointerDown(e, shape)}>
+                    <StencilRenderer
+                      shape={shape}
+                      stencil={st}
+                      zoom={activePage.camera.zoom}
+                      isDark={themeMode === "dark"}
+                      isSelected={isSel}
+                      connectMode={tool === "connect"}
+                      hoveredPortId={hoveredPort?.shapeId === shape.id ? hoveredPort.portId : null}
+                      pendingFromPortId={pendingConnect?.shapeId === shape.id ? pendingConnect.portId : null}
+                      rackSummary={rackSum}
+                      persianDigits={persianDigits}
+                      onPortHover={(sid, port) => setHoveredPort(port ? { shapeId: sid, portId: port.id } : null)}
+                      onPortPointerDown={(_e, s, port: PortDef) => completeConnection(s.id, port.id)}
                     />
-                    {/* LOD detail: LED + numbered ports when zoomed >= 0.65 */}
-                    {page.camera.zoom >= 0.65 && (
-                      <circle
-                        cx={s.rect.x + 12}
-                        cy={s.rect.y + 12}
-                        r={3.5}
-                        fill={s.meta.active ? "#34D399" : "#EF4444"}
-                      />
-                    )}
-                    {isSwitch && page.camera.zoom >= 0.65 && (
-                      <g>
-                        {Array.from({ length: 12 }).map((_, pi) => (
-                          <rect
-                            key={pi}
-                            x={s.rect.x + 26 + pi * 13}
-                            y={s.rect.y + s.rect.h - 16}
-                            width={9}
-                            height={9}
-                            rx={1.5}
-                            fill="#090B12"
-                            stroke="#4E5C7A"
-                            strokeWidth={0.8}
-                          />
-                        ))}
-                      </g>
-                    )}
-                    {isCam && (
-                      <circle
-                        cx={s.rect.x + s.rect.w * 0.72}
-                        cy={s.rect.y + s.rect.h * 0.5}
-                        r={9}
-                        fill="#050609"
-                        stroke="#00E5E5"
-                        strokeWidth={1.6}
-                      />
-                    )}
-                    <text
-                      x={s.rect.x + s.rect.w / 2}
-                      y={s.stencil_id ? s.rect.y + s.rect.h + 16 : s.rect.y + s.rect.h / 2 + 4}
-                      textAnchor="middle"
-                      fill="var(--nd-text)"
-                      fontSize="12"
-                      fontWeight="600"
-                    >
-                      {toPersianDigits(s.text, persianDigits)}
-                    </text>
                   </g>
                 );
               })}
+
+              {/* Single-selection Resize (8 handles) + Rotate handle */}
+              {singleSelectedShape && (
+                <g>
+                  {(
+                    [
+                      ["nw", singleSelectedShape.rect.x, singleSelectedShape.rect.y],
+                      ["n", singleSelectedShape.rect.x + singleSelectedShape.rect.w * 0.5, singleSelectedShape.rect.y],
+                      ["ne", singleSelectedShape.rect.x + singleSelectedShape.rect.w, singleSelectedShape.rect.y],
+                      ["e", singleSelectedShape.rect.x + singleSelectedShape.rect.w, singleSelectedShape.rect.y + singleSelectedShape.rect.h * 0.5],
+                      ["se", singleSelectedShape.rect.x + singleSelectedShape.rect.w, singleSelectedShape.rect.y + singleSelectedShape.rect.h],
+                      ["s", singleSelectedShape.rect.x + singleSelectedShape.rect.w * 0.5, singleSelectedShape.rect.y + singleSelectedShape.rect.h],
+                      ["sw", singleSelectedShape.rect.x, singleSelectedShape.rect.y + singleSelectedShape.rect.h],
+                      ["w", singleSelectedShape.rect.x, singleSelectedShape.rect.y + singleSelectedShape.rect.h * 0.5],
+                    ] as [ResizeHandle, number, number][]
+                  ).map(([hName, hx, hy]) => (
+                    <rect
+                      key={hName}
+                      x={hx - 4}
+                      y={hy - 4}
+                      width={8}
+                      height={8}
+                      rx={2}
+                      fill="#00E5E5"
+                      stroke="#050609"
+                      strokeWidth={1}
+                      style={{ cursor: `${hName}-resize` }}
+                      onPointerDown={(e) => handleResizePointerDown(e, singleSelectedShape, hName)}
+                    />
+                  ))}
+                  {/* Rotate handle */}
+                  <line
+                    x1={singleSelectedShape.rect.x + singleSelectedShape.rect.w * 0.5}
+                    y1={singleSelectedShape.rect.y}
+                    x2={singleSelectedShape.rect.x + singleSelectedShape.rect.w * 0.5}
+                    y2={singleSelectedShape.rect.y - 20}
+                    stroke="#8B5CF6"
+                    strokeWidth={1.2}
+                  />
+                  <circle
+                    cx={singleSelectedShape.rect.x + singleSelectedShape.rect.w * 0.5}
+                    cy={singleSelectedShape.rect.y - 22}
+                    r={5}
+                    fill="#8B5CF6"
+                    stroke="#F4F7FB"
+                    strokeWidth={1}
+                    style={{ cursor: "grab" }}
+                    onPointerDown={(e) => handleRotatePointerDown(e, singleSelectedShape)}
+                  />
+                </g>
+              )}
+
+              {/* Rubber-band selection box */}
+              {rubberBand && (
+                <rect
+                  x={rubberBand.x}
+                  y={rubberBand.y}
+                  width={rubberBand.w}
+                  height={rubberBand.h}
+                  fill="rgba(0,229,229,0.1)"
+                  stroke="#00E5E5"
+                  strokeDasharray="4 3"
+                  strokeWidth={1}
+                />
+              )}
             </g>
           </svg>
-          <div className="nd-floating-dock">
-            <button
-              className="nd-btn"
-              onClick={() =>
-                setDoc({
-                  ...doc,
-                  pages: doc.pages.map((p, i) =>
-                    i === doc.active_page_index
-                      ? { ...p, camera: { ...p.camera, zoom: Math.max(0.25, p.camera.zoom / 1.15) } }
-                      : p,
-                  ),
-                })
-              }
-            >
-              −
-            </button>
-            <button
-              className="nd-btn"
-              onClick={() =>
-                setDoc({
-                  ...doc,
-                  pages: doc.pages.map((p, i) =>
-                    i === doc.active_page_index ? { ...p, camera: { pan_x: 60, pan_y: 40, zoom: 1 } } : p,
-                  ),
-                })
-              }
-            >
-              {toPersianDigits(`${Math.round(page.camera.zoom * 100)}%`, persianDigits)}
-            </button>
-            <button
-              className="nd-btn"
-              onClick={() =>
-                setDoc({
-                  ...doc,
-                  pages: doc.pages.map((p, i) =>
-                    i === doc.active_page_index
-                      ? { ...p, camera: { ...p.camera, zoom: Math.min(4.0, p.camera.zoom * 1.15) } }
-                      : p,
-                  ),
-                })
-              }
-            >
-              +
-            </button>
-            <button
-              className={`nd-chip ${liveFlow ? "active" : ""}`}
-              onClick={() => setLiveFlow((v) => !v)}
-            >
-              {liveFlow ? "⚡ Flow ON" : "Flow OFF"}
-            </button>
-            <button
-              className="nd-btn primary"
-              onClick={() =>
-                invoke<
-                  { equipment_type: string; model: string; brand: string; quantity: number; total_watts: number; total_rack_u: number }[]
-                >("get_bom_preview", { doc })
-                  .then(setBomRows)
-                  .catch((e) => setStatus(String(e)))
-              }
-            >
-              BOM Table
-            </button>
-          </div>
         </main>
 
-        {/* Right Properties Inspector */}
-        <aside className="nd-inspector">
-          <div className="nd-section-title">Properties • ویژگی‌ها</div>
-          {selectedShape ? (
-            <>
-              <label style={{ fontSize: 11.5, color: "var(--nd-muted)" }}>Label (فارسی / English)</label>
-              <input
-                className="nd-input"
-                dir="auto"
-                value={selectedShape.text}
-                onChange={(e) => updateSelected({ text: e.target.value })}
-              />
-              <div className="nd-prop-row">
-                <span>IP</span>
+        {/* Right Inspector: Shape / Connector / Document */}
+        <aside className="inspector">
+          {selectedConnector ? (
+            <div className="prop-section">
+              <div className="prop-title">{lang === "fa" ? "ویژگی‌های کانکتور" : "Connector Properties"}</div>
+              <div className="prop-row">
+                <span>Kind</span>
+                <select
+                  className="select"
+                  value={selectedConnector.kind}
+                  onChange={(e) => {
+                    const kind = e.target.value as ConnectorKind;
+                    mutateActivePage((p) => ({
+                      ...p,
+                      connectors: p.connectors.map((c) => (c.id === selectedConnector.id ? { ...c, kind } : c)),
+                    }));
+                  }}
+                >
+                  <option value="Orthogonal">Orthogonal</option>
+                  <option value="Straight">Straight</option>
+                  <option value="Curved">Curved</option>
+                </select>
+              </div>
+              <div className="prop-row">
+                <span>Media</span>
+                <select
+                  className="select"
+                  value={selectedConnector.media}
+                  onChange={(e) => {
+                    const media = e.target.value as LinkMedia;
+                    const { color } = mediaStyle(media);
+                    mutateActivePage((p) => ({
+                      ...p,
+                      connectors: p.connectors.map((c) =>
+                        c.id === selectedConnector.id ? { ...c, media, color } : c
+                      ),
+                    }));
+                  }}
+                >
+                  <option value="Utp">UTP</option>
+                  <option value="Fiber">Fiber</option>
+                  <option value="Wireless">Wireless</option>
+                  <option value="Vpn">VPN</option>
+                  <option value="Serial">Serial</option>
+                  <option value="Power">Power</option>
+                </select>
+              </div>
+              <div className="prop-row">
+                <span>Label</span>
                 <input
-                  className="nd-input"
-                  style={{ width: 150 }}
-                  value={selectedShape.meta.ip_address}
-                  onChange={(e) =>
-                    updateSelected({ meta: { ...selectedShape.meta, ip_address: e.target.value } })
-                  }
+                  className="input"
+                  value={selectedConnector.label}
+                  onChange={(e) => {
+                    const label = e.target.value;
+                    mutateActivePage((p) => ({
+                      ...p,
+                      connectors: p.connectors.map((c) => (c.id === selectedConnector.id ? { ...c, label } : c)),
+                    }));
+                  }}
                 />
               </div>
-              <div className="nd-prop-row">
+              <div className="prop-row">
+                <span>Speed</span>
+                <input
+                  className="input ltr"
+                  value={selectedConnector.speed_label}
+                  onChange={(e) => {
+                    const speed_label = e.target.value;
+                    mutateActivePage((p) => ({
+                      ...p,
+                      connectors: p.connectors.map((c) =>
+                        c.id === selectedConnector.id ? { ...c, speed_label } : c
+                      ),
+                    }));
+                  }}
+                />
+              </div>
+              <div className="prop-row">
                 <span>VLAN</span>
                 <input
-                  className="nd-input"
-                  style={{ width: 150 }}
-                  value={selectedShape.meta.vlan}
-                  onChange={(e) =>
-                    updateSelected({ meta: { ...selectedShape.meta, vlan: e.target.value } })
-                  }
+                  className="input ltr"
+                  value={selectedConnector.vlan}
+                  onChange={(e) => {
+                    const vlan = e.target.value;
+                    mutateActivePage((p) => ({
+                      ...p,
+                      connectors: p.connectors.map((c) => (c.id === selectedConnector.id ? { ...c, vlan } : c)),
+                    }));
+                  }}
                 />
               </div>
-              <div className="nd-prop-row">
-                <span>Model</span>
+              <div className="prop-row">
+                <span>Length (m)</span>
                 <input
-                  className="nd-input"
-                  style={{ width: 150 }}
-                  value={selectedShape.meta.model}
-                  onChange={(e) =>
-                    updateSelected({ meta: { ...selectedShape.meta, model: e.target.value } })
-                  }
+                  className="input ltr"
+                  type="number"
+                  value={selectedConnector.length_meters ?? ""}
+                  onChange={(e) => {
+                    const val = e.target.value ? Number(e.target.value) : null;
+                    mutateActivePage((p) => ({
+                      ...p,
+                      connectors: p.connectors.map((c) =>
+                        c.id === selectedConnector.id ? { ...c, length_meters: val } : c
+                      ),
+                    }));
+                  }}
                 />
               </div>
-              <label className="nd-prop-row">
-                <span>Active LED</span>
+              <div className="prop-row">
+                <span>Color</span>
                 <input
-                  type="checkbox"
-                  checked={selectedShape.meta.active}
-                  onChange={(e) =>
-                    updateSelected({ meta: { ...selectedShape.meta, active: e.target.checked } })
-                  }
+                  type="color"
+                  value={rgbaToHex(selectedConnector.color)}
+                  onChange={(e) => {
+                    const color = hexToRgba(e.target.value);
+                    mutateActivePage((p) => ({
+                      ...p,
+                      connectors: p.connectors.map((c) => (c.id === selectedConnector.id ? { ...c, color } : c)),
+                    }));
+                  }}
                 />
-              </label>
+              </div>
+              <div className="prop-row">
+                <span>Width</span>
+                <input
+                  className="input ltr"
+                  type="number"
+                  min={1}
+                  max={10}
+                  step={0.5}
+                  value={selectedConnector.width}
+                  onChange={(e) => {
+                    const width = Math.max(1, Number(e.target.value) || 2);
+                    mutateActivePage((p) => ({
+                      ...p,
+                      connectors: p.connectors.map((c) => (c.id === selectedConnector.id ? { ...c, width } : c)),
+                    }));
+                  }}
+                />
+              </div>
+              <button className="btn danger" onClick={handleDeleteSelection}>
+                {lang === "fa" ? "حذف کانکتور" : "Delete Connector"}
+              </button>
+            </div>
+          ) : singleSelectedShape ? (
+            <>
+              <div className="prop-section">
+                <div className="prop-title">{lang === "fa" ? "ویژگی‌های شکل" : "Shape Properties"}</div>
+                <div className="prop-row">
+                  <span>{lang === "fa" ? "متن" : "Text"}</span>
+                  <input
+                    className="input"
+                    value={singleSelectedShape.text}
+                    onChange={(e) => {
+                      const text = e.target.value;
+                      mutateActivePage((p) => ({
+                        ...p,
+                        shapes: p.shapes.map((s) =>
+                          s.id === singleSelectedShape.id
+                            ? { ...s, text, meta: { ...s.meta, display_name: text } }
+                            : s
+                        ),
+                      }));
+                    }}
+                  />
+                </div>
+                <div className="prop-row">
+                  <span>{lang === "fa" ? "رنگ خط" : "Stroke"}</span>
+                  <input
+                    type="color"
+                    value={rgbaToHex(singleSelectedShape.style.stroke)}
+                    onChange={(e) => {
+                      const stroke = hexToRgba(e.target.value);
+                      mutateActivePage((p) => ({
+                        ...p,
+                        shapes: p.shapes.map((s) =>
+                          s.id === singleSelectedShape.id ? { ...s, style: { ...s.style, stroke } } : s
+                        ),
+                      }));
+                    }}
+                  />
+                </div>
+                <div className="prop-row">
+                  <span>{lang === "fa" ? "چرخش °" : "Rotate °"}</span>
+                  <input
+                    className="input ltr"
+                    type="number"
+                    value={Math.round(singleSelectedShape.rotation_deg)}
+                    onChange={(e) => {
+                      const deg = Number(e.target.value) || 0;
+                      mutateActivePage((p) => ({
+                        ...p,
+                        shapes: p.shapes.map((s) =>
+                          s.id === singleSelectedShape.id ? { ...s, rotation_deg: deg } : s
+                        ),
+                      }));
+                    }}
+                  />
+                </div>
+                <div className="prop-row">
+                  <span>{lang === "fa" ? "لایه" : "Layer"}</span>
+                  <select
+                    className="select"
+                    value={singleSelectedShape.layer_id}
+                    onChange={(e) => {
+                      const layer_id = Number(e.target.value);
+                      mutateActivePage((p) => ({
+                        ...p,
+                        shapes: p.shapes.map((s) =>
+                          s.id === singleSelectedShape.id ? { ...s, layer_id } : s
+                        ),
+                      }));
+                    }}
+                  >
+                    {activePage.layers.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
 
-              {selectedShape.fov && (
-                <>
-                  <div className="nd-section-title" style={{ marginTop: 8 }}>
-                    CCTV FOV Cone • مخروط دید
-                  </div>
-                  <label className="nd-prop-row">
-                    <span>Show FOV</span>
-                    <input
-                      type="checkbox"
-                      checked={selectedShape.fov.enabled}
-                      onChange={(e) =>
-                        updateSelected({ fov: { ...selectedShape.fov!, enabled: e.target.checked } })
-                      }
-                    />
-                  </label>
-                  <label style={{ fontSize: 11.5 }}>
-                    Angle ({selectedShape.fov.angle_deg}°)
-                    <input
-                      type="range"
-                      min={15}
-                      max={360}
-                      value={selectedShape.fov.angle_deg}
-                      onChange={(e) =>
-                        updateSelected({ fov: { ...selectedShape.fov!, angle_deg: Number(e.target.value) } })
-                      }
-                      style={{ width: "100%" }}
-                    />
-                  </label>
-                  <label style={{ fontSize: 11.5 }}>
-                    Range ({selectedShape.fov.range_meters}m)
-                    <input
-                      type="range"
-                      min={3}
-                      max={60}
-                      value={selectedShape.fov.range_meters}
-                      onChange={(e) =>
-                        updateSelected({ fov: { ...selectedShape.fov!, range_meters: Number(e.target.value) } })
-                      }
-                      style={{ width: "100%" }}
-                    />
-                  </label>
-                  <label style={{ fontSize: 11.5 }}>
-                    Heading ({selectedShape.fov.heading_deg}°)
-                    <input
-                      type="range"
-                      min={-180}
-                      max={180}
-                      value={selectedShape.fov.heading_deg}
-                      onChange={(e) =>
-                        updateSelected({ fov: { ...selectedShape.fov!, heading_deg: Number(e.target.value) } })
-                      }
-                      style={{ width: "100%" }}
-                    />
-                  </label>
-                </>
-              )}
+              {/* Technical metadata inputs stay raw ASCII/LTR (never Persian-digit mutated) */}
+              <div className="prop-section">
+                <div className="prop-title">{lang === "fa" ? "اطلاعات فنی (BOM)" : "Equipment Metadata"}</div>
+                <div className="prop-row">
+                  <span>IP</span>
+                  <input
+                    className="input ltr"
+                    value={singleSelectedShape.meta.ip_address}
+                    onChange={(e) => {
+                      const ip_address = e.target.value;
+                      mutateActivePage((p) => ({
+                        ...p,
+                        shapes: p.shapes.map((s) =>
+                          s.id === singleSelectedShape.id ? { ...s, meta: { ...s.meta, ip_address } } : s
+                        ),
+                      }));
+                    }}
+                  />
+                </div>
+                <div className="prop-row">
+                  <span>MAC</span>
+                  <input
+                    className="input ltr"
+                    value={singleSelectedShape.meta.mac_address}
+                    onChange={(e) => {
+                      const mac_address = e.target.value;
+                      mutateActivePage((p) => ({
+                        ...p,
+                        shapes: p.shapes.map((s) =>
+                          s.id === singleSelectedShape.id ? { ...s, meta: { ...s.meta, mac_address } } : s
+                        ),
+                      }));
+                    }}
+                  />
+                </div>
+                <div className="prop-row">
+                  <span>Model</span>
+                  <input
+                    className="input ltr"
+                    value={singleSelectedShape.meta.model}
+                    onChange={(e) => {
+                      const model = e.target.value;
+                      mutateActivePage((p) => ({
+                        ...p,
+                        shapes: p.shapes.map((s) =>
+                          s.id === singleSelectedShape.id ? { ...s, meta: { ...s.meta, model } } : s
+                        ),
+                      }));
+                    }}
+                  />
+                </div>
+                <div className="prop-row">
+                  <span>VLAN</span>
+                  <input
+                    className="input ltr"
+                    value={singleSelectedShape.meta.vlan}
+                    onChange={(e) => {
+                      const vlan = e.target.value;
+                      mutateActivePage((p) => ({
+                        ...p,
+                        shapes: p.shapes.map((s) =>
+                          s.id === singleSelectedShape.id ? { ...s, meta: { ...s.meta, vlan } } : s
+                        ),
+                      }));
+                    }}
+                  />
+                </div>
+                <div className="prop-row">
+                  <span>Watts</span>
+                  <input
+                    className="input ltr"
+                    type="number"
+                    value={singleSelectedShape.meta.power_watts ?? ""}
+                    onChange={(e) => {
+                      const power_watts = e.target.value ? Number(e.target.value) : null;
+                      mutateActivePage((p) => ({
+                        ...p,
+                        shapes: p.shapes.map((s) =>
+                          s.id === singleSelectedShape.id ? { ...s, meta: { ...s.meta, power_watts } } : s
+                        ),
+                      }));
+                    }}
+                  />
+                </div>
+                <button className="btn danger" onClick={handleDeleteSelection}>
+                  {lang === "fa" ? "حذف شکل" : "Delete Shape"}
+                </button>
+              </div>
             </>
           ) : (
-            <div style={{ fontSize: 12, color: "var(--nd-muted)" }}>
-              یک تجهیز یا شکل را روی بوم انتخاب کنید.
+            <div className="prop-section">
+              <div className="prop-title">{lang === "fa" ? "سند" : "Document"}</div>
+              <div className="prop-row">
+                <span>{lang === "fa" ? "عنوان" : "Title"}</span>
+                <input
+                  className="input"
+                  value={doc.title}
+                  onChange={(e) => mutateDoc((p) => ({ ...p, title: e.target.value }))}
+                />
+              </div>
+              <div style={{ color: "var(--muted)", fontSize: 11 }}>
+                {formatDisplayDigits(
+                  `${activePage.shapes.length} shapes • ${activePage.connectors.length} links • ${stencils.length} stencils`,
+                  persianDigits
+                )}
+              </div>
             </div>
           )}
-
-          <div className="nd-section-title" style={{ marginTop: 12 }}>
-            Export Options • تنظیمات خروجی
-          </div>
-          <div className="nd-chip-row">
-            {(["dark", "light", "transparent"] as const).map((bg) => (
-              <button
-                key={bg}
-                className={`nd-chip ${exportBg === bg ? "active" : ""}`}
-                onClick={() => setExportBg(bg)}
-              >
-                {bg}
-              </button>
-            ))}
-          </div>
-          <label className="nd-prop-row">
-            <span>ارقام فارسی (۱۲۳)</span>
-            <input
-              type="checkbox"
-              checked={persianDigits}
-              onChange={(e) => setPersianDigits(e.target.checked)}
-            />
-          </label>
         </aside>
       </div>
 
-      {/* 3. Multi-Page & Status Bar */}
-      <footer className="nd-statusbar">
-        <div className="nd-pages">
-          {doc.pages.map((p, idx) => (
-            <button
+      {/* Statusbar + Page Management */}
+      <footer className="statusbar">
+        <div className="page-tabs">
+          {doc.pages.map((p, i) => (
+            <div
               key={p.id}
-              className={`nd-chip ${idx === doc.active_page_index ? "active" : ""}`}
+              className={`page-tab ${i === doc.active_page_index ? "active" : ""}`}
               onClick={() => {
-                setDoc({ ...doc, active_page_index: idx });
-                setSelectedId(null);
+                mutateDoc((prev) => ({ ...prev, active_page_index: i }), false);
+                setSelectedIds(new Set());
+                setSelectedConnId(null);
               }}
+              onDoubleClick={() => renamePage(i)}
             >
-              {p.name}
-            </button>
+              <span>{p.name}</span>
+              {i > 0 && (
+                <span
+                  title="Move Left"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    movePage(i, -1);
+                  }}
+                >
+                  ‹
+                </span>
+              )}
+              {i < doc.pages.length - 1 && (
+                <span
+                  title="Move Right"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    movePage(i, 1);
+                  }}
+                >
+                  ›
+                </span>
+              )}
+              {doc.pages.length > 1 && (
+                <span
+                  title="Delete Page"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    deletePage(i);
+                  }}
+                >
+                  ×
+                </span>
+              )}
+            </div>
           ))}
+          <button className="page-tab" onClick={addPage}>
+            +
+          </button>
+        </div>
+
+        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
           <button
-            className="nd-chip"
-            onClick={() => {
-              const id = doc.next_id;
-              const n = doc.pages.length + 1;
-              commitDoc({
-                ...doc,
-                next_id: id + 1,
-                active_page_index: doc.pages.length,
-                pages: [
-                  ...doc.pages,
-                  {
-                    id,
-                    name: `صفحه ${n} / Page ${n}`,
-                    layers: [{ id: 1, name: "Layer 1", visible: true, locked: false }],
-                    shapes: [],
-                    connectors: [],
-                    camera: { pan_x: 60, pan_y: 40, zoom: 1 },
-                  },
-                ],
-              });
-            }}
+            className="btn"
+            onClick={() =>
+              mutateActivePage(
+                (p) => ({ ...p, camera: { ...p.camera, zoom: clampZoom(p.camera.zoom / 1.2) } }),
+                false
+              )
+            }
+          >
+            −
+          </button>
+          <span style={{ minWidth: 48, textAlign: "center" }}>
+            {formatDisplayDigits(`${Math.round(activePage.camera.zoom * 100)}%`, persianDigits)}
+          </span>
+          <button
+            className="btn"
+            onClick={() =>
+              mutateActivePage(
+                (p) => ({ ...p, camera: { ...p.camera, zoom: clampZoom(p.camera.zoom * 1.2) } }),
+                false
+              )
+            }
           >
             +
           </button>
         </div>
-        <div>
-          {toPersianDigits(`${Math.round(page.camera.zoom * 100)}%`, persianDigits)} • {status}
-        </div>
       </footer>
 
+      {/* BOM Modal */}
       {bomRows && (
-        <div className="nd-modal-backdrop" onClick={() => setBomRows(null)}>
-          <div className="nd-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-backdrop" onClick={() => setBomRows(null)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <strong>Bill of Materials (BOM) — لیست تجهیزات نقشه</strong>
-              <button className="nd-btn" onClick={() => setBomRows(null)}>✕</button>
+              <strong>{lang === "fa" ? "لیست تجهیزات (BOM)" : "Bill of Materials (BOM)"}</strong>
+              <div style={{ display: "flex", gap: 6 }}>
+                <button className="btn" onClick={() => void handleExportBom("csv")}>
+                  CSV
+                </button>
+                <button className="btn" onClick={() => void handleExportBom("xlsx")}>
+                  Excel (.xlsx)
+                </button>
+                <button className="btn" onClick={() => setBomRows(null)}>
+                  ✕
+                </button>
+              </div>
             </div>
-            <div style={{ overflowY: "auto" }}>
-              <table className="nd-bom-table">
-                <thead>
-                  <tr>
-                    <th>Equipment</th>
-                    <th>Model</th>
-                    <th>Qty</th>
-                    <th>Watts</th>
-                    <th>Rack U</th>
+            <table className="bom-table">
+              <thead>
+                <tr>
+                  <th>Item</th>
+                  <th>Model</th>
+                  <th>Qty</th>
+                  <th>Watts</th>
+                  <th>IPs</th>
+                </tr>
+              </thead>
+              <tbody>
+                {bomRows.map((r, idx) => (
+                  <tr key={idx}>
+                    <td>{r.display_name}</td>
+                    <td>{r.model || "-"}</td>
+                    <td>{formatDisplayDigits(String(r.quantity), persianDigits)}</td>
+                    <td>{formatDisplayDigits(`${r.total_watts}W`, persianDigits)}</td>
+                    <td style={{ direction: "ltr" }}>{r.ips || "-"}</td>
                   </tr>
-                </thead>
-                <tbody>
-                  {bomRows.map((r, i) => (
-                    <tr key={i}>
-                      <td>{r.equipment_type}</td>
-                      <td>{r.model || "—"}</td>
-                      <td>{toPersianDigits(String(r.quantity), persianDigits)}</td>
-                      <td>{toPersianDigits(`${r.total_watts}W`, persianDigits)}</td>
-                      <td>{toPersianDigits(`${r.total_rack_u}U`, persianDigits)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Updater Modal */}
+      {updateModal && (
+        <div className="modal-backdrop" onClick={() => setUpdateModal(null)}>
+          <div className="modal-card" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <strong>{lang === "fa" ? "به‌روزرسانی Nodera" : "Nodera Updates"}</strong>
+              <button className="btn" onClick={() => setUpdateModal(null)}>
+                ✕
+              </button>
             </div>
+            {updateModal.checking && <p>{lang === "fa" ? "در حال بررسی..." : "Checking for updates..."}</p>}
+            {updateModal.error && (
+              <div className="error-banner" style={{ borderRadius: 6 }}>
+                {updateModal.error}
+              </div>
+            )}
+            {updateModal.info && !updateModal.error && (
+              <>
+                <p>
+                  {lang === "fa" ? "نسخه فعلی:" : "Current version:"} <strong>v{updateModal.info.current_version}</strong>
+                </p>
+                {updateModal.info.update_available ? (
+                  <>
+                    <p>
+                      {lang === "fa" ? "نسخه جدید موجود است:" : "New version available:"}{" "}
+                      <strong>v{updateModal.info.available_version}</strong>
+                    </p>
+                    {updateModal.info.notes && (
+                      <pre style={{ whiteSpace: "pre-wrap", fontSize: 11, color: "var(--muted)" }}>
+                        {updateModal.info.notes}
+                      </pre>
+                    )}
+                    {updateModal.installed ? (
+                      <p style={{ color: "var(--success)" }}>
+                        {lang === "fa"
+                          ? "به‌روزرسانی نصب شد. برای اعمال نسخه جدید، برنامه را ببندید و دوباره باز کنید."
+                          : "Update installed. Please restart Nodera to launch the new version."}
+                      </p>
+                    ) : (
+                      <button
+                        className="btn active"
+                        disabled={updateModal.installing}
+                        onClick={() => void handleInstallUpdate()}
+                      >
+                        {updateModal.installing
+                          ? lang === "fa"
+                            ? "در حال دانلود و نصب..."
+                            : "Downloading & installing..."
+                          : lang === "fa"
+                          ? "دانلود و نصب به‌روزرسانی"
+                          : "Download & Install Update"}
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <p style={{ color: "var(--success)" }}>
+                    {lang === "fa" ? "شما آخرین نسخه Nodera را دارید." : "You are on the latest version of Nodera."}
+                  </p>
+                )}
+              </>
+            )}
           </div>
         </div>
       )}

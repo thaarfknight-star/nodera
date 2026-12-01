@@ -1,11 +1,19 @@
-//! Diagram exporters: SVG (vector), PNG (`tiny-skia`), and clean-room vector PDF 1.4,
-//! each supporting Light, Dark, or Transparent background plus optional Nodera watermark.
+//! Diagram exporters: SVG (vector), PNG (`tiny-skia` + `ab_glyph` text), and clean-room
+//! vector PDF 1.4 with stencil `VectorPrimitive` geometry, port markers, smart connectors,
+//! and shaped Persian/Latin text using the embedded Vazirmatn font.
 
 use std::path::Path;
 
-use nodera_core::{find_stencil, format_connector_label, route_connector, Document, Page};
+use ab_glyph::{point, Font, FontRef, OutlineCurve, PxScale, ScaleFont};
+use nodera_core::{
+    find_stencil, format_connector_label, route_connector, Document, Page, PortKind, Shape,
+    VectorPrimitive,
+};
+use nodera_render::shape_persian_for_display;
 use serde::{Deserialize, Serialize};
 use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
+
+const VAZIRMATN_TTF: &[u8] = include_bytes!("../../../assets/fonts/Vazirmatn-Regular.ttf");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -72,10 +80,65 @@ fn rgba_css(c: [u8; 4]) -> String {
     )
 }
 
-/// Export active page to a crisp standalone vector SVG file.
+fn token_color(token: &str, dark_bg: bool) -> [u8; 4] {
+    match token {
+        "surface" => {
+            if dark_bg {
+                [18, 22, 34, 240]
+            } else {
+                [255, 255, 255, 245]
+            }
+        }
+        "surface_alt" => {
+            if dark_bg {
+                [28, 34, 52, 240]
+            } else {
+                [238, 242, 248, 245]
+            }
+        }
+        "accent" | "primary" => [22, 139, 255, 255],
+        "cyan" => [0, 229, 229, 255],
+        "violet" => [139, 92, 246, 255],
+        "magenta" => [217, 70, 239, 255],
+        "danger" | "red" => [239, 68, 68, 255],
+        "success" | "green" => [34, 197, 94, 255],
+        "warning" | "amber" => [250, 204, 21, 255],
+        _ => {
+            if dark_bg {
+                [100, 116, 139, 220]
+            } else {
+                [71, 85, 105, 220]
+            }
+        }
+    }
+}
+
+fn port_color(kind: PortKind) -> [u8; 4] {
+    match kind {
+        PortKind::Rj45 => [22, 139, 255, 255],
+        PortKind::Rj45Poe => [0, 229, 229, 255],
+        PortKind::Sfp | PortKind::Fiber => [250, 204, 21, 255],
+        PortKind::Power => [239, 68, 68, 255],
+        PortKind::Wireless => [139, 92, 246, 255],
+        _ => [148, 163, 184, 255],
+    }
+}
+
+fn visible_shapes(page: &Page) -> impl Iterator<Item = &Shape> {
+    page.shapes.iter().filter(|s| {
+        page.layers
+            .iter()
+            .find(|l| l.id == s.layer_id)
+            .map(|l| l.visible)
+            .unwrap_or(true)
+    })
+}
+
+/// Export active page to a crisp standalone vector SVG file matching canvas stencils & text.
 pub fn export_svg(path: &Path, doc: &Document, opts: &ExportOptions) -> Result<(), String> {
     let page = doc.active_page();
     let (ox, oy, w, h) = page_bounds(page, opts.padding);
+    let dark_bg = opts.background != ExportBackground::Light;
     let mut body = String::new();
 
     match opts.background {
@@ -89,7 +152,7 @@ pub fn export_svg(path: &Path, doc: &Document, opts: &ExportOptions) -> Result<(
     }
 
     // FOV cones
-    for s in &page.shapes {
+    for s in visible_shapes(page) {
         if let Some(fov) = &s.fov {
             if fov.enabled {
                 let cx = s.rect.center().x - ox;
@@ -139,32 +202,181 @@ pub fn export_svg(path: &Path, doc: &Document, opts: &ExportOptions) -> Result<(
         }
     }
 
-    // Shapes
-    let text_col = if opts.background == ExportBackground::Light {
-        "#050609"
-    } else {
-        "#F4F7FB"
-    };
-    for s in &page.shapes {
+    // Shapes + Stencil VectorPrimitives + Ports + Labels
+    let text_col = if dark_bg { "#F4F7FB" } else { "#050609" };
+    for s in visible_shapes(page) {
         let x = s.rect.x - ox;
         let y = s.rect.y - oy;
+        let sw = s.rect.w;
+        let sh = s.rect.h;
+        let cx = x + sw * 0.5;
+        let cy = y + sh * 0.5;
+        let rotated = s.rotation_deg.abs() > 0.1;
+        if rotated {
+            body.push_str(&format!(
+                "<g transform=\"rotate({:.1} {cx:.1} {cy:.1})\">\n",
+                s.rotation_deg
+            ));
+        }
+
         body.push_str(&format!(
-            "<rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{:.1}\" height=\"{:.1}\" rx=\"{:.1}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{:.1}\"/>\n",
-            s.rect.w,
-            s.rect.h,
+            "<rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{sw:.1}\" height=\"{sh:.1}\" rx=\"{:.1}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{:.1}\"/>\n",
             s.style.corner_radius,
             rgba_css(s.style.fill),
             rgba_css(s.style.stroke),
             s.style.stroke_width
         ));
+
+        if let Some(st) = s.stencil_id.as_deref().and_then(find_stencil) {
+            for prim in &st.primitives {
+                match prim {
+                    VectorPrimitive::Rect {
+                        nx,
+                        ny,
+                        nw,
+                        nh,
+                        radius,
+                        fill_token,
+                        stroke_token,
+                        ..
+                    } => {
+                        let fill = fill_token
+                            .as_deref()
+                            .map(|t| rgba_css(token_color(t, dark_bg)))
+                            .unwrap_or_else(|| "none".to_string());
+                        let stroke = stroke_token
+                            .as_deref()
+                            .map(|t| rgba_css(token_color(t, dark_bg)))
+                            .unwrap_or_else(|| "none".to_string());
+                        body.push_str(&format!(
+                            "<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" rx=\"{radius:.1}\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"1\"/>\n",
+                            x + nx * sw,
+                            y + ny * sh,
+                            nw * sw,
+                            nh * sh
+                        ));
+                    }
+                    VectorPrimitive::Circle {
+                        ncx,
+                        ncy,
+                        nr,
+                        fill_token,
+                        stroke_token,
+                        ..
+                    } => {
+                        let fill = fill_token
+                            .as_deref()
+                            .map(|t| rgba_css(token_color(t, dark_bg)))
+                            .unwrap_or_else(|| "none".to_string());
+                        let stroke = stroke_token
+                            .as_deref()
+                            .map(|t| rgba_css(token_color(t, dark_bg)))
+                            .unwrap_or_else(|| "none".to_string());
+                        body.push_str(&format!(
+                            "<circle cx=\"{:.1}\" cy=\"{:.1}\" r=\"{:.1}\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"1\"/>\n",
+                            x + ncx * sw,
+                            y + ncy * sh,
+                            nr * sw.min(sh)
+                        ));
+                    }
+                    VectorPrimitive::Line {
+                        nx1,
+                        ny1,
+                        nx2,
+                        ny2,
+                        stroke_token,
+                        width,
+                        ..
+                    } => {
+                        body.push_str(&format!(
+                            "<line x1=\"{:.1}\" y1=\"{:.1}\" x2=\"{:.1}\" y2=\"{:.1}\" stroke=\"{}\" stroke-width=\"{width:.1}\"/>\n",
+                            x + nx1 * sw,
+                            y + ny1 * sh,
+                            x + nx2 * sw,
+                            y + ny2 * sh,
+                            rgba_css(token_color(stroke_token, dark_bg))
+                        ));
+                    }
+                    VectorPrimitive::PortRow {
+                        nx,
+                        ny,
+                        nw,
+                        nh,
+                        count,
+                        kind,
+                        ..
+                    } => {
+                        let cnt = (*count).clamp(1, 24) as usize;
+                        let px = x + nx * sw;
+                        let py = y + ny * sh;
+                        let pw = nw * sw;
+                        let ph = (nh * sh).max(4.0);
+                        let step = pw / cnt as f32;
+                        let col = rgba_css(port_color(*kind));
+                        for i in 0..cnt {
+                            body.push_str(&format!(
+                                "<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{ph:.1}\" rx=\"1\" fill=\"{col}\" opacity=\"0.85\"/>\n",
+                                px + i as f32 * step + 1.0,
+                                py,
+                                (step - 2.0).max(2.0)
+                            ));
+                        }
+                    }
+                    VectorPrimitive::LedDot { ncx, ncy, .. } => {
+                        let col = if s.meta.active { "#22C55E" } else { "#64748B" };
+                        body.push_str(&format!(
+                            "<circle cx=\"{:.1}\" cy=\"{:.1}\" r=\"2.4\" fill=\"{col}\"/>\n",
+                            x + ncx * sw,
+                            y + ncy * sh
+                        ));
+                    }
+                    VectorPrimitive::RackScrew { ncx, ncy, .. } => {
+                        body.push_str(&format!(
+                            "<circle cx=\"{:.1}\" cy=\"{:.1}\" r=\"2.2\" fill=\"#64748B\" stroke=\"#CBD5E1\" stroke-width=\"0.6\"/>\n",
+                            x + ncx * sw,
+                            y + ncy * sh
+                        ));
+                    }
+                    VectorPrimitive::CameraLens { ncx, ncy, nr, .. } => {
+                        let r = (nr * sw.min(sh)).max(4.0);
+                        let lx = x + ncx * sw;
+                        let ly = y + ncy * sh;
+                        body.push_str(&format!(
+                            "<circle cx=\"{lx:.1}\" cy=\"{ly:.1}\" r=\"{r:.1}\" fill=\"#0B1220\" stroke=\"#00E5E5\" stroke-width=\"1.4\"/>\n"
+                        ));
+                        body.push_str(&format!(
+                            "<circle cx=\"{lx:.1}\" cy=\"{ly:.1}\" r=\"{:.1}\" fill=\"#168BFF\"/>\n",
+                            r * 0.45
+                        ));
+                    }
+                }
+            }
+            for port in &st.ports {
+                body.push_str(&format!(
+                    "<circle cx=\"{:.1}\" cy=\"{:.1}\" r=\"2.5\" fill=\"{}\" stroke=\"#050609\" stroke-width=\"0.7\"/>\n",
+                    x + port.nx * sw,
+                    y + port.ny * sh,
+                    rgba_css(port_color(port.kind))
+                ));
+            }
+        }
+
         if !s.text.trim().is_empty() {
-            body.push_str(&format!(
-                "<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" dominant-baseline=\"middle\" fill=\"{text_col}\" font-family=\"Vazirmatn, Exo 2, sans-serif\" font-size=\"{:.1}\">{}</text>\n",
-                x + s.rect.w * 0.5,
-                y + s.rect.h * 0.5,
-                s.style.font_size,
-                xml_esc(s.text.lines().next().unwrap_or(""))
-            ));
+            let lines: Vec<&str> = s.text.lines().take(3).collect();
+            let line_h = s.style.font_size * 1.25;
+            let start_y = cy - (lines.len().saturating_sub(1) as f32 * line_h) * 0.5;
+            for (idx, line) in lines.iter().enumerate() {
+                body.push_str(&format!(
+                    "<text x=\"{cx:.1}\" y=\"{:.1}\" text-anchor=\"middle\" dominant-baseline=\"middle\" fill=\"{text_col}\" font-family=\"Vazirmatn, Exo 2, sans-serif\" font-size=\"{:.1}\">{}</text>\n",
+                    start_y + idx as f32 * line_h,
+                    s.style.font_size,
+                    xml_esc(line)
+                ));
+            }
+        }
+
+        if rotated {
+            body.push_str("</g>\n");
         }
     }
 
@@ -185,13 +397,112 @@ pub fn export_svg(path: &Path, doc: &Document, opts: &ExportOptions) -> Result<(
     std::fs::write(path, svg.as_bytes()).map_err(|e| format!("write svg: {e}"))
 }
 
-/// Export active page to a crisp RGBA PNG using `tiny-skia`.
+fn fill_rect_px(pixmap: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, rgba: [u8; 4]) {
+    if let Some(rect) = tiny_skia::Rect::from_xywh(x, y, w.max(0.5), h.max(0.5)) {
+        let sk_path = PathBuilder::from_rect(rect);
+        let mut p = Paint::default();
+        p.set_color_rgba8(rgba[0], rgba[1], rgba[2], rgba[3]);
+        p.anti_alias = true;
+        pixmap.fill_path(&sk_path, &p, FillRule::Winding, Transform::identity(), None);
+    }
+}
+
+fn stroke_rect_px(pixmap: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, rgba: [u8; 4], width: f32) {
+    if let Some(rect) = tiny_skia::Rect::from_xywh(x, y, w.max(0.5), h.max(0.5)) {
+        let sk_path = PathBuilder::from_rect(rect);
+        let mut p = Paint::default();
+        p.set_color_rgba8(rgba[0], rgba[1], rgba[2], rgba[3]);
+        p.anti_alias = true;
+        let stroke = Stroke {
+            width: width.max(0.8),
+            ..Default::default()
+        };
+        pixmap.stroke_path(&sk_path, &p, &stroke, Transform::identity(), None);
+    }
+}
+
+fn fill_circle_px(pixmap: &mut Pixmap, cx: f32, cy: f32, r: f32, rgba: [u8; 4]) {
+    if let Some(sk_path) = PathBuilder::from_circle(cx, cy, r.max(0.5)) {
+        let mut p = Paint::default();
+        p.set_color_rgba8(rgba[0], rgba[1], rgba[2], rgba[3]);
+        p.anti_alias = true;
+        pixmap.fill_path(&sk_path, &p, FillRule::Winding, Transform::identity(), None);
+    }
+}
+
+fn draw_text_png(
+    pixmap: &mut Pixmap,
+    font: &FontRef<'_>,
+    text: &str,
+    center_x: f32,
+    center_y: f32,
+    font_size: f32,
+    rgba: [u8; 4],
+) {
+    let shaped = shape_persian_for_display(text);
+    let lines: Vec<&str> = shaped.lines().take(3).collect();
+    if lines.is_empty() {
+        return;
+    }
+    let scale = PxScale::from(font_size.clamp(9.0, 48.0));
+    let scaled = font.as_scaled(scale);
+    let line_h = scaled.ascent() - scaled.descent() + scaled.line_gap();
+    let total_h = line_h * lines.len() as f32;
+    let pw = pixmap.width() as i32;
+    let ph = pixmap.height() as i32;
+
+    for (line_idx, line) in lines.iter().enumerate() {
+        let mut line_w = 0.0_f32;
+        for ch in line.chars() {
+            line_w += scaled.h_advance(scaled.glyph_id(ch));
+        }
+        let mut pen_x = center_x - line_w * 0.5;
+        let baseline_y = center_y - total_h * 0.5 + scaled.ascent() + line_idx as f32 * line_h;
+
+        for ch in line.chars() {
+            let gid = scaled.glyph_id(ch);
+            let glyph = gid.with_scale_and_position(scale, point(pen_x, baseline_y));
+            pen_x += scaled.h_advance(gid);
+            if let Some(outlined) = font.outline_glyph(glyph) {
+                let bounds = outlined.px_bounds();
+                let x0 = bounds.min.x.floor() as i32;
+                let y0 = bounds.min.y.floor() as i32;
+                let pixels = pixmap.pixels_mut();
+                outlined.draw(|gx, gy, cov| {
+                    let px = x0 + gx as i32;
+                    let py = y0 + gy as i32;
+                    if px < 0 || py < 0 || px >= pw || py >= ph {
+                        return;
+                    }
+                    let alpha = (cov * (rgba[3] as f32 / 255.0)).clamp(0.0, 1.0);
+                    if alpha <= 0.01 {
+                        return;
+                    }
+                    let idx = (py as usize) * (pw as usize) + (px as usize);
+                    let dst = pixels[idx];
+                    let inv = 1.0 - alpha;
+                    let r = (rgba[0] as f32 * alpha + dst.red() as f32 * inv).round() as u8;
+                    let g = (rgba[1] as f32 * alpha + dst.green() as f32 * inv).round() as u8;
+                    let b = (rgba[2] as f32 * alpha + dst.blue() as f32 * inv).round() as u8;
+                    let a = ((alpha * 255.0 + dst.alpha() as f32 * inv).round()).min(255.0) as u8;
+                    if let Some(pm) = tiny_skia::PremultipliedColorU8::from_rgba(r, g, b, a) {
+                        pixels[idx] = pm;
+                    }
+                });
+            }
+        }
+    }
+}
+
+/// Export active page to a crisp RGBA PNG using `tiny-skia` + embedded Vazirmatn glyphs.
 pub fn export_png(path: &Path, doc: &Document, opts: &ExportOptions) -> Result<(), String> {
     let page = doc.active_page();
     let (ox, oy, w, h) = page_bounds(page, opts.padding);
     let pw = (w.ceil() as u32).clamp(64, 4096);
     let ph = (h.ceil() as u32).clamp(64, 4096);
+    let dark_bg = opts.background != ExportBackground::Light;
     let mut pixmap = Pixmap::new(pw, ph).ok_or_else(|| "alloc pixmap failed".to_string())?;
+    let font = FontRef::try_from_slice(VAZIRMATN_TTF).map_err(|e| format!("load font: {e}"))?;
 
     match opts.background {
         ExportBackground::Dark => pixmap.fill(Color::from_rgba8(5, 6, 9, 255)),
@@ -218,54 +529,330 @@ pub fn export_png(path: &Path, doc: &Document, opts: &ExportOptions) -> Result<(
                 };
                 pixmap.stroke_path(&sk_path, &paint, &stroke, Transform::identity(), None);
             }
+            let lbl = format_connector_label(conn);
+            if !lbl.is_empty() {
+                let mid = pts[pts.len() / 2];
+                draw_text_png(
+                    &mut pixmap,
+                    &font,
+                    &lbl,
+                    mid.x - ox,
+                    mid.y - oy - 10.0,
+                    11.0,
+                    [152, 162, 184, 255],
+                );
+            }
         }
     }
 
-    // Shapes
-    for s in &page.shapes {
-        if let Some(rect) =
-            tiny_skia::Rect::from_xywh(s.rect.x - ox, s.rect.y - oy, s.rect.w, s.rect.h)
-        {
-            let sk_path = PathBuilder::from_rect(rect);
-            let mut fill_p = Paint::default();
-            fill_p.set_color_rgba8(
-                s.style.fill[0],
-                s.style.fill[1],
-                s.style.fill[2],
-                s.style.fill[3],
-            );
-            fill_p.anti_alias = true;
-            pixmap.fill_path(
-                &sk_path,
-                &fill_p,
-                FillRule::Winding,
-                Transform::identity(),
-                None,
-            );
+    // Shapes + Stencil VectorPrimitives + Ports + Text
+    let text_rgba = if dark_bg {
+        [244, 247, 251, 255]
+    } else {
+        [5, 6, 9, 255]
+    };
+    for s in visible_shapes(page) {
+        let x = s.rect.x - ox;
+        let y = s.rect.y - oy;
+        let sw = s.rect.w;
+        let sh = s.rect.h;
+        fill_rect_px(&mut pixmap, x, y, sw, sh, s.style.fill);
+        stroke_rect_px(
+            &mut pixmap,
+            x,
+            y,
+            sw,
+            sh,
+            s.style.stroke,
+            s.style.stroke_width,
+        );
 
-            let mut stroke_p = Paint::default();
-            stroke_p.set_color_rgba8(
-                s.style.stroke[0],
-                s.style.stroke[1],
-                s.style.stroke[2],
-                s.style.stroke[3],
-            );
-            stroke_p.anti_alias = true;
-            let stroke = Stroke {
-                width: s.style.stroke_width.max(1.2),
-                ..Default::default()
-            };
-            pixmap.stroke_path(&sk_path, &stroke_p, &stroke, Transform::identity(), None);
+        if let Some(st) = s.stencil_id.as_deref().and_then(find_stencil) {
+            for prim in &st.primitives {
+                match prim {
+                    VectorPrimitive::Rect {
+                        nx,
+                        ny,
+                        nw,
+                        nh,
+                        fill_token,
+                        stroke_token,
+                        ..
+                    } => {
+                        if let Some(tok) = fill_token {
+                            fill_rect_px(
+                                &mut pixmap,
+                                x + nx * sw,
+                                y + ny * sh,
+                                nw * sw,
+                                nh * sh,
+                                token_color(tok, dark_bg),
+                            );
+                        }
+                        if let Some(tok) = stroke_token {
+                            stroke_rect_px(
+                                &mut pixmap,
+                                x + nx * sw,
+                                y + ny * sh,
+                                nw * sw,
+                                nh * sh,
+                                token_color(tok, dark_bg),
+                                1.0,
+                            );
+                        }
+                    }
+                    VectorPrimitive::Circle {
+                        ncx,
+                        ncy,
+                        nr,
+                        fill_token,
+                        ..
+                    } => {
+                        if let Some(tok) = fill_token {
+                            fill_circle_px(
+                                &mut pixmap,
+                                x + ncx * sw,
+                                y + ncy * sh,
+                                nr * sw.min(sh),
+                                token_color(tok, dark_bg),
+                            );
+                        }
+                    }
+                    VectorPrimitive::Line {
+                        nx1,
+                        ny1,
+                        nx2,
+                        ny2,
+                        stroke_token,
+                        width,
+                        ..
+                    } => {
+                        let mut pb = PathBuilder::new();
+                        pb.move_to(x + nx1 * sw, y + ny1 * sh);
+                        pb.line_to(x + nx2 * sw, y + ny2 * sh);
+                        if let Some(sk_path) = pb.finish() {
+                            let c = token_color(stroke_token, dark_bg);
+                            let mut paint = Paint::default();
+                            paint.set_color_rgba8(c[0], c[1], c[2], c[3]);
+                            paint.anti_alias = true;
+                            let stroke = Stroke {
+                                width: width.max(0.8),
+                                ..Default::default()
+                            };
+                            pixmap.stroke_path(
+                                &sk_path,
+                                &paint,
+                                &stroke,
+                                Transform::identity(),
+                                None,
+                            );
+                        }
+                    }
+                    VectorPrimitive::PortRow {
+                        nx,
+                        ny,
+                        nw,
+                        nh,
+                        count,
+                        kind,
+                        ..
+                    } => {
+                        let cnt = (*count).clamp(1, 24) as usize;
+                        let px = x + nx * sw;
+                        let py = y + ny * sh;
+                        let step = (nw * sw) / cnt as f32;
+                        let col = port_color(*kind);
+                        for i in 0..cnt {
+                            fill_rect_px(
+                                &mut pixmap,
+                                px + i as f32 * step + 1.0,
+                                py,
+                                (step - 2.0).max(2.0),
+                                (nh * sh).max(4.0),
+                                col,
+                            );
+                        }
+                    }
+                    VectorPrimitive::LedDot { ncx, ncy, .. } => {
+                        let col = if s.meta.active {
+                            [34, 197, 94, 255]
+                        } else {
+                            [100, 116, 139, 255]
+                        };
+                        fill_circle_px(&mut pixmap, x + ncx * sw, y + ncy * sh, 2.4, col);
+                    }
+                    VectorPrimitive::RackScrew { ncx, ncy, .. } => {
+                        fill_circle_px(
+                            &mut pixmap,
+                            x + ncx * sw,
+                            y + ncy * sh,
+                            2.2,
+                            [148, 163, 184, 255],
+                        );
+                    }
+                    VectorPrimitive::CameraLens { ncx, ncy, nr, .. } => {
+                        let r = (nr * sw.min(sh)).max(4.0);
+                        fill_circle_px(
+                            &mut pixmap,
+                            x + ncx * sw,
+                            y + ncy * sh,
+                            r,
+                            [0, 229, 229, 255],
+                        );
+                        fill_circle_px(
+                            &mut pixmap,
+                            x + ncx * sw,
+                            y + ncy * sh,
+                            r * 0.65,
+                            [11, 18, 32, 255],
+                        );
+                    }
+                }
+            }
+            for port in &st.ports {
+                fill_circle_px(
+                    &mut pixmap,
+                    x + port.nx * sw,
+                    y + port.ny * sh,
+                    2.5,
+                    port_color(port.kind),
+                );
+            }
         }
+
+        if !s.text.trim().is_empty() {
+            draw_text_png(
+                &mut pixmap,
+                &font,
+                &s.text,
+                x + sw * 0.5,
+                y + sh * 0.5,
+                s.style.font_size,
+                text_rgba,
+            );
+        }
+    }
+
+    if opts.watermark {
+        draw_text_png(
+            &mut pixmap,
+            &font,
+            "NODERA • Think. Connect. Visualize.",
+            w - 110.0,
+            h - 14.0,
+            11.0,
+            [139, 92, 246, 180],
+        );
     }
 
     pixmap.save_png(path).map_err(|e| format!("save png: {e}"))
 }
 
-/// Export active page to a clean, zero-dependency vector PDF 1.4 document.
+fn push_pdf_text_outlines(
+    stream: &mut String,
+    font: &FontRef<'_>,
+    text: &str,
+    center_x: f32,
+    center_pdf_y: f32,
+    font_size: f32,
+    rgba: [u8; 4],
+) {
+    let shaped = shape_persian_for_display(text);
+    let lines: Vec<&str> = shaped.lines().take(3).collect();
+    if lines.is_empty() {
+        return;
+    }
+    let upem = font.units_per_em().unwrap_or(1000.0);
+    let scale = font_size.clamp(9.0, 48.0) / upem;
+    let line_h = font_size * 1.25;
+    let total_h = line_h * lines.len() as f32;
+
+    stream.push_str(&format!(
+        "{:.3} {:.3} {:.3} rg\n",
+        rgba[0] as f32 / 255.0,
+        rgba[1] as f32 / 255.0,
+        rgba[2] as f32 / 255.0
+    ));
+
+    for (idx, line) in lines.iter().enumerate() {
+        let mut line_w = 0.0_f32;
+        for ch in line.chars() {
+            line_w += font.h_advance_unscaled(font.glyph_id(ch)) * scale;
+        }
+        let mut pen_x = center_x - line_w * 0.5;
+        let baseline_y = center_pdf_y + total_h * 0.5 - font_size * 0.85 - idx as f32 * line_h;
+
+        for ch in line.chars() {
+            let gid = font.glyph_id(ch);
+            if let Some(outline) = font.outline(gid) {
+                if !outline.curves.is_empty() {
+                    let mut prev_end: Option<(f32, f32)> = None;
+                    for curve in &outline.curves {
+                        let (p0, next_end) = match *curve {
+                            OutlineCurve::Line(p0, p1) => (p0, p1),
+                            OutlineCurve::Quad(p0, _, p2) => (p0, p2),
+                            OutlineCurve::Cubic(p0, _, _, p3) => (p0, p3),
+                        };
+                        let sx = pen_x + p0.x * scale;
+                        let sy = baseline_y + p0.y * scale;
+                        let need_move = prev_end
+                            .map(|(px, py)| (px - sx).abs() > 0.05 || (py - sy).abs() > 0.05)
+                            .unwrap_or(true);
+                        if need_move {
+                            if prev_end.is_some() {
+                                stream.push_str("h\n");
+                            }
+                            stream.push_str(&format!("{sx:.2} {sy:.2} m\n"));
+                        }
+                        match *curve {
+                            OutlineCurve::Line(_, p1) => {
+                                stream.push_str(&format!(
+                                    "{:.2} {:.2} l\n",
+                                    pen_x + p1.x * scale,
+                                    baseline_y + p1.y * scale
+                                ));
+                            }
+                            OutlineCurve::Quad(p0, p1, p2) => {
+                                let c1x = pen_x + (p0.x + (2.0 / 3.0) * (p1.x - p0.x)) * scale;
+                                let c1y = baseline_y + (p0.y + (2.0 / 3.0) * (p1.y - p0.y)) * scale;
+                                let c2x = pen_x + (p2.x + (2.0 / 3.0) * (p1.x - p2.x)) * scale;
+                                let c2y = baseline_y + (p2.y + (2.0 / 3.0) * (p1.y - p2.y)) * scale;
+                                stream.push_str(&format!(
+                                    "{c1x:.2} {c1y:.2} {c2x:.2} {c2y:.2} {:.2} {:.2} c\n",
+                                    pen_x + p2.x * scale,
+                                    baseline_y + p2.y * scale
+                                ));
+                            }
+                            OutlineCurve::Cubic(_, p1, p2, p3) => {
+                                stream.push_str(&format!(
+                                    "{:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c\n",
+                                    pen_x + p1.x * scale,
+                                    baseline_y + p1.y * scale,
+                                    pen_x + p2.x * scale,
+                                    baseline_y + p2.y * scale,
+                                    pen_x + p3.x * scale,
+                                    baseline_y + p3.y * scale
+                                ));
+                            }
+                        }
+                        prev_end =
+                            Some((pen_x + next_end.x * scale, baseline_y + next_end.y * scale));
+                    }
+                    stream.push_str("h f*\n");
+                }
+            }
+            pen_x += font.h_advance_unscaled(gid) * scale;
+        }
+    }
+}
+
+/// Export active page to a clean, zero-dependency vector PDF 1.4 document with
+/// stencil primitives, connectors, and vector Persian/Latin glyph outlines.
 pub fn export_pdf(path: &Path, doc: &Document, opts: &ExportOptions) -> Result<(), String> {
     let page = doc.active_page();
     let (ox, oy, w, h) = page_bounds(page, opts.padding);
+    let dark_bg = opts.background != ExportBackground::Light;
+    let font = FontRef::try_from_slice(VAZIRMATN_TTF).map_err(|e| format!("load font: {e}"))?;
     let mut stream = String::new();
 
     match opts.background {
@@ -298,15 +885,34 @@ pub fn export_pdf(path: &Path, doc: &Document, opts: &ExportOptions) -> Result<(
                 stream.push_str(&format!("{:.1} {:.1} l\n", p.x - ox, h - (p.y - oy)));
             }
             stream.push_str("S\n");
+            let lbl = format_connector_label(conn);
+            if !lbl.is_empty() {
+                let mid = pts[pts.len() / 2];
+                push_pdf_text_outlines(
+                    &mut stream,
+                    &font,
+                    &lbl,
+                    mid.x - ox,
+                    h - (mid.y - oy) + 10.0,
+                    10.5,
+                    [152, 162, 184, 255],
+                );
+            }
         }
     }
 
-    // Shapes
-    for s in &page.shapes {
+    // Shapes + Stencil VectorPrimitives + Vector Text Outlines
+    let text_rgba = if dark_bg {
+        [244, 247, 251, 255]
+    } else {
+        [5, 6, 9, 255]
+    };
+    for s in visible_shapes(page) {
         let x = s.rect.x - ox;
-        let y = h - (s.rect.y - oy) - s.rect.h;
+        let y_top = s.rect.y - oy;
+        let y_pdf = h - y_top - s.rect.h;
         stream.push_str(&format!(
-            "{:.3} {:.3} {:.3} rg {:.3} {:.3} {:.3} RG {:.2} w {x:.1} {y:.1} {:.1} {:.1} re B\n",
+            "{:.3} {:.3} {:.3} rg {:.3} {:.3} {:.3} RG {:.2} w {x:.1} {y_pdf:.1} {:.1} {:.1} re B\n",
             s.style.fill[0] as f32 / 255.0,
             s.style.fill[1] as f32 / 255.0,
             s.style.fill[2] as f32 / 255.0,
@@ -317,6 +923,112 @@ pub fn export_pdf(path: &Path, doc: &Document, opts: &ExportOptions) -> Result<(
             s.rect.w,
             s.rect.h
         ));
+
+        if let Some(st) = s.stencil_id.as_deref().and_then(find_stencil) {
+            let sw = s.rect.w;
+            let sh = s.rect.h;
+            for prim in &st.primitives {
+                match prim {
+                    VectorPrimitive::Rect {
+                        nx,
+                        ny,
+                        nw,
+                        nh,
+                        fill_token,
+                        ..
+                    } => {
+                        if let Some(tok) = fill_token {
+                            let c = token_color(tok, dark_bg);
+                            let rx = x + nx * sw;
+                            let rh = nh * sh;
+                            let ry = h - (y_top + ny * sh) - rh;
+                            stream.push_str(&format!(
+                                "{:.3} {:.3} {:.3} rg {rx:.1} {ry:.1} {:.1} {rh:.1} re f\n",
+                                c[0] as f32 / 255.0,
+                                c[1] as f32 / 255.0,
+                                c[2] as f32 / 255.0,
+                                nw * sw
+                            ));
+                        }
+                    }
+                    VectorPrimitive::PortRow {
+                        nx,
+                        ny,
+                        nw,
+                        nh,
+                        count,
+                        kind,
+                        ..
+                    } => {
+                        let cnt = (*count).clamp(1, 24) as usize;
+                        let step = (nw * sw) / cnt as f32;
+                        let c = port_color(*kind);
+                        let ph = (nh * sh).max(4.0);
+                        let py = h - (y_top + ny * sh) - ph;
+                        stream.push_str(&format!(
+                            "{:.3} {:.3} {:.3} rg\n",
+                            c[0] as f32 / 255.0,
+                            c[1] as f32 / 255.0,
+                            c[2] as f32 / 255.0
+                        ));
+                        for i in 0..cnt {
+                            let px = x + nx * sw + i as f32 * step + 1.0;
+                            stream.push_str(&format!(
+                                "{px:.1} {py:.1} {:.1} {ph:.1} re f\n",
+                                (step - 2.0).max(2.0)
+                            ));
+                        }
+                    }
+                    VectorPrimitive::Line {
+                        nx1,
+                        ny1,
+                        nx2,
+                        ny2,
+                        stroke_token,
+                        width,
+                        ..
+                    } => {
+                        let c = token_color(stroke_token, dark_bg);
+                        stream.push_str(&format!(
+                            "{:.3} {:.3} {:.3} RG {:.2} w {:.1} {:.1} m {:.1} {:.1} l S\n",
+                            c[0] as f32 / 255.0,
+                            c[1] as f32 / 255.0,
+                            c[2] as f32 / 255.0,
+                            width,
+                            x + nx1 * sw,
+                            h - (y_top + ny1 * sh),
+                            x + nx2 * sw,
+                            h - (y_top + ny2 * sh)
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        if !s.text.trim().is_empty() {
+            push_pdf_text_outlines(
+                &mut stream,
+                &font,
+                &s.text,
+                x + s.rect.w * 0.5,
+                y_pdf + s.rect.h * 0.5,
+                s.style.font_size,
+                text_rgba,
+            );
+        }
+    }
+
+    if opts.watermark {
+        push_pdf_text_outlines(
+            &mut stream,
+            &font,
+            "NODERA • Think. Connect. Visualize.",
+            w - 110.0,
+            14.0,
+            10.5,
+            [139, 92, 246, 255],
+        );
     }
 
     // Assemble minimal valid PDF 1.4
@@ -368,15 +1080,11 @@ mod tests {
     use nodera_core::{Rect, Shape, ShapeKind};
 
     #[test]
-    fn exports_svg_png_and_pdf_cleanly() {
+    fn exports_svg_png_and_pdf_with_persian_and_stencils() {
         let mut doc = Document::default();
-        let mut s = Shape::new_basic(
-            1,
-            ShapeKind::RoundedRect,
-            Rect::new(40.0, 40.0, 180.0, 80.0),
-            1,
-        );
-        s.text = "Core Switch".into();
+        let mut s = Shape::new_basic(1, ShapeKind::Stencil, Rect::new(40.0, 40.0, 220.0, 80.0), 1);
+        s.stencil_id = Some("sw_24_poe".into());
+        s.text = "سوئیچ مرکزی Core".into();
         doc.active_page_mut().shapes.push(s);
 
         let opts = ExportOptions {
@@ -392,9 +1100,16 @@ mod tests {
         export_png(&png_p, &doc, &opts).unwrap();
         export_pdf(&pdf_p, &doc, &opts).unwrap();
 
-        assert!(std::fs::read_to_string(&svg_p).unwrap().contains("<svg"));
-        assert!(png_p.metadata().unwrap().len() > 100);
-        assert!(std::fs::read(&pdf_p).unwrap().starts_with(b"%PDF-1.4"));
+        let svg_text = std::fs::read_to_string(&svg_p).unwrap();
+        assert!(svg_text.contains("<svg"));
+        assert!(svg_text.contains("سوئیچ مرکزی Core"));
+        assert!(png_p.metadata().unwrap().len() > 400);
+        let pdf_bytes = std::fs::read(&pdf_p).unwrap();
+        assert!(pdf_bytes.starts_with(b"%PDF-1.4"));
+        assert!(
+            pdf_bytes.len() > 1200,
+            "PDF should contain vector text glyph outlines"
+        );
 
         let _ = std::fs::remove_file(&svg_p);
         let _ = std::fs::remove_file(&png_p);

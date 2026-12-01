@@ -23,25 +23,30 @@ pub fn rack_unit_height(rack_rect: Rect, total_u: u8) -> f32 {
 }
 
 /// Snap a rack-mountable unit (`unit_u` height) into the nearest valid U-slot
-/// inside `rack_rect`, returning the snapped rectangle and assigned 1-based U index.
+/// inside `rack_rect`, returning the snapped rectangle and assigned 1-based bottom U index.
 pub fn snap_unit_to_rack(rack_rect: Rect, total_u: u8, unit_rect: Rect, unit_u: u8) -> (Rect, u8) {
-    let u_h = rack_unit_height(rack_rect, total_u);
+    let total = total_u.max(1);
+    let height_u = unit_u.max(1).min(total);
+    let u_h = rack_unit_height(rack_rect, total);
     let top_y = rack_rect.y + RACK_HEADER_PX;
     let rel_y = (unit_rect.y - top_y).max(0.0);
-    let max_slot = total_u.saturating_sub(unit_u.max(1));
+    let max_slot = total.saturating_sub(height_u);
     let slot_from_top = ((rel_y / u_h).round() as i32).clamp(0, max_slot as i32) as u8;
     let snapped_y = top_y + slot_from_top as f32 * u_h;
     let snapped_w = (rack_rect.w - RACK_SIDE_RAIL_PX * 2.0).max(60.0);
-    let snapped_h = (unit_u.max(1) as f32) * u_h - 1.5;
+    let snapped_h = (height_u as f32) * u_h - 1.5;
     let snapped = Rect::new(
         rack_rect.x + RACK_SIDE_RAIL_PX,
         snapped_y,
         snapped_w,
         snapped_h.max(10.0),
     );
-    // Standard EIA-310 rack numbering counts U1 from the bottom up
-    let u_number = total_u.saturating_sub(slot_from_top);
-    (snapped, u_number.max(1))
+    // Standard EIA-310 rack numbering counts U1 from the bottom up;
+    // a multi-U device is identified by the lowest (bottom-most) U it occupies.
+    let bottom_u = total
+        .saturating_sub(slot_from_top.saturating_add(height_u).saturating_sub(1))
+        .max(1);
+    (snapped, bottom_u)
 }
 
 /// Calculate used U, free U, and total Watts for all rack-mounted shapes whose
@@ -108,5 +113,24 @@ mod tests {
         assert_eq!(summary.used_u, 1);
         assert_eq!(summary.free_u, 11);
         assert_eq!(summary.total_watts, 180);
+    }
+
+    #[test]
+    fn multi_u_unit_reports_bottom_u_correctly() {
+        let rack_rect = Rect::new(0.0, 0.0, 220.0, 324.0);
+        // 2U unit at top of 12U rack occupies U12..U11 -> bottom U = 11
+        let (_, top_bottom_u) =
+            snap_unit_to_rack(rack_rect, 12, Rect::new(20.0, 24.0, 180.0, 48.0), 2);
+        assert_eq!(top_bottom_u, 11);
+
+        // 2U unit at bottom of 12U rack occupies U2..U1 -> bottom U = 1
+        let (_, bot_bottom_u) =
+            snap_unit_to_rack(rack_rect, 12, Rect::new(20.0, 300.0, 180.0, 48.0), 2);
+        assert_eq!(bot_bottom_u, 1);
+
+        // 4U unit at top of 12U rack occupies U12..U9 -> bottom U = 9
+        let (_, four_u_top) =
+            snap_unit_to_rack(rack_rect, 12, Rect::new(20.0, 24.0, 180.0, 96.0), 4);
+        assert_eq!(four_u_top, 9);
     }
 }

@@ -56,10 +56,24 @@ pub fn save_nodera(path: &Path, doc: &Document) -> Result<(), String> {
     Ok(())
 }
 
-/// Load a `Document` from a `.nodera` ZIP container.
+/// Load a `Document` from a `.nodera` ZIP container and validate `schema_version`.
 pub fn load_nodera(path: &Path) -> Result<Document, String> {
     let file = File::open(path).map_err(|e| format!("open file: {e}"))?;
     let mut archive = ZipArchive::new(file).map_err(|e| format!("read zip: {e}"))?;
+    if let Ok(mut manifest_entry) = archive.by_name("manifest.json") {
+        let mut manifest_json = String::new();
+        manifest_entry
+            .read_to_string(&mut manifest_json)
+            .map_err(|e| format!("read manifest.json: {e}"))?;
+        if let Ok(manifest) = serde_json::from_str::<NoderaManifest>(&manifest_json) {
+            if manifest.format_version == 0 || manifest.format_version > FORMAT_VERSION {
+                return Err(format!(
+                    "Unsupported .nodera format version {} (supported: 1..={FORMAT_VERSION})",
+                    manifest.format_version
+                ));
+            }
+        }
+    }
     let mut doc_entry = archive
         .by_name("document.json")
         .map_err(|e| format!("missing document.json: {e}"))?;
@@ -67,7 +81,15 @@ pub fn load_nodera(path: &Path) -> Result<Document, String> {
     doc_entry
         .read_to_string(&mut json)
         .map_err(|e| format!("read document.json: {e}"))?;
-    serde_json::from_str::<Document>(&json).map_err(|e| format!("parse document: {e}"))
+    let doc =
+        serde_json::from_str::<Document>(&json).map_err(|e| format!("parse document: {e}"))?;
+    if doc.schema_version == 0 || doc.schema_version > FORMAT_VERSION {
+        return Err(format!(
+            "Unsupported document schema_version {} (supported: 1..={FORMAT_VERSION})",
+            doc.schema_version
+        ));
+    }
+    Ok(doc)
 }
 
 #[cfg(test)]
@@ -99,5 +121,16 @@ mod tests {
         assert_eq!(loaded.title, doc.title);
         assert_eq!(loaded.active_page().shapes.len(), 1);
         assert_eq!(loaded.active_page().shapes[0].text, "سوئیچ مرکزی ۴۸ پورت");
+    }
+
+    #[test]
+    fn rejects_unsupported_schema_version() {
+        let mut doc = Document::default();
+        doc.schema_version = 99;
+        let tmp = std::env::temp_dir().join("nodera_test_bad_schema.nodera");
+        save_nodera(&tmp, &doc).expect("save .nodera");
+        let err = load_nodera(&tmp).expect_err("must reject schema_version 99");
+        let _ = std::fs::remove_file(&tmp);
+        assert!(err.contains("Unsupported document schema_version"));
     }
 }

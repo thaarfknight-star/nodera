@@ -8,7 +8,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.0.1"
+version = "1.1.0"
 edition = "2021"
 authors = ["Taha Arefi"]
 license = "MIT OR Apache-2.0"
@@ -21,6 +21,7 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 unicode-bidi = "0.3"
 rustybuzz = "0.18"
 tiny-skia = "0.11"
+ab_glyph = "0.2"
 rfd = "0.15"
 
 # Mandatory size optimization profile (< 10 MB binary target)

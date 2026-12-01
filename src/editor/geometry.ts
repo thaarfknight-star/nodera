@@ -1,0 +1,375 @@
+import type {
+  Camera,
+  Connector,
+  LinkMedia,
+  Page,
+  Point,
+  PortDef,
+  PortDirection,
+  RackSummary,
+  Rect,
+  Shape,
+  StencilDef,
+} from "./types";
+
+export const MIN_ZOOM = 0.1;
+export const MAX_ZOOM = 8.0;
+export const RACK_HEADER_PX = 24;
+export const RACK_SIDE_RAIL_PX = 16;
+
+export function clampZoom(z: number): number {
+  return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z));
+}
+
+export function positiveMod(value: number, modulus: number): number {
+  if (modulus <= 0) return 0;
+  return ((value % modulus) + modulus) % modulus;
+}
+
+export function snapToGrid(value: number, step: number, enabled: boolean): number {
+  if (!enabled || step <= 0) return value;
+  return Math.round(value / step) * step;
+}
+
+export function screenToWorld(screenPt: Point, camera: Camera): Point {
+  return {
+    x: (screenPt.x - camera.pan.x) / camera.zoom,
+    y: (screenPt.y - camera.pan.y) / camera.zoom,
+  };
+}
+
+export function worldToScreen(worldPt: Point, camera: Camera): Point {
+  return {
+    x: worldPt.x * camera.zoom + camera.pan.x,
+    y: worldPt.y * camera.zoom + camera.pan.y,
+  };
+}
+
+/** Zoom around a viewport cursor point so the world point under the cursor stays fixed. */
+export function zoomAroundPoint(camera: Camera, nextZoomRaw: number, cursorScreen: Point): Camera {
+  const nextZoom = clampZoom(nextZoomRaw);
+  const worldBefore = screenToWorld(cursorScreen, camera);
+  return {
+    zoom: nextZoom,
+    pan: {
+      x: cursorScreen.x - worldBefore.x * nextZoom,
+      y: cursorScreen.y - worldBefore.y * nextZoom,
+    },
+  };
+}
+
+export function computeFitCamera(
+  shapes: Shape[],
+  viewportW: number,
+  viewportH: number,
+  padding = 48
+): Camera {
+  if (shapes.length === 0 || viewportW <= 0 || viewportH <= 0) {
+    return { pan: { x: 40, y: 40 }, zoom: 1 };
+  }
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const s of shapes) {
+    minX = Math.min(minX, s.rect.x);
+    minY = Math.min(minY, s.rect.y);
+    maxX = Math.max(maxX, s.rect.x + s.rect.w);
+    maxY = Math.max(maxY, s.rect.y + s.rect.h);
+  }
+  const contentW = Math.max(40, maxX - minX);
+  const contentH = Math.max(40, maxY - minY);
+  const availW = Math.max(80, viewportW - padding * 2);
+  const availH = Math.max(80, viewportH - padding * 2);
+  const zoom = clampZoom(Math.min(availW / contentW, availH / contentH, 1.5));
+  const cx = (minX + maxX) * 0.5;
+  const cy = (minY + maxY) * 0.5;
+  return {
+    zoom,
+    pan: {
+      x: viewportW * 0.5 - cx * zoom,
+      y: viewportH * 0.5 - cy * zoom,
+    },
+  };
+}
+
+export function getShapePorts(shape: Shape, stencil?: StencilDef): PortDef[] {
+  if (stencil && stencil.ports.length > 0) {
+    return stencil.ports;
+  }
+  return [
+    { id: "top", label: "Top", nx: 0.5, ny: 0, direction: "Top", kind: "Generic" },
+    { id: "right", label: "Right", nx: 1, ny: 0.5, direction: "Right", kind: "Generic" },
+    { id: "bottom", label: "Bottom", nx: 0.5, ny: 1, direction: "Bottom", kind: "Generic" },
+    { id: "left", label: "Left", nx: 0, ny: 0.5, direction: "Left", kind: "Generic" },
+  ];
+}
+
+export function resolveEndpoint(
+  shape: Shape,
+  portId: string,
+  stencil?: StencilDef
+): { point: Point; direction: PortDirection } {
+  const ports = getShapePorts(shape, stencil);
+  const found = ports.find((p) => p.id === portId);
+  if (found) {
+    return {
+      point: {
+        x: shape.rect.x + shape.rect.w * found.nx,
+        y: shape.rect.y + shape.rect.h * found.ny,
+      },
+      direction: found.direction,
+    };
+  }
+  return {
+    point: {
+      x: shape.rect.x + shape.rect.w * 0.5,
+      y: shape.rect.y + shape.rect.h * 0.5,
+    },
+    direction: "Any",
+  };
+}
+
+export function findNearestPort(
+  shape: Shape,
+  stencil: StencilDef | undefined,
+  worldPt: Point
+): { port: PortDef; point: Point; distance: number } {
+  const ports = getShapePorts(shape, stencil);
+  let best = ports[0];
+  let bestPt = { x: shape.rect.x + shape.rect.w * best.nx, y: shape.rect.y + shape.rect.h * best.ny };
+  let bestDist = Infinity;
+  for (const p of ports) {
+    const pt = { x: shape.rect.x + shape.rect.w * p.nx, y: shape.rect.y + shape.rect.h * p.ny };
+    const d = Math.hypot(pt.x - worldPt.x, pt.y - worldPt.y);
+    if (d < bestDist) {
+      bestDist = d;
+      best = p;
+      bestPt = pt;
+    }
+  }
+  return { port: best, point: bestPt, distance: bestDist };
+}
+
+function dirOffset(p: Point, dir: PortDirection, stub: number): Point {
+  switch (dir) {
+    case "Top":
+      return { x: p.x, y: p.y - stub };
+    case "Bottom":
+      return { x: p.x, y: p.y + stub };
+    case "Left":
+      return { x: p.x - stub, y: p.y };
+    case "Right":
+      return { x: p.x + stub, y: p.y };
+    default:
+      return p;
+  }
+}
+
+/** Exact mirror of `nodera_core::routing::route_connector` for 60fps interactive rerouting. */
+export function routeConnectorLocal(
+  conn: Connector,
+  page: Page,
+  stencilMap: Map<string, StencilDef>
+): Point[] {
+  const fromShape = page.shapes.find((s) => s.id === conn.from.shape_id);
+  const toShape = page.shapes.find((s) => s.id === conn.to.shape_id);
+  if (!fromShape || !toShape) return [];
+
+  const fromSt = fromShape.stencil_id ? stencilMap.get(fromShape.stencil_id) : undefined;
+  const toSt = toShape.stencil_id ? stencilMap.get(toShape.stencil_id) : undefined;
+
+  const { point: p0, direction: d0 } = resolveEndpoint(fromShape, conn.from.port_id, fromSt);
+  const { point: p1, direction: d1 } = resolveEndpoint(toShape, conn.to.port_id, toSt);
+
+  if (conn.kind === "Straight") {
+    return [p0, p1];
+  }
+
+  if (conn.kind === "Orthogonal") {
+    const stub = 22;
+    const s0 = dirOffset(p0, d0, stub);
+    const s1 = dirOffset(p1, d1, stub);
+    const horizontalFirst =
+      d0 === "Left" ||
+      d0 === "Right" ||
+      (d0 === "Any" && Math.abs(p1.x - p0.x) >= Math.abs(p1.y - p0.y));
+    if (horizontalFirst) {
+      const midX = (s0.x + s1.x) * 0.5;
+      return [p0, s0, { x: midX, y: s0.y }, { x: midX, y: s1.y }, s1, p1];
+    }
+    const midY = (s0.y + s1.y) * 0.5;
+    return [p0, s0, { x: s0.x, y: midY }, { x: s1.x, y: midY }, s1, p1];
+  }
+
+  // Curved (cubic Bezier sampled into 18 segments)
+  const dist = Math.max(30, Math.min(140, Math.hypot(p1.x - p0.x, p1.y - p0.y) * 0.35));
+  const c0 = dirOffset(p0, d0, dist);
+  const c1 = dirOffset(p1, d1, dist);
+  const segs = 18;
+  const pts: Point[] = [];
+  for (let i = 0; i <= segs; i++) {
+    const t = i / segs;
+    const u = 1 - t;
+    pts.push({
+      x: u * u * u * p0.x + 3 * u * u * t * c0.x + 3 * u * t * t * c1.x + t * t * t * p1.x,
+      y: u * u * u * p0.y + 3 * u * u * t * c0.y + 3 * u * t * t * c1.y + t * t * t * p1.y,
+    });
+  }
+  return pts;
+}
+
+export function mediaStyle(media: LinkMedia): { color: [number, number, number, number]; prefix: string } {
+  switch (media) {
+    case "Utp":
+      return { color: [22, 139, 255, 255], prefix: "UTP" };
+    case "Fiber":
+      return { color: [250, 204, 21, 255], prefix: "Fiber" };
+    case "Serial":
+      return { color: [148, 163, 184, 255], prefix: "RS232" };
+    case "Wireless":
+      return { color: [0, 229, 229, 255], prefix: "RF" };
+    case "Vpn":
+      return { color: [139, 92, 246, 255], prefix: "VPN" };
+    case "Power":
+      return { color: [239, 68, 68, 255], prefix: "PWR" };
+  }
+}
+
+export function formatConnectorLabel(conn: Connector): string {
+  const parts: string[] = [];
+  if (conn.label.trim()) parts.push(conn.label.trim());
+  else parts.push(mediaStyle(conn.media).prefix);
+  if (conn.speed_label.trim()) parts.push(conn.speed_label.trim());
+  if (conn.vlan.trim()) parts.push(`VLAN ${conn.vlan.trim()}`);
+  if (conn.length_meters && conn.length_meters > 0) parts.push(`${Math.round(conn.length_meters)}m`);
+  return parts.join(" • ");
+}
+
+export function isRackCabinet(shape: Shape): boolean {
+  return Boolean(shape.stencil_id && shape.stencil_id.startsWith("rack_"));
+}
+
+/** Exact mirror of `nodera_core::rack::snap_unit_to_rack` with bottom-U multi-U numbering. */
+export function snapUnitToRackLocal(
+  rackRect: Rect,
+  totalU: number,
+  unitRect: Rect,
+  unitU: number
+): { rect: Rect; bottomU: number } {
+  const total = Math.max(1, totalU);
+  const heightU = Math.max(1, Math.min(total, unitU));
+  const usableH = Math.max(24, rackRect.h - RACK_HEADER_PX - 12);
+  const uH = usableH / total;
+  const topY = rackRect.y + RACK_HEADER_PX;
+  const relY = Math.max(0, unitRect.y - topY);
+  const maxSlot = Math.max(0, total - heightU);
+  const slotFromTop = Math.max(0, Math.min(maxSlot, Math.round(relY / uH)));
+  const snappedY = topY + slotFromTop * uH;
+  const snappedW = Math.max(60, rackRect.w - RACK_SIDE_RAIL_PX * 2);
+  const snappedH = Math.max(10, heightU * uH - 1.5);
+  const bottomU = Math.max(1, total - (slotFromTop + heightU - 1));
+  return {
+    rect: {
+      x: rackRect.x + RACK_SIDE_RAIL_PX,
+      y: snappedY,
+      w: snappedW,
+      h: snappedH,
+    },
+    bottomU,
+  };
+}
+
+export function summarizeRackLocal(rackShape: Shape, allShapes: Shape[]): RackSummary {
+  const total_u = Math.max(1, rackShape.meta.rack_u_height ?? 12);
+  let used = 0;
+  let total_watts = 0;
+  for (const s of allShapes) {
+    if (s.id === rackShape.id) continue;
+    const cx = s.rect.x + s.rect.w * 0.5;
+    const cy = s.rect.y + s.rect.h * 0.5;
+    const inside =
+      cx >= rackShape.rect.x &&
+      cx <= rackShape.rect.x + rackShape.rect.w &&
+      cy >= rackShape.rect.y &&
+      cy <= rackShape.rect.y + rackShape.rect.h;
+    if (inside && s.rect.h < rackShape.rect.h * 0.9) {
+      used += s.meta.rack_u_height ?? 1;
+      total_watts += s.meta.power_watts ?? 0;
+    }
+  }
+  const used_u = Math.min(total_u, used);
+  return {
+    total_u,
+    used_u,
+    free_u: Math.max(0, total_u - used_u),
+    total_watts,
+  };
+}
+
+export function rectsIntersect(a: Rect, b: Rect): boolean {
+  return a.x <= b.x + b.w && a.x + a.w >= b.x && a.y <= b.y + b.h && a.y + a.h >= b.y;
+}
+
+export function alignShapes(
+  shapes: Shape[],
+  selectedIds: Set<number>,
+  mode: "left" | "centerH" | "right" | "top" | "centerV" | "bottom"
+): Shape[] {
+  const targets = shapes.filter((s) => selectedIds.has(s.id));
+  if (targets.length < 2) return shapes;
+  const minX = Math.min(...targets.map((s) => s.rect.x));
+  const maxX = Math.max(...targets.map((s) => s.rect.x + s.rect.w));
+  const minY = Math.min(...targets.map((s) => s.rect.y));
+  const maxY = Math.max(...targets.map((s) => s.rect.y + s.rect.h));
+  const midX = (minX + maxX) * 0.5;
+  const midY = (minY + maxY) * 0.5;
+
+  return shapes.map((s) => {
+    if (!selectedIds.has(s.id)) return s;
+    const r = { ...s.rect };
+    if (mode === "left") r.x = minX;
+    if (mode === "right") r.x = maxX - r.w;
+    if (mode === "centerH") r.x = midX - r.w * 0.5;
+    if (mode === "top") r.y = minY;
+    if (mode === "bottom") r.y = maxY - r.h;
+    if (mode === "centerV") r.y = midY - r.h * 0.5;
+    return { ...s, rect: r };
+  });
+}
+
+export function distributeShapes(
+  shapes: Shape[],
+  selectedIds: Set<number>,
+  axis: "horizontal" | "vertical"
+): Shape[] {
+  const targets = shapes.filter((s) => selectedIds.has(s.id));
+  if (targets.length < 3) return shapes;
+  const sorted = [...targets].sort((a, b) =>
+    axis === "horizontal" ? a.rect.x - b.rect.x : a.rect.y - b.rect.y
+  );
+  const first = sorted[0];
+  const last = sorted[sorted.length - 1];
+  const start = axis === "horizontal" ? first.rect.x : first.rect.y;
+  const end = axis === "horizontal" ? last.rect.x : last.rect.y;
+  const step = (end - start) / (sorted.length - 1);
+  const posMap = new Map<number, number>();
+  sorted.forEach((s, i) => posMap.set(s.id, start + step * i));
+
+  return shapes.map((s) => {
+    const p = posMap.get(s.id);
+    if (p === undefined) return s;
+    return {
+      ...s,
+      rect: axis === "horizontal" ? { ...s.rect, x: p } : { ...s.rect, y: p },
+    };
+  });
+}
+
+const PERSIAN_DIGITS = ["۰", "۱", "۲", "۳", "۴", "۵", "۶", "۷", "۸", "۹"];
+
+/** Convert digits ONLY for display labels (never call on editable IP/MAC/VLAN/Model inputs). */
+export function formatDisplayDigits(text: string, persian: boolean): string {
+  if (!persian) return text;
+  return text.replace(/[0-9]/g, (d) => PERSIAN_DIGITS[Number(d)] ?? d);
+}

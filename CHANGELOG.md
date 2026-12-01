@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.1.0] - 2026-12-01
+
+### P0 Reliability, Build & Installer Branding
+- **Non-fatal Startup & Updater**: Replaced silent `.expect()` startup panic with visible crash logging (`%LOCALAPPDATA%\com.nodera.app\nodera-startup.log`) + native Windows `MessageBoxW`. Made `tauri-plugin-updater` initialization non-fatal when `plugins.updater.pubkey` is unconfigured, with documented `npx tauri signer generate` setup.
+- **Branded Windows NSIS Installer**: Generated 24-bit uncompressed `installer-header.bmp` (150×57), `installer-sidebar.bmp` (164×314), and 7-size `nodera.ico` from the official `Exact_Logo_Pack` via reproducible `scripts/make_brand_assets.py`; enabled English & Farsi installer languages and `.nodera` file association.
+- **Async File Dialogs**: Converted all `rfd::FileDialog` Tauri commands to `async` with `tauri::async_runtime::spawn_blocking` so the UI thread never blocks.
+- **Local Bundled Fonts**: Bundled `Vazirmatn` (400/600) and `Exo 2` (400/600) `.woff2` locally (zero network font requests) and embedded `Vazirmatn-Regular.ttf` for offline SVG/PNG/PDF export.
+- **Frameless Windows Behavior**: Added 8-direction resize borders, `isMaximized` icon state sync, double-click titlebar maximize/restore, and native window shadow.
+- **CI & Packaging**: Added `@tauri-apps/cli` + `vitest` to `package.json`, removed `Cargo.lock` from `.gitignore`, added `scripts/check_versions.py` version-sync gate, and made `.github/scripts/publish.py` fail loudly on missing signatures for signed releases.
+
+### P1 Core Editor & Export Fidelity
+- **Real Stencil & Port Rendering**: Rendered all 54 built-in stencils from `VectorPrimitive` geometry with `min_zoom` LOD filtering and interactive port markers.
+- **Smart Connectors**: Added live port-snapping, hover port badges, Straight/Orthogonal/Curved routing, connector selection, full Connector Inspector (kind, media, label, speed, VLAN, length, color, width), deletion, and 60fps live rerouting.
+- **Exports with Stencils & Persian Text**: Upgraded SVG, PNG (`tiny-skia` + `ab_glyph`), and vector PDF 1.4 (`ab_glyph` glyph outlines) to draw full stencil primitives, ports, connectors, and BiDi-shaped Persian/Latin text.
+- **19" Rack Elevation**: Fixed multi-U bottom-U numbering in `snap_unit_to_rack` and added live Used/Free U + Total Watts summary pills on rack cabinets.
+- **Full Editing & File Workflow**: Unlimited Undo/Redo with drag coalescing, rubber-band & Shift multi-select, 8-handle resize, rotate handle, copy/paste/duplicate, group/ungroup, z-order, align/distribute, keyboard shortcuts, dirty-flag Save/Save As/Recent Files, `schema_version` validation, `.nodera` CLI argv open, Pages rename/delete/reorder, Layers panel, structured `File/Edit/View/Export/Help` menus, and display-only Persian digits.
+
+### P2 Testing
+- Added Vitest unit test suite (`src/editor/editor.test.ts`) and Rust smoke test validating `tauri.conf.json` NSIS & updater configuration.
+
 ## [1.0.1] - 2026-12-01
 
 ### Dynamic UI & Automated Nexora-Style Windows Release Pipeline
