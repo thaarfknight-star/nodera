@@ -1,6 +1,12 @@
-//! `nodera-io` — Native `.nodera` (ZIP + compressed JSON) persistence,
-//! plus Milestone 3+ importers/exporters (MS-VSDX, SVG, PNG, PDF, BOM CSV/XLSX).
+//! `nodera-io` — Native `.nodera` container, clean-room MS-VSDX (OPC + XML)
+//! reader/writer, vector SVG/PNG/PDF exporters, and BOM (CSV + Excel `.xlsx`) generator.
 
+pub mod bom;
+pub mod export;
 pub mod nodera_format;
+pub mod vsdx;
 
+pub use bom::{build_bom, export_bom_csv, export_bom_xlsx, BomRow};
+pub use export::{export_pdf, export_png, export_svg, ExportBackground, ExportOptions};
 pub use nodera_format::{load_nodera, save_nodera, NoderaManifest};
+pub use vsdx::{export_vsdx, import_vsdx};

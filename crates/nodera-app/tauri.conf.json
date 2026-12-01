@@ -1,0 +1,55 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Nodera",
+  "version": "0.3.0",
+  "identifier": "com.nodera.app",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Nodera — Think. Connect. Visualize.",
+        "width": 1340,
+        "height": 840,
+        "minWidth": 900,
+        "minHeight": 580,
+        "decorations": false,
+        "resizable": true,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["../../assets/brand/nodera.ico"],
+    "fileAssociations": [
+      {
+        "ext": ["nodera"],
+        "name": "Nodera Diagram",
+        "description": "Nodera Network & System Diagram",
+        "mimeType": "application/vnd.nodera.diagram"
+      }
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://github.com/thaarfknight-star/nodera/releases/download/update-feed/latest.json"
+      ]
+    }
+  }
+}

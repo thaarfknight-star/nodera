@@ -4,17 +4,24 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[lib]
+name = "nodera_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
 [[bin]]
 name = "nodera"
 path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
 
 [dependencies]
 nodera-core = { path = "../nodera-core" }
 nodera-render = { path = "../nodera-render" }
 nodera-io = { path = "../nodera-io" }
-eframe = { workspace = true }
-egui = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 rfd = { workspace = true }
-
-[target.'cfg(windows)'.build-dependencies]
-winres = "0.1"
+# Tauri v2 without common-controls-v6 (same safe CI config as Nexora)
+tauri = { version = "2", default-features = false, features = ["wry", "compression", "dynamic-acl", "x11", "dbus", "image-png"] }
+tauri-plugin-updater = "2"
