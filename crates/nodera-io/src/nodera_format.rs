@@ -77,8 +77,10 @@ mod tests {
 
     #[test]
     fn nodera_zip_round_trip() {
-        let mut doc = Document::default();
-        doc.title = "نقشه شبکه اتاق سرور".to_string();
+        let mut doc = Document {
+            title: "نقشه شبکه اتاق سرور".to_string(),
+            ..Document::default()
+        };
         let id = doc.alloc_id();
         let mut s = Shape::new_basic(
             id,
