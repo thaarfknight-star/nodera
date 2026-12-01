@@ -55,6 +55,7 @@ pub fn list_templates() -> Vec<TemplateInfo> {
     ]
 }
 
+#[allow(clippy::too_many_arguments)]
 fn place_stencil(
     doc: &mut Document,
     page_idx: usize,
@@ -83,6 +84,7 @@ fn place_stencil(
     id
 }
 
+#[allow(clippy::too_many_arguments)]
 fn link(
     doc: &mut Document,
     page_idx: usize,

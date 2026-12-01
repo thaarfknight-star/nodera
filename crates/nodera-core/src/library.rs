@@ -334,6 +334,7 @@ fn make_camera(id: &str, name_en: &str, name_fa: &str, is_dome: bool) -> Stencil
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn make_simple_stencil(
     id: &str,
     name_en: &str,
