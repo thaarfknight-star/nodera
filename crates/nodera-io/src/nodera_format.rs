@@ -125,8 +125,10 @@ mod tests {
 
     #[test]
     fn rejects_unsupported_schema_version() {
-        let mut doc = Document::default();
-        doc.schema_version = 99;
+        let doc = Document {
+            schema_version: 99,
+            ..Document::default()
+        };
         let tmp = std::env::temp_dir().join("nodera_test_bad_schema.nodera");
         save_nodera(&tmp, &doc).expect("save .nodera");
         let err = load_nodera(&tmp).expect_err("must reject schema_version 99");

@@ -605,19 +605,18 @@ pub fn export_png(path: &Path, doc: &Document, opts: &ExportOptions) -> Result<(
                         ncx,
                         ncy,
                         nr,
-                        fill_token,
+                        fill_token: Some(tok),
                         ..
                     } => {
-                        if let Some(tok) = fill_token {
-                            fill_circle_px(
-                                &mut pixmap,
-                                x + ncx * sw,
-                                y + ncy * sh,
-                                nr * sw.min(sh),
-                                token_color(tok, dark_bg),
-                            );
-                        }
+                        fill_circle_px(
+                            &mut pixmap,
+                            x + ncx * sw,
+                            y + ncy * sh,
+                            nr * sw.min(sh),
+                            token_color(tok, dark_bg),
+                        );
                     }
+                    VectorPrimitive::Circle { .. } => {}
                     VectorPrimitive::Line {
                         nx1,
                         ny1,
@@ -934,22 +933,20 @@ pub fn export_pdf(path: &Path, doc: &Document, opts: &ExportOptions) -> Result<(
                         ny,
                         nw,
                         nh,
-                        fill_token,
+                        fill_token: Some(tok),
                         ..
                     } => {
-                        if let Some(tok) = fill_token {
-                            let c = token_color(tok, dark_bg);
-                            let rx = x + nx * sw;
-                            let rh = nh * sh;
-                            let ry = h - (y_top + ny * sh) - rh;
-                            stream.push_str(&format!(
-                                "{:.3} {:.3} {:.3} rg {rx:.1} {ry:.1} {:.1} {rh:.1} re f\n",
-                                c[0] as f32 / 255.0,
-                                c[1] as f32 / 255.0,
-                                c[2] as f32 / 255.0,
-                                nw * sw
-                            ));
-                        }
+                        let c = token_color(tok, dark_bg);
+                        let rx = x + nx * sw;
+                        let rh = nh * sh;
+                        let ry = h - (y_top + ny * sh) - rh;
+                        stream.push_str(&format!(
+                            "{:.3} {:.3} {:.3} rg {rx:.1} {ry:.1} {:.1} {rh:.1} re f\n",
+                            c[0] as f32 / 255.0,
+                            c[1] as f32 / 255.0,
+                            c[2] as f32 / 255.0,
+                            nw * sw
+                        ));
                     }
                     VectorPrimitive::PortRow {
                         nx,
