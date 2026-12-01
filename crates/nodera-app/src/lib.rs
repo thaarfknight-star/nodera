@@ -307,17 +307,19 @@ async fn export_bom_dialog(doc: Document, format: String) -> Result<Option<Strin
 
 /// Check for updates using `tauri-plugin-updater` (non-fatal if signing pubkey is unconfigured).
 #[tauri::command]
-async fn check_updates(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> UpdateInfo {
+async fn check_updates(app: tauri::AppHandle) -> UpdateInfo {
     let current = env!("CARGO_PKG_VERSION").to_string();
-    if let Ok(guard) = state.updater_warning.lock() {
-        if let Some(msg) = guard.as_ref() {
-            return UpdateInfo {
-                current_version: current,
-                update_available: false,
-                available_version: None,
-                notes: None,
-                error: Some(msg.clone()),
-            };
+    if let Some(state) = app.try_state::<AppState>() {
+        if let Ok(guard) = state.updater_warning.lock() {
+            if let Some(msg) = guard.as_ref() {
+                return UpdateInfo {
+                    current_version: current,
+                    update_available: false,
+                    available_version: None,
+                    notes: None,
+                    error: Some(msg.clone()),
+                };
+            }
         }
     }
     let updater = match app.updater() {
@@ -358,13 +360,12 @@ async fn check_updates(app: tauri::AppHandle, state: tauri::State<'_, AppState>)
 }
 
 #[tauri::command]
-async fn download_and_install_update(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, AppState>,
-) -> Result<bool, String> {
-    if let Ok(guard) = state.updater_warning.lock() {
-        if let Some(msg) = guard.as_ref() {
-            return Err(msg.clone());
+async fn download_and_install_update(app: tauri::AppHandle) -> Result<bool, String> {
+    if let Some(state) = app.try_state::<AppState>() {
+        if let Ok(guard) = state.updater_warning.lock() {
+            if let Some(msg) = guard.as_ref() {
+                return Err(msg.clone());
+            }
         }
     }
     let updater = app.updater().map_err(|e| e.to_string())?;
@@ -447,7 +448,6 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
 
     #[test]
     fn tauri_conf_json_is_valid_and_has_nsis_and_updater_fields() {
