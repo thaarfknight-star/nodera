@@ -1502,9 +1502,14 @@ mod tests {
         let svg_p = std::env::temp_dir().join("nodera_wireless_export.svg");
         let png_p = std::env::temp_dir().join("nodera_wireless_export.png");
         let pdf_p = std::env::temp_dir().join("nodera_wireless_export.pdf");
-        export_document(&doc, &svg_p, ExportFormat::Svg, 1.0, false).unwrap();
-        export_document(&doc, &png_p, ExportFormat::Png, 1.0, false).unwrap();
-        export_document(&doc, &pdf_p, ExportFormat::Pdf, 1.0, false).unwrap();
+        let opts = ExportOptions {
+            background: ExportBackground::Dark,
+            watermark: false,
+            padding: 30.0,
+        };
+        export_svg(&svg_p, &doc, &opts).unwrap();
+        export_png(&png_p, &doc, &opts).unwrap();
+        export_pdf(&pdf_p, &doc, &opts).unwrap();
 
         let svg_text = std::fs::read_to_string(&svg_p).unwrap();
         assert!(svg_text.contains(r#"stroke-dasharray="2.5 4.5""#));
@@ -1555,9 +1560,14 @@ mod tests {
         let svg_p = std::env::temp_dir().join("nodera_cable_export.svg");
         let png_p = std::env::temp_dir().join("nodera_cable_export.png");
         let pdf_p = std::env::temp_dir().join("nodera_cable_export.pdf");
-        export_document(&doc, &svg_p, ExportFormat::Svg, 1.0, false).unwrap();
-        export_document(&doc, &png_p, ExportFormat::Png, 1.0, false).unwrap();
-        export_document(&doc, &pdf_p, ExportFormat::Pdf, 1.0, false).unwrap();
+        let opts = ExportOptions {
+            background: ExportBackground::Dark,
+            watermark: false,
+            padding: 30.0,
+        };
+        export_svg(&svg_p, &doc, &opts).unwrap();
+        export_png(&png_p, &doc, &opts).unwrap();
+        export_pdf(&pdf_p, &doc, &opts).unwrap();
 
         let svg_text = std::fs::read_to_string(&svg_p).unwrap();
         assert!(svg_text.contains(r#"stroke-dasharray="2.5 4.5""#));
