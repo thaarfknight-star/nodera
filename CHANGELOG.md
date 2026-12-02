@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.0] - 2026-12-02
+### Added
+- **Zoom Controls:** Floating Zoom In/Out HUD (`25%–400%` presets), Fit to View, cursor-centered smooth wheel/pinch zoom, and keyboard shortcuts (`Ctrl+±/0`, `Shift+1/2`) with Persian display digits.
+- **Wireless Networking (Diagram & Network Modes):** Realistic stencils for Ceiling Wi-Fi 6/6E AP, Wireless Router, Outdoor PtP Dish, Mesh Node, 5G/LTE CPE, and wireless clients (Smartphone, Tablet, Laptop, IoT Sensor, Wireless Camera), optional coverage radius rings, and SSID/band/security validation & Ping hops.
+- **Cable Types & Auto-Detection:** Explicit cable/link types (`Auto`, `Cat5e`, `Cat6`, `Cat6a`, `PoE`, `FiberSM`, `FiberMM`, `Coaxial`, `Console`, `USB`, `Power`, `WirelessWifi`, `WirelessPtP`) with automatic port-based inference and distinct styling across canvas, SVG, PNG, and PDF exports.
+- **Nexora-Style Bilingual What's New Screen:** Active-language release notes in the Update Window, Settings, and automatic post-upgrade modal.
+
 ## [1.4.0] - 2026-12-02
 
 ### Port-Accurate Cabling & Realistic Hardware Stencils

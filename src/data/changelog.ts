@@ -20,6 +20,36 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.5.0",
+    date: "2026-12-02",
+    title: {
+      en: "Zoom Controls, Wireless Networking, Smart Cable Auto-Detection & What's New",
+      fa: "کنترل‌های زوم، شبکه بی‌سیم، تشخیص خودکار کابل و صفحه تغییرات دوزبانه",
+    },
+    features: {
+      en: [
+        "Floating Zoom In/Out HUD with preset percentages (25%–400%), Fit to View, cursor-centered mouse-wheel zoom, and keyboard shortcuts (Ctrl+±/0, Shift+1/2).",
+        "Complete Wireless networking support in both Diagram and Network modes: Wi-Fi 6/6E Ceiling AP, Wireless Router, Outdoor PtP Dish, Mesh Node, 5G/LTE CPE, wireless clients, coverage radius rings, and SSID/band/security simulation.",
+        "Explicit cable & link media types (Cat5e/Cat6/Cat6a/PoE, Fiber SM/MM, Coaxial, Console, USB, Power, Wi-Fi, Wireless PtP) with automatic detection from connected ports and distinct canvas/SVG/PNG/PDF styling.",
+        "Nexora-style bilingual What's New screen in Settings, inside the Update Window, and automatically after upgrading.",
+      ],
+      fa: [
+        "کنترل‌های کامل بزرگ‌نمایی (Zoom In/Out) روی بوم با منوی درصدها (۲۵٪ تا ۴۰۰٪)، نمای کامل، زوم نرم با چرخ ماوس روی نشانگر و میانبرهای کیبورد.",
+        "پشتیبانی کامل شبکه بی‌سیم در هر دو حالت Diagram و Network: اکسس‌پوینت سقفی Wi-Fi 6/6E، روتر وایرلس، دیش PtP، نود مش، مودم 5G/LTE، کلاینت‌های بی‌سیم، حلقه‌های پوشش سیگنال و شبیه‌سازی SSID/باند/امنیت.",
+        "انواع کابل و اتصال (Cat5e/Cat6/Cat6a/PoE، فیبر SM/MM، کواکسیال، کنسول، USB، برق، Wi-Fi و PtP) با تشخیص خودکار از نوع پورت‌ها و استایل متمایز در بوم و خروجی‌های SVG/PNG/PDF.",
+        "صفحه تغییرات دوزبانه (شبیه Nexora) در پنجره آپدیت، بخش تنظیمات و نمایش خودکار پس از هر به‌روزرسانی.",
+      ],
+    },
+    fixes: {
+      en: [
+        "Exported wireless coverage rings and cable-specific dash patterns accurately across SVG, PNG, and PDF.",
+      ],
+      fa: [
+        "رندر دقیق حلقه‌های پوشش وایرلس و خط‌چین اختصاصی هر نوع کابل در خروجی‌های SVG، PNG و PDF.",
+      ],
+    },
+  },
+  {
     version: "1.4.0",
     date: "2026-12-02",
     title: {
