@@ -828,3 +828,25 @@ export function findOrthogonalCrossings(routes: Map<number, Point[]>): Point[] {
   }
   return crossings.slice(0, 80);
 }
+
+export const WIRELESS_BANDS = ["2.4 GHz", "5 GHz", "6 GHz", "Dual-Band", "5G/LTE"] as const;
+export const WIRELESS_SECURITIES = ["WPA3", "WPA2", "Open"] as const;
+
+export function getWirelessCoverageRadiusPx(shape: Shape): number | null {
+  if (!shape.meta.show_coverage) return null;
+  const meters = shape.meta.coverage_radius_meters ?? 20;
+  return Math.max(40, Math.min(480, meters * 8));
+}
+
+export function isWirelessCapableShape(shape: Shape, stencil?: StencilDef): boolean {
+  if (stencil?.category === "Wireless") return true;
+  if (stencil?.ports.some((p) => p.kind === "Wireless")) return true;
+  if (shape.meta.device_role === "AccessPoint") return true;
+  return Boolean(
+    shape.meta.ssid ||
+      shape.meta.wireless_band ||
+      shape.meta.wireless_channel ||
+      shape.meta.wireless_security ||
+      shape.meta.show_coverage
+  );
+}

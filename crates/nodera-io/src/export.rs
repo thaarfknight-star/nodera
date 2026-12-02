@@ -42,6 +42,14 @@ impl Default for ExportOptions {
     }
 }
 
+fn coverage_radius_px(s: &Shape) -> Option<f32> {
+    if !s.meta.show_coverage {
+        return None;
+    }
+    let meters = s.meta.coverage_radius_meters.unwrap_or(20) as f32;
+    Some((meters * 8.0).clamp(40.0, 480.0))
+}
+
 fn page_bounds(page: &Page, pad: f32) -> (f32, f32, f32, f32) {
     if page.shapes.is_empty() {
         return (0.0, 0.0, 800.0, 500.0);
@@ -55,6 +63,13 @@ fn page_bounds(page: &Page, pad: f32) -> (f32, f32, f32, f32) {
         min_y = min_y.min(s.rect.y);
         max_x = max_x.max(s.rect.right());
         max_y = max_y.max(s.rect.bottom());
+        if let Some(r) = coverage_radius_px(s) {
+            let c = s.rect.center();
+            min_x = min_x.min(c.x - r);
+            min_y = min_y.min(c.y - r);
+            max_x = max_x.max(c.x + r);
+            max_y = max_y.max(c.y + r);
+        }
     }
     (
         min_x - pad,
@@ -166,6 +181,26 @@ pub fn export_svg(path: &Path, doc: &Document, opts: &ExportOptions) -> Result<(
             "<rect x=\"0\" y=\"0\" width=\"{w:.1}\" height=\"{h:.1}\" fill=\"#F4F7FB\"/>\n"
         )),
         ExportBackground::Transparent => {}
+    }
+
+    // Wireless signal coverage rings
+    for s in visible_shapes(page) {
+        if let Some(r) = coverage_radius_px(s) {
+            let c = s.rect.center();
+            let cx = c.x - ox;
+            let cy = c.y - oy;
+            body.push_str(&format!(
+                "<circle cx=\"{cx:.1}\" cy=\"{cy:.1}\" r=\"{r:.1}\" fill=\"rgba(139,92,246,0.09)\" stroke=\"rgba(139,92,246,0.55)\" stroke-width=\"1.2\" stroke-dasharray=\"6 4\"/>\n"
+            ));
+            body.push_str(&format!(
+                "<circle cx=\"{cx:.1}\" cy=\"{cy:.1}\" r=\"{:.1}\" fill=\"none\" stroke=\"rgba(0,229,229,0.32)\" stroke-width=\"0.9\" stroke-dasharray=\"4 4\"/>\n",
+                r * 0.66
+            ));
+            body.push_str(&format!(
+                "<circle cx=\"{cx:.1}\" cy=\"{cy:.1}\" r=\"{:.1}\" fill=\"none\" stroke=\"rgba(0,229,229,0.22)\" stroke-width=\"0.8\" stroke-dasharray=\"3 4\"/>\n",
+                r * 0.33
+            ));
+        }
     }
 
     // FOV cones
@@ -502,6 +537,32 @@ fn fill_circle_px(pixmap: &mut Pixmap, cx: f32, cy: f32, r: f32, rgba: [u8; 4]) 
     }
 }
 
+fn stroke_circle_px(
+    pixmap: &mut Pixmap,
+    cx: f32,
+    cy: f32,
+    r: f32,
+    rgba: [u8; 4],
+    width: f32,
+    dashed: bool,
+) {
+    if let Some(sk_path) = PathBuilder::from_circle(cx, cy, r.max(0.5)) {
+        let mut p = Paint::default();
+        p.set_color_rgba8(rgba[0], rgba[1], rgba[2], rgba[3]);
+        p.anti_alias = true;
+        let stroke = Stroke {
+            width: width.max(0.8),
+            dash: if dashed {
+                tiny_skia::StrokeDash::new(vec![6.0, 4.0], 0.0)
+            } else {
+                None
+            },
+            ..Default::default()
+        };
+        pixmap.stroke_path(&sk_path, &p, &stroke, Transform::identity(), None);
+    }
+}
+
 fn draw_text_png(
     pixmap: &mut Pixmap,
     font: &FontRef<'_>,
@@ -580,6 +641,19 @@ pub fn export_png(path: &Path, doc: &Document, opts: &ExportOptions) -> Result<(
         ExportBackground::Dark => pixmap.fill(Color::from_rgba8(5, 6, 9, 255)),
         ExportBackground::Light => pixmap.fill(Color::from_rgba8(244, 247, 251, 255)),
         ExportBackground::Transparent => pixmap.fill(Color::TRANSPARENT),
+    }
+
+    // Wireless coverage rings
+    for s in visible_shapes(page) {
+        if let Some(r) = coverage_radius_px(s) {
+            let c = s.rect.center();
+            let cx = c.x - ox;
+            let cy = c.y - oy;
+            fill_circle_px(&mut pixmap, cx, cy, r, [139, 92, 246, 24]);
+            stroke_circle_px(&mut pixmap, cx, cy, r, [139, 92, 246, 145], 1.2, true);
+            stroke_circle_px(&mut pixmap, cx, cy, r * 0.66, [0, 229, 229, 90], 0.9, true);
+            stroke_circle_px(&mut pixmap, cx, cy, r * 0.33, [0, 229, 229, 65], 0.8, true);
+        }
     }
 
     // Connectors (port-accurate, obstacle-aware, cable-typed visual styling)
@@ -1019,6 +1093,29 @@ pub fn export_pdf(path: &Path, doc: &Document, opts: &ExportOptions) -> Result<(
         ExportBackground::Transparent => {}
     }
 
+    // Wireless coverage rings (dashed concentric circles)
+    for s in visible_shapes(page) {
+        if let Some(r_outer) = coverage_radius_px(s) {
+            let c = s.rect.center();
+            let cx_p = c.x - ox;
+            let cy_p = h - (c.y - oy);
+            stream.push_str("q [6 4] 0 d 0.545 0.361 0.965 RG 1.1 w\n");
+            for mult in [1.0_f32, 0.66_f32, 0.33_f32] {
+                let r = r_outer * mult;
+                let k = r * 0.5523;
+                stream.push_str(&format!(
+                    "{:.2} {:.2} m {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c S\n",
+                    cx_p + r, cy_p,
+                    cx_p + r, cy_p + k, cx_p + k, cy_p + r, cx_p, cy_p + r,
+                    cx_p - k, cy_p + r, cx_p - r, cy_p + k, cx_p - r, cy_p,
+                    cx_p - r, cy_p - k, cx_p - k, cy_p - r, cx_p, cy_p - r,
+                    cx_p + k, cy_p - r, cx_p + r, cy_p - k, cx_p + r, cy_p
+                ));
+            }
+            stream.push_str("Q\n");
+        }
+    }
+
     // Connectors (port-accurate, obstacle-aware, cable-typed visual styling)
     let routes = route_page_connectors(page, find_stencil);
     for conn in &page.connectors {
@@ -1353,6 +1450,71 @@ mod tests {
     }
 
     #[test]
+    fn exports_svg_png_and_pdf_with_wireless_coverage_and_links() {
+        use nodera_core::{CableType, Connector, ConnectorEndpoint, ConnectorKind, LinkMedia};
+        let mut doc = Document::default();
+        let mut ap = Shape::new_basic(
+            1,
+            ShapeKind::Stencil,
+            Rect::new(160.0, 160.0, 76.0, 76.0),
+            1,
+        );
+        ap.stencil_id = Some("ap_ceiling".into());
+        ap.text = "اکسس‌پوینت سقفی".into();
+        ap.meta.ssid = "Corp-WiFi".into();
+        ap.meta.wireless_band = "Dual-Band".into();
+        ap.meta.show_coverage = true;
+        ap.meta.coverage_radius_meters = Some(20);
+
+        let mut laptop = Shape::new_basic(
+            2,
+            ShapeKind::Stencil,
+            Rect::new(340.0, 170.0, 102.0, 66.0),
+            1,
+        );
+        laptop.stencil_id = Some("wireless_laptop".into());
+        laptop.text = "لپ‌تاپ وایرلس".into();
+
+        doc.active_page_mut().shapes = vec![ap, laptop];
+        doc.active_page_mut().connectors.push(Connector {
+            id: 10,
+            kind: ConnectorKind::Straight,
+            media: LinkMedia::Wireless,
+            cable_type: CableType::WirelessWifi,
+            show_cable_badge: true,
+            from: ConnectorEndpoint {
+                shape_id: 1,
+                port_id: "wifi".into(),
+            },
+            to: ConnectorEndpoint {
+                shape_id: 2,
+                port_id: "wifi".into(),
+            },
+            label: "Corp-WiFi".into(),
+            speed_label: "Wi-Fi 6".into(),
+            vlan: "".into(),
+            length_meters: Some(6.0),
+            color: [139, 92, 246, 255],
+            width: 2.0,
+            enabled: true,
+        });
+
+        let svg_p = std::env::temp_dir().join("nodera_wireless_export.svg");
+        let png_p = std::env::temp_dir().join("nodera_wireless_export.png");
+        let pdf_p = std::env::temp_dir().join("nodera_wireless_export.pdf");
+        export_document(&doc, &svg_p, ExportFormat::Svg, 1.0, false).unwrap();
+        export_document(&doc, &png_p, ExportFormat::Png, 1.0, false).unwrap();
+        export_document(&doc, &pdf_p, ExportFormat::Pdf, 1.0, false).unwrap();
+
+        let svg_text = std::fs::read_to_string(&svg_p).unwrap();
+        assert!(svg_text.contains(r#"stroke-dasharray="2.5 4.5""#));
+        assert!(svg_text.contains("rgba(139,92,246,0.09)"));
+        assert!(png_p.metadata().unwrap().len() > 400);
+        let pdf_bytes = std::fs::read(&pdf_p).unwrap();
+        assert!(pdf_bytes.starts_with(b"%PDF-1.4"));
+    }
+
+    #[test]
     fn exports_distinct_cable_dash_patterns_and_badges_in_svg_png_pdf() {
         use nodera_core::{CableType, Connector, ConnectorEndpoint, ConnectorKind, LinkMedia};
 
@@ -1390,17 +1552,15 @@ mod tests {
             enabled: true,
         });
 
-        let opts = ExportOptions::default();
         let svg_p = std::env::temp_dir().join("nodera_cable_export.svg");
         let png_p = std::env::temp_dir().join("nodera_cable_export.png");
         let pdf_p = std::env::temp_dir().join("nodera_cable_export.pdf");
-
-        export_svg(&svg_p, &doc, &opts).unwrap();
-        export_png(&png_p, &doc, &opts).unwrap();
-        export_pdf(&pdf_p, &doc, &opts).unwrap();
+        export_document(&doc, &svg_p, ExportFormat::Svg, 1.0, false).unwrap();
+        export_document(&doc, &png_p, ExportFormat::Png, 1.0, false).unwrap();
+        export_document(&doc, &pdf_p, ExportFormat::Pdf, 1.0, false).unwrap();
 
         let svg_text = std::fs::read_to_string(&svg_p).unwrap();
-        assert!(svg_text.contains("stroke-dasharray=\"2.5 4.5\""));
+        assert!(svg_text.contains(r#"stroke-dasharray="2.5 4.5""#));
         assert!(svg_text.contains("Wi-Fi"));
 
         let pdf_text = String::from_utf8_lossy(&std::fs::read(&pdf_p).unwrap()).to_string();

@@ -42,6 +42,7 @@ export type PortKind =
 export type StencilCategory =
   | "RackInfrastructure"
   | "ActiveNetwork"
+  | "Wireless"
   | "CctvSecurity"
   | "AccessControl"
   | "ServerStorage"
@@ -107,6 +108,12 @@ export interface EquipmentMeta {
   poe_budget_watts?: number | null;
   stp_enabled?: boolean;
   port_configs?: PortNetConfig[];
+  ssid?: string;
+  wireless_band?: string;
+  wireless_channel?: string;
+  wireless_security?: string;
+  show_coverage?: boolean;
+  coverage_radius_meters?: number | null;
 }
 
 export interface FovConfig {
