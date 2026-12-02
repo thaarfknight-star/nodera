@@ -422,7 +422,6 @@ fn parse_page_xml(xml: &str, page_id: u64, name: &str, max_id: &mut u64) -> Resu
                 from: ConnectorEndpoint {
                     shape_id: from_id,
                     port_id: "right".into(),
-                    enabled: true,
                 },
                 to: ConnectorEndpoint {
                     shape_id: to_id,
@@ -434,6 +433,7 @@ fn parse_page_xml(xml: &str, page_id: u64, name: &str, max_id: &mut u64) -> Resu
                 length_meters: None,
                 color: [22, 139, 255, 255],
                 width: 2.0,
+                enabled: true,
             });
         }
     }
@@ -470,7 +470,6 @@ mod tests {
             from: ConnectorEndpoint {
                 shape_id: 1,
                 port_id: "right".into(),
-                enabled: true,
             },
             to: ConnectorEndpoint {
                 shape_id: 2,
@@ -482,6 +481,7 @@ mod tests {
             length_meters: None,
             color: [22, 139, 255, 255],
             width: 2.0,
+            enabled: true,
         });
 
         let tmp = std::env::temp_dir().join("nodera_test_roundtrip.vsdx");
