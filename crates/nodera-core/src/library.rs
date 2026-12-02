@@ -2,7 +2,6 @@
 //! Every device has a distinct, researched hardware silhouette and real physical ports
 //! aligned to its drawn front/rear panel geometry. Zero raster images in binary.
 
-use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use crate::geometry::Size;
@@ -1160,34 +1159,10 @@ fn build_builtin_stencils() -> Vec<StencilDef> {
 
     vec![
         // A. Rack & Infrastructure
-        make_rack(
-            "rack_6u_wall",
-            "19\" Rack 6U (Wall)",
-            "رک ۱۹ اینچ 6U (دیواری)",
-            6,
-            true,
-        ),
-        make_rack(
-            "rack_9u_wall",
-            "19\" Rack 9U (Wall)",
-            "رک ۱۹ اینچ 9U (دیواری)",
-            9,
-            true,
-        ),
-        make_rack(
-            "rack_12u_wall",
-            "19\" Rack 12U (Wall)",
-            "رک ۱۹ اینچ 12U (دیواری)",
-            12,
-            true,
-        ),
-        make_rack(
-            "rack_42u_floor",
-            "19\" Rack 42U (Floor)",
-            "رک ۱۹ اینچ 42U (ایستاده)",
-            42,
-            false,
-        ),
+        make_rack("rack_6u_wall", 6, true),
+        make_rack("rack_9u_wall", 9, true),
+        make_rack("rack_12u_wall", 12, true),
+        make_rack("rack_42u_floor", 42, false),
         // Patch Panel 24P (ref: V7 Cat6 1U 24-Port Patch Panel, Rackmount Solutions):
         // 4 groups of 6 RJ45 keystones, top writable label strip, rack ears
         make_custom_device(
@@ -3946,6 +3921,7 @@ fn build_builtin_stencils() -> Vec<StencilDef> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
 
     #[test]
     fn switch_24p_and_48p_follow_odd_top_even_bottom_numbering() {
