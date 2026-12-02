@@ -89,6 +89,7 @@ pub fn load_nodera(path: &Path) -> Result<Document, String> {
             doc.schema_version
         ));
     }
+    let _ = migrate_legacy_connector_ports(&mut doc);
     Ok(doc)
 }
 
