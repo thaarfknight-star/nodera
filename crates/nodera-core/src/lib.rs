@@ -28,7 +28,10 @@ pub use network::{
     PathHop, PathTraceResult, PingResult, SwitchPoeUsage,
 };
 pub use rack::{snap_unit_to_rack, summarize_rack, RackSummary};
-pub use routing::{format_connector_label, media_style, resolve_endpoint, route_connector};
+pub use routing::{
+    format_connector_label, media_style, migrate_legacy_connector_ports, resolve_endpoint,
+    route_connector, route_page_connectors, validate_port_connection,
+};
 pub use stencil::{
     DeviceRole, EquipmentMeta, FovConfig, PortDef, PortDirection, PortKind, PortMode,
     PortNetConfig, StencilCategory, StencilDef, VectorPrimitive,

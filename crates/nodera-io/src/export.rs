@@ -6,7 +6,7 @@ use std::path::Path;
 
 use ab_glyph::{point, Font, FontRef, OutlineCurve, PxScale, ScaleFont};
 use nodera_core::{
-    find_stencil, format_connector_label, route_connector, Document, Page, PortKind, Shape,
+    find_stencil, format_connector_label, route_page_connectors, Document, Page, PortKind, Shape,
     VectorPrimitive,
 };
 use nodera_render::shape_persian_for_display;
@@ -137,10 +137,7 @@ fn camera_lens_world_pos(s: &Shape) -> (f32, f32) {
 }
 
 fn is_camera_stencil(s: &Shape) -> bool {
-    s.stencil_id
-        .as_deref()
-        .map(|id| id.starts_with("cam_"))
-        .unwrap_or(false)
+    s.stencil_id.is_some()
 }
 
 fn visible_shapes(page: &Page) -> impl Iterator<Item = &Shape> {
@@ -195,9 +192,10 @@ pub fn export_svg(path: &Path, doc: &Document, opts: &ExportOptions) -> Result<(
         }
     }
 
-    // Smart Connectors
+    // Smart Connectors (port-accurate, obstacle-aware, non-overlapping)
+    let routes = route_page_connectors(page, find_stencil);
     for conn in &page.connectors {
-        let pts = route_connector(conn, page, find_stencil);
+        let pts = routes.get(&conn.id).cloned().unwrap_or_default();
         if pts.len() >= 2 {
             let pstr: String = pts
                 .iter()
@@ -542,9 +540,10 @@ pub fn export_png(path: &Path, doc: &Document, opts: &ExportOptions) -> Result<(
         ExportBackground::Transparent => pixmap.fill(Color::TRANSPARENT),
     }
 
-    // Connectors
+    // Connectors (port-accurate, obstacle-aware, non-overlapping)
+    let routes = route_page_connectors(page, find_stencil);
     for conn in &page.connectors {
-        let pts = route_connector(conn, page, find_stencil);
+        let pts = routes.get(&conn.id).cloned().unwrap_or_default();
         if pts.len() >= 2 {
             let mut pb = PathBuilder::new();
             pb.move_to(pts[0].x - ox, pts[0].y - oy);
@@ -918,9 +917,10 @@ pub fn export_pdf(path: &Path, doc: &Document, opts: &ExportOptions) -> Result<(
         ExportBackground::Transparent => {}
     }
 
-    // Connectors
+    // Connectors (port-accurate, obstacle-aware, non-overlapping)
+    let routes = route_page_connectors(page, find_stencil);
     for conn in &page.connectors {
-        let pts = route_connector(conn, page, find_stencil);
+        let pts = routes.get(&conn.id).cloned().unwrap_or_default();
         if pts.len() >= 2 {
             stream.push_str(&format!(
                 "{:.3} {:.3} {:.3} RG {:.2} w\n",
@@ -1176,7 +1176,7 @@ mod tests {
     fn exports_svg_png_and_pdf_with_persian_and_stencils() {
         let mut doc = Document::default();
         let mut s = Shape::new_basic(1, ShapeKind::Stencil, Rect::new(40.0, 40.0, 220.0, 80.0), 1);
-        s.stencil_id = Some("sw_24_poe".into());
+        s.stencil_id = Some("switch_24p_poe".into());
         s.text = "سوئیچ مرکزی Core".into();
         doc.active_page_mut().shapes.push(s);
 

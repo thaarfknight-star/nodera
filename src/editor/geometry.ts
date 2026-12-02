@@ -365,3 +365,61 @@ export function formatDisplayDigits(text: string, persian: boolean): string {
   if (!persian) return text;
   return text.replace(/[0-9]/g, (d) => PERSIAN_DIGITS[Number(d)] ?? d);
 }
+
+export function routePageConnectorsLocal(
+  page: Page,
+  stencilMap: Map<string, StencilDef>
+): Map<number, Point[]> {
+  const fromCounts = new Map<number, number>();
+  const fromSeen = new Map<number, number>();
+  for (const c of page.connectors) {
+    fromCounts.set(c.from.shape_id, (fromCounts.get(c.from.shape_id) ?? 0) + 1);
+  }
+  const result = new Map<number, Point[]>();
+  page.connectors.forEach((conn, idx) => {
+    const rank = fromSeen.get(conn.from.shape_id) ?? 0;
+    fromSeen.set(conn.from.shape_id, rank + 1);
+    const total = fromCounts.get(conn.from.shape_id) ?? 1;
+    const laneOffset = (rank - (total - 1) * 0.5) * 10 + ((idx % 3) - 1) * 2.5;
+    const base = routeConnectorLocal(conn, page, stencilMap);
+    if (conn.kind === "Orthogonal" && base.length === 6) {
+      // Apply parallel lane separation on mid-corridor so cables never merge into one thick line
+      const horizontal = Math.abs(base[2].x - base[3].x) < 0.01;
+      if (horizontal) {
+        base[2] = { x: base[2].x + laneOffset, y: base[2].y };
+        base[3] = { x: base[3].x + laneOffset, y: base[3].y };
+      } else {
+        base[2] = { x: base[2].x, y: base[2].y + laneOffset };
+        base[3] = { x: base[3].x, y: base[3].y + laneOffset };
+      }
+    }
+    result.set(conn.id, base);
+  });
+  return result;
+}
+
+export function findOrthogonalCrossings(routes: Map<number, Point[]>): Point[] {
+  const hSegs: { id: number; y: number; x1: number; x2: number }[] = [];
+  const vSegs: { id: number; x: number; y1: number; y2: number }[] = [];
+  for (const [id, pts] of routes.entries()) {
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      if (Math.abs(a.y - b.y) < 0.5 && Math.abs(a.x - b.x) > 8) {
+        hSegs.push({ id, y: a.y, x1: Math.min(a.x, b.x), x2: Math.max(a.x, b.x) });
+      } else if (Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y - b.y) > 8) {
+        vSegs.push({ id, x: a.x, y1: Math.min(a.y, b.y), y2: Math.max(a.y, b.y) });
+      }
+    }
+  }
+  const crossings: Point[] = [];
+  for (const h of hSegs) {
+    for (const v of vSegs) {
+      if (h.id === v.id) continue;
+      if (v.x > h.x1 + 5 && v.x < h.x2 - 5 && h.y > v.y1 + 5 && h.y < v.y2 - 5) {
+        crossings.push({ x: v.x, y: h.y });
+      }
+    }
+  }
+  return crossings.slice(0, 80);
+}

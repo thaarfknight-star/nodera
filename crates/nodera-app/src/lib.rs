@@ -8,9 +8,9 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use nodera_core::{
-    builtin_stencils, create_from_template, find_stencil, list_templates, route_connector,
-    snap_unit_to_rack, summarize_rack, CameraNvrTestRow, Document, NetworkValidationReport, Page,
-    PathTraceResult, PingResult, Point, Rect, Shape, StencilDef, TemplateInfo,
+    builtin_stencils, create_from_template, find_stencil, list_templates, snap_unit_to_rack,
+    summarize_rack, CameraNvrTestRow, Document, NetworkValidationReport, Page, PathTraceResult,
+    PingResult, Point, Rect, Shape, StencilDef, TemplateInfo,
 };
 use nodera_io::{
     build_bom, export_bom_csv, export_bom_xlsx, export_pdf, export_png, export_svg, export_vsdx,
@@ -142,12 +142,32 @@ fn get_updater_status(state: tauri::State<'_, AppState>) -> Option<String> {
 
 #[tauri::command]
 fn route_page_connectors(page: Page) -> HashMap<u64, Vec<Point>> {
-    let mut routes = HashMap::with_capacity(page.connectors.len());
-    for conn in &page.connectors {
-        let pts = route_connector(conn, &page, find_stencil);
-        routes.insert(conn.id, pts);
-    }
-    routes
+    nodera_core::route_page_connectors(&page, find_stencil)
+}
+
+#[tauri::command]
+fn validate_port_connection(
+    page: Page,
+    from_shape_id: u64,
+    from_port_id: String,
+    to_shape_id: u64,
+    to_port_id: String,
+    ignore_connector_id: Option<u64>,
+) -> Result<(), String> {
+    nodera_core::validate_port_connection(
+        &page,
+        from_shape_id,
+        &from_port_id,
+        to_shape_id,
+        &to_port_id,
+        ignore_connector_id,
+    )
+}
+
+#[tauri::command]
+fn migrate_document_ports(mut doc: Document) -> (Document, Vec<String>) {
+    let notes = nodera_core::migrate_legacy_connector_ports(&mut doc);
+    (doc, notes)
 }
 
 #[tauri::command]
@@ -458,6 +478,8 @@ pub fn run() {
             get_launch_file,
             get_updater_status,
             route_page_connectors,
+            validate_port_connection,
+            migrate_document_ports,
             snap_rack_unit,
             summarize_rack_cmd,
             save_nodera_path,

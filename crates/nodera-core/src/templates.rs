@@ -25,6 +25,13 @@ pub struct TemplateInfo {
 pub fn list_templates() -> Vec<TemplateInfo> {
     vec![
         TemplateInfo {
+            id: "home_network",
+            name_en: "Home Network (Router + PoE Switch + CCTV)",
+            name_fa: "شبکه خانگی کامل (روتر + سوئیچ PoE + دوربین)",
+            description_en: "FTTH modem, home router, 8P PoE switch, Wi-Fi AP, NAS, NVR, PC, TV, laptop, and 3 cameras wired port-to-port.",
+            description_fa: "مودم فیبر، روتر خانگی، سوئیچ ۸ پورت PoE، اکسس‌پوینت، NAS، NVR، کامپیوتر، تلویزیون، لپ‌تاپ و ۳ دوربین با کابل‌کشی دقیق پورت‌به‌پورت.",
+        },
+        TemplateInfo {
             id: "building_cctv",
             name_en: "Building CCTV Plan (FOV + PoE)",
             name_fa: "نقشه دوربین مداربسته ساختمان (با FOV)",
@@ -122,6 +129,206 @@ fn link(
 pub fn create_from_template(template_id: &str) -> Document {
     let mut doc = Document::default();
     match template_id {
+        "home_network" => {
+            doc.title = "شبکه خانگی (Home Network)".into();
+            doc.pages[0].name = "شبکه خانه / Home LAN".into();
+            let modem = place_stencil(
+                &mut doc,
+                0,
+                "modem_isp",
+                30.0,
+                210.0,
+                "مودم اینترنت (FTTH)",
+                "192.168.1.254",
+                "10",
+                None,
+            );
+            let router = place_stencil(
+                &mut doc,
+                0,
+                "router_enterprise",
+                230.0,
+                206.0,
+                "روتر اصلی خانه",
+                "192.168.1.1",
+                "10",
+                None,
+            );
+            let sw = place_stencil(
+                &mut doc,
+                0,
+                "switch_8p_poe",
+                470.0,
+                212.0,
+                "سوئیچ ۸ پورت PoE",
+                "192.168.1.2",
+                "10",
+                None,
+            );
+            let nas = place_stencil(
+                &mut doc,
+                0,
+                "storage_nas",
+                540.0,
+                40.0,
+                "سرور NAS خانگی",
+                "192.168.1.15",
+                "10",
+                None,
+            );
+            let ap = place_stencil(
+                &mut doc,
+                0,
+                "ap_ceiling",
+                820.0,
+                40.0,
+                "اکسس‌پوینت پذیرایی",
+                "192.168.1.3",
+                "10",
+                None,
+            );
+            let laptop = place_stencil(
+                &mut doc,
+                0,
+                "endpoint_laptop",
+                980.0,
+                45.0,
+                "لپ‌تاپ (Wi-Fi)",
+                "192.168.1.33",
+                "10",
+                None,
+            );
+            let pc = place_stencil(
+                &mut doc,
+                0,
+                "endpoint_pc",
+                820.0,
+                165.0,
+                "کامپیوتر اتاق کار",
+                "192.168.1.31",
+                "10",
+                None,
+            );
+            let tv = place_stencil(
+                &mut doc,
+                0,
+                "endpoint_tv",
+                820.0,
+                285.0,
+                "تلویزیون هوشمند",
+                "192.168.1.32",
+                "10",
+                None,
+            );
+            let nvr = place_stencil(
+                &mut doc,
+                0,
+                "nvr_16ch",
+                470.0,
+                380.0,
+                "دستگاه NVR خانگی",
+                "192.168.1.10",
+                "10",
+                None,
+            );
+            let c1 = place_stencil(
+                &mut doc,
+                0,
+                "cam_bullet",
+                820.0,
+                405.0,
+                "دوربین بولت حیاط",
+                "192.168.1.21",
+                "10",
+                Some(FovConfig {
+                    enabled: true,
+                    angle_deg: 85.0,
+                    range_meters: 18.0,
+                    heading_deg: 0.0,
+                    color_rgba: [0, 229, 229, 48],
+                }),
+            );
+            let c2 = place_stencil(
+                &mut doc,
+                0,
+                "cam_dome",
+                830.0,
+                500.0,
+                "دوربین دام ورودی",
+                "192.168.1.22",
+                "10",
+                Some(FovConfig {
+                    enabled: true,
+                    angle_deg: 110.0,
+                    range_meters: 12.0,
+                    heading_deg: 10.0,
+                    color_rgba: [139, 92, 246, 48],
+                }),
+            );
+            let c3 = place_stencil(
+                &mut doc,
+                0,
+                "cam_turret",
+                830.0,
+                605.0,
+                "دوربین تورت پارکینگ",
+                "192.168.1.23",
+                "10",
+                Some(FovConfig {
+                    enabled: true,
+                    angle_deg: 95.0,
+                    range_meters: 15.0,
+                    heading_deg: -10.0,
+                    color_rgba: [22, 139, 255, 48],
+                }),
+            );
+            for s in &mut doc.pages[0].shapes {
+                s.meta.subnet_mask = "255.255.255.0".into();
+                s.meta.gateway = "192.168.1.1".into();
+                if s.id == sw {
+                    s.meta.poe_budget_watts = Some(120);
+                    s.meta.stp_enabled = true;
+                }
+            }
+            link(
+                &mut doc,
+                0,
+                modem,
+                router,
+                LinkMedia::Utp,
+                "1G",
+                "10",
+                Some(2.0),
+            );
+            link(
+                &mut doc,
+                0,
+                router,
+                sw,
+                LinkMedia::Utp,
+                "1G",
+                "10",
+                Some(3.0),
+            );
+            link(&mut doc, 0, sw, nas, LinkMedia::Utp, "1G", "10", Some(2.0));
+            link(&mut doc, 0, sw, ap, LinkMedia::Utp, "1G", "10", Some(15.0));
+            link(
+                &mut doc,
+                0,
+                ap,
+                laptop,
+                LinkMedia::Wireless,
+                "Wi-Fi 6",
+                "10",
+                Some(8.0),
+            );
+            link(&mut doc, 0, sw, pc, LinkMedia::Utp, "1G", "10", Some(12.0));
+            link(&mut doc, 0, sw, tv, LinkMedia::Utp, "1G", "10", Some(14.0));
+            link(&mut doc, 0, sw, nvr, LinkMedia::Utp, "1G", "10", Some(2.0));
+            link(&mut doc, 0, sw, c1, LinkMedia::Utp, "1G", "10", Some(22.0));
+            link(&mut doc, 0, sw, c2, LinkMedia::Utp, "1G", "10", Some(16.0));
+            link(&mut doc, 0, sw, c3, LinkMedia::Utp, "1G", "10", Some(25.0));
+        }
         "building_cctv" => {
             doc.title = "نقشه دوربین مداربسته ساختمان".into();
             doc.pages[0].name = "طبقه همکف / Ground Floor".into();
@@ -534,6 +741,7 @@ pub fn create_from_template(template_id: &str) -> Document {
         }
         _ => {}
     }
+    let _ = crate::routing::migrate_legacy_connector_ports(&mut doc);
     doc
 }
 
@@ -544,7 +752,7 @@ mod tests {
     #[test]
     fn all_four_templates_build_valid_documents() {
         let infos = list_templates();
-        assert_eq!(infos.len(), 4);
+        assert_eq!(infos.len(), 5);
         for info in infos {
             let doc = create_from_template(info.id);
             assert!(!doc.pages.is_empty());
