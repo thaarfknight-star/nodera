@@ -8,9 +8,10 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use nodera_core::{
-    builtin_stencils, create_from_template, find_stencil, list_templates, snap_unit_to_rack,
-    summarize_rack, CameraNvrTestRow, Document, NetworkValidationReport, Page, PathTraceResult,
-    PingResult, Point, Rect, Shape, StencilDef, TemplateInfo,
+    builtin_stencils, cable_visual_style, create_from_template, detect_cable_type, find_stencil,
+    list_templates, snap_unit_to_rack, summarize_rack, CableType, CameraNvrTestRow, Document,
+    LinkMedia, NetworkValidationReport, Page, PathTraceResult, PingResult, Point, Rect, Shape,
+    StencilDef, TemplateInfo,
 };
 use nodera_io::{
     build_bom, export_bom_csv, export_bom_xlsx, export_pdf, export_png, export_svg, export_vsdx,
@@ -43,6 +44,19 @@ pub struct RackSummaryDto {
     pub used_u: u8,
     pub free_u: u8,
     pub total_watts: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DetectedCableInfo {
+    pub cable_type: CableType,
+    pub media: LinkMedia,
+    pub color: [u8; 4],
+    pub dash_pattern: Vec<f32>,
+    pub stroke_width: f32,
+    pub badge_en: String,
+    pub badge_fa: String,
+    pub default_speed: String,
+    pub is_wireless: bool,
 }
 
 fn startup_log_path() -> PathBuf {
@@ -162,6 +176,35 @@ fn validate_port_connection(
         &to_port_id,
         ignore_connector_id,
     )
+}
+
+#[tauri::command]
+fn detect_cable_type_cmd(
+    page: Page,
+    from_shape_id: u64,
+    from_port_id: String,
+    to_shape_id: u64,
+    to_port_id: String,
+) -> DetectedCableInfo {
+    let cable_type = detect_cable_type(
+        &page,
+        from_shape_id,
+        &from_port_id,
+        to_shape_id,
+        &to_port_id,
+    );
+    let style = cable_visual_style(cable_type);
+    DetectedCableInfo {
+        cable_type,
+        media: cable_type.to_link_media().unwrap_or(LinkMedia::Utp),
+        color: style.color,
+        dash_pattern: style.dash_pattern.to_vec(),
+        stroke_width: style.stroke_width,
+        badge_en: style.badge_en.to_string(),
+        badge_fa: style.badge_fa.to_string(),
+        default_speed: cable_type.default_speed().to_string(),
+        is_wireless: style.is_wireless,
+    }
 }
 
 #[tauri::command]
@@ -479,6 +522,7 @@ pub fn run() {
             get_updater_status,
             route_page_connectors,
             validate_port_connection,
+            detect_cable_type_cmd,
             migrate_document_ports,
             snap_rack_unit,
             summarize_rack_cmd,

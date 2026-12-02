@@ -7,9 +7,10 @@ use std::collections::{HashMap, HashSet};
 use crate::geometry::{Point, Rect};
 use crate::library::find_stencil;
 use crate::model::{
-    Connector, ConnectorId, ConnectorKind, Document, LinkMedia, Page, Shape, ShapeId,
+    CableType, Connector, ConnectorId, ConnectorKind, Document, LinkMedia, Page, Shape, ShapeId,
 };
-use crate::stencil::{PortDef, PortDirection, PortKind, StencilDef};
+use crate::network::infer_device_role;
+use crate::stencil::{DeviceRole, PortDef, PortDirection, PortKind, StencilDef};
 
 /// Resolve the exact world-space position and exit direction of a connector endpoint.
 /// Never falls back to raw left/right/center when a stencil defines real hardware ports.
@@ -525,6 +526,407 @@ pub fn route_bezier(
     pts
 }
 
+/// Complete visual styling for a concrete cable or wireless link type,
+/// shared across interactive canvas rendering and SVG/PNG/PDF exporters.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CableVisualStyle {
+    pub color: [u8; 4],
+    pub dash_pattern: &'static [f32],
+    pub stroke_width: f32,
+    pub badge_en: &'static str,
+    pub badge_fa: &'static str,
+    pub is_wireless: bool,
+}
+
+/// Return distinct color, dash pattern, stroke width, and compact EN/FA badges for each `CableType`.
+pub fn cable_visual_style(cable_type: CableType) -> CableVisualStyle {
+    match cable_type {
+        CableType::Cat5e => CableVisualStyle {
+            color: [56, 189, 248, 255], // Sky Blue #38BDF8
+            dash_pattern: &[],
+            stroke_width: 2.0,
+            badge_en: "Cat5e",
+            badge_fa: "کت۵e",
+            is_wireless: false,
+        },
+        CableType::Cat6 | CableType::Auto => CableVisualStyle {
+            color: [22, 139, 255, 255], // Signal Blue #168BFF
+            dash_pattern: &[],
+            stroke_width: 2.2,
+            badge_en: "Cat6",
+            badge_fa: "کت۶",
+            is_wireless: false,
+        },
+        CableType::Cat6a => CableVisualStyle {
+            color: [37, 99, 235, 255], // Royal Blue #2563EB
+            dash_pattern: &[],
+            stroke_width: 2.6,
+            badge_en: "Cat6a",
+            badge_fa: "کت۶a",
+            is_wireless: false,
+        },
+        CableType::Poe => CableVisualStyle {
+            color: [16, 185, 129, 255], // Emerald #10B981
+            dash_pattern: &[12.0, 3.0],
+            stroke_width: 2.4,
+            badge_en: "PoE",
+            badge_fa: "PoE",
+            is_wireless: false,
+        },
+        CableType::FiberSM => CableVisualStyle {
+            color: [250, 204, 21, 255], // OS2 Yellow #FACC15
+            dash_pattern: &[],
+            stroke_width: 2.4,
+            badge_en: "SM Fiber",
+            badge_fa: "فیبر SM",
+            is_wireless: false,
+        },
+        CableType::FiberMM => CableVisualStyle {
+            color: [6, 182, 212, 255], // OM3/OM4 Aqua Cyan #06B6D4
+            dash_pattern: &[],
+            stroke_width: 2.4,
+            badge_en: "MM Fiber",
+            badge_fa: "فیبر MM",
+            is_wireless: false,
+        },
+        CableType::Coaxial => CableVisualStyle {
+            color: [249, 115, 22, 255], // Coax Orange #F97316
+            dash_pattern: &[8.0, 3.0, 2.0, 3.0],
+            stroke_width: 2.4,
+            badge_en: "Coax",
+            badge_fa: "کواکسیال",
+            is_wireless: false,
+        },
+        CableType::Console => CableVisualStyle {
+            color: [125, 211, 252, 255], // Cisco Rollover Light Blue #7DD3FC
+            dash_pattern: &[4.0, 4.0],
+            stroke_width: 1.8,
+            badge_en: "Console",
+            badge_fa: "کنسول",
+            is_wireless: false,
+        },
+        CableType::Usb => CableVisualStyle {
+            color: [168, 85, 247, 255], // USB Violet #A855F7
+            dash_pattern: &[6.0, 3.0],
+            stroke_width: 2.0,
+            badge_en: "USB",
+            badge_fa: "USB",
+            is_wireless: false,
+        },
+        CableType::Power => CableVisualStyle {
+            color: [239, 68, 68, 255], // Power Red #EF4444
+            dash_pattern: &[10.0, 4.0],
+            stroke_width: 2.8,
+            badge_en: "Power",
+            badge_fa: "برق",
+            is_wireless: false,
+        },
+        CableType::WirelessWifi => CableVisualStyle {
+            color: [34, 211, 238, 255], // Wi-Fi Cyan #22D3EE
+            dash_pattern: &[2.5, 4.5],
+            stroke_width: 2.0,
+            badge_en: "Wi-Fi",
+            badge_fa: "وای‌فای",
+            is_wireless: true,
+        },
+        CableType::WirelessPtP => CableVisualStyle {
+            color: [192, 132, 252, 255], // PtP RF Purple #C084FC
+            dash_pattern: &[6.0, 4.0, 2.0, 4.0],
+            stroke_width: 2.2,
+            badge_en: "PtP RF",
+            badge_fa: "رادیویی PtP",
+            is_wireless: true,
+        },
+    }
+}
+
+fn port_text_matches(port_id: &str, port_label: Option<&str>, keywords: &[&str]) -> bool {
+    let id_l = port_id.to_ascii_lowercase();
+    let lbl_l = port_label.unwrap_or("").to_ascii_lowercase();
+    keywords
+        .iter()
+        .any(|kw| id_l.contains(kw) || lbl_l.contains(kw))
+}
+
+fn stencil_matches(stencil_id: Option<&str>, keywords: &[&str]) -> bool {
+    let Some(st) = stencil_id else {
+        return false;
+    };
+    let st_l = st.to_ascii_lowercase();
+    keywords.iter().any(|kw| st_l.contains(kw))
+}
+
+fn is_poe_consumer(shape: Option<&Shape>, role: DeviceRole) -> bool {
+    if matches!(role, DeviceRole::Camera | DeviceRole::AccessPoint) {
+        return true;
+    }
+    let st = shape.and_then(|s| s.stencil_id.as_deref());
+    stencil_matches(
+        st,
+        &[
+            "phone",
+            "cam_",
+            "ap_",
+            "intercom",
+            "reader",
+            "access_ctrl",
+            "poe",
+        ],
+    )
+}
+
+/// Automatically infer the most accurate `CableType` (wired cable or wireless link)
+/// from the source and target shapes, device roles, and hardware port definitions.
+pub fn detect_cable_type(
+    page: &Page,
+    from_shape_id: ShapeId,
+    from_port_id: &str,
+    to_shape_id: ShapeId,
+    to_port_id: &str,
+) -> CableType {
+    let from_shape = page.shape(from_shape_id);
+    let to_shape = page.shape(to_shape_id);
+
+    let from_st = from_shape
+        .and_then(|s| s.stencil_id.as_deref())
+        .and_then(find_stencil);
+    let to_st = to_shape
+        .and_then(|s| s.stencil_id.as_deref())
+        .and_then(find_stencil);
+
+    let from_port = from_st.and_then(|st| st.ports.iter().find(|p| p.id == from_port_id));
+    let to_port = to_st.and_then(|st| st.ports.iter().find(|p| p.id == to_port_id));
+
+    let fk = from_port.map(|p| p.kind);
+    let tk = to_port.map(|p| p.kind);
+    let fl = from_port.map(|p| p.label.as_str());
+    let tl = to_port.map(|p| p.label.as_str());
+    let fst = from_shape.and_then(|s| s.stencil_id.as_deref());
+    let tst = to_shape.and_then(|s| s.stencil_id.as_deref());
+    let from_role = from_shape
+        .map(infer_device_role)
+        .unwrap_or(DeviceRole::Generic);
+    let to_role = to_shape
+        .map(infer_device_role)
+        .unwrap_or(DeviceRole::Generic);
+
+    // 1. Power
+    if fk == Some(PortKind::Power)
+        || tk == Some(PortKind::Power)
+        || port_text_matches(from_port_id, fl, &["pwr", "power", "ac_in", "dc_in", "psu"])
+        || port_text_matches(to_port_id, tl, &["pwr", "power", "ac_in", "dc_in", "psu"])
+    {
+        return CableType::Power;
+    }
+
+    // 2. Console / RS-232 Serial
+    if fk == Some(PortKind::Serial)
+        || tk == Some(PortKind::Serial)
+        || port_text_matches(
+            from_port_id,
+            fl,
+            &["console", "rs232", "rs485", "serial", "tty"],
+        )
+        || port_text_matches(
+            to_port_id,
+            tl,
+            &["console", "rs232", "rs485", "serial", "tty"],
+        )
+        || from_port_id.eq_ignore_ascii_case("con")
+        || to_port_id.eq_ignore_ascii_case("con")
+    {
+        return CableType::Console;
+    }
+
+    // 3. USB
+    if port_text_matches(from_port_id, fl, &["usb"]) || port_text_matches(to_port_id, tl, &["usb"])
+    {
+        return CableType::Usb;
+    }
+
+    // 4. Coaxial / BNC
+    if fk == Some(PortKind::Bnc)
+        || tk == Some(PortKind::Bnc)
+        || port_text_matches(from_port_id, fl, &["bnc", "coax", "rg59", "rg6"])
+        || port_text_matches(to_port_id, tl, &["bnc", "coax", "rg59", "rg6"])
+    {
+        return CableType::Coaxial;
+    }
+
+    // 5. Wireless (Wi-Fi vs Point-to-Point RF)
+    let is_wireless_port = fk == Some(PortKind::Wireless)
+        || tk == Some(PortKind::Wireless)
+        || port_text_matches(
+            from_port_id,
+            fl,
+            &[
+                "wifi", "wi-fi", "wlan", "wireless", "radio", "rf", "ant", "ptp",
+            ],
+        )
+        || port_text_matches(
+            to_port_id,
+            tl,
+            &[
+                "wifi", "wi-fi", "wlan", "wireless", "radio", "rf", "ant", "ptp",
+            ],
+        );
+    let is_ptp_hint = (from_role == DeviceRole::AccessPoint && to_role == DeviceRole::AccessPoint)
+        || port_text_matches(from_port_id, fl, &["ptp", "bridge", "radio", "dish"])
+        || port_text_matches(to_port_id, tl, &["ptp", "bridge", "radio", "dish"])
+        || stencil_matches(
+            fst,
+            &["ptp", "bridge", "radio", "dish", "sector", "outdoor"],
+        )
+        || stencil_matches(
+            tst,
+            &["ptp", "bridge", "radio", "dish", "sector", "outdoor"],
+        );
+
+    if is_wireless_port {
+        return if is_ptp_hint {
+            CableType::WirelessPtP
+        } else {
+            CableType::WirelessWifi
+        };
+    }
+
+    // 6. Fiber Optic (Single-Mode vs Multi-Mode)
+    let is_fiber_port = matches!(fk, Some(PortKind::Fiber | PortKind::Sfp))
+        || matches!(tk, Some(PortKind::Fiber | PortKind::Sfp))
+        || port_text_matches(
+            from_port_id,
+            fl,
+            &["sfp", "fiber", "gpon", "pon", "odf", "qsfp", "lc", "sc"],
+        )
+        || port_text_matches(
+            to_port_id,
+            tl,
+            &["sfp", "fiber", "gpon", "pon", "odf", "qsfp", "lc", "sc"],
+        );
+
+    if is_fiber_port {
+        let explicit_mm = port_text_matches(from_port_id, fl, &["mm", "om3", "om4", "multimode"])
+            || port_text_matches(to_port_id, tl, &["mm", "om3", "om4", "multimode"])
+            || stencil_matches(fst, &["multimode", "om3", "om4"])
+            || stencil_matches(tst, &["multimode", "om3", "om4"]);
+        let explicit_sm = fk == Some(PortKind::Fiber)
+            || tk == Some(PortKind::Fiber)
+            || port_text_matches(
+                from_port_id,
+                fl,
+                &["sm", "os2", "gpon", "pon", "wan", "odf"],
+            )
+            || port_text_matches(to_port_id, tl, &["sm", "os2", "gpon", "pon", "wan", "odf"])
+            || stencil_matches(fst, &["odf", "modem", "isp", "router", "firewall", "gpon"])
+            || stencil_matches(tst, &["odf", "modem", "isp", "router", "firewall", "gpon"]);
+
+        if explicit_mm && !explicit_sm {
+            return CableType::FiberMM;
+        }
+        if explicit_sm {
+            return CableType::FiberSM;
+        }
+        // Short-reach datacenter SFP+ links between switches/servers/NAS default to Multi-Mode
+        let is_short_reach_dc = matches!(
+            from_role,
+            DeviceRole::SwitchL2
+                | DeviceRole::SwitchL3
+                | DeviceRole::PoeSwitch
+                | DeviceRole::NvrServer
+        ) && matches!(
+            to_role,
+            DeviceRole::SwitchL2
+                | DeviceRole::SwitchL3
+                | DeviceRole::PoeSwitch
+                | DeviceRole::NvrServer
+        );
+        return if is_short_reach_dc {
+            CableType::FiberMM
+        } else {
+            CableType::FiberSM
+        };
+    }
+
+    // 7. Copper Ethernet — PoE
+    let from_poe = fk == Some(PortKind::Rj45Poe) || port_text_matches(from_port_id, fl, &["poe"]);
+    let to_poe = tk == Some(PortKind::Rj45Poe) || port_text_matches(to_port_id, tl, &["poe"]);
+    if (from_poe && to_poe)
+        || (from_poe && is_poe_consumer(to_shape, to_role))
+        || (to_poe && is_poe_consumer(from_shape, from_role))
+        || (from_role == DeviceRole::PoeSwitch && is_poe_consumer(to_shape, to_role))
+        || (to_role == DeviceRole::PoeSwitch && is_poe_consumer(from_shape, from_role))
+    {
+        return CableType::Poe;
+    }
+
+    // 8. Copper Ethernet — Cat6a / Cat5e / Cat6
+    if port_text_matches(
+        from_port_id,
+        fl,
+        &["10g", "2.5g", "5g", "multigig", "cat6a"],
+    ) || port_text_matches(to_port_id, tl, &["10g", "2.5g", "5g", "multigig", "cat6a"])
+    {
+        return CableType::Cat6a;
+    }
+    if port_text_matches(from_port_id, fl, &["100m", "cat5", "fast"])
+        || port_text_matches(to_port_id, tl, &["100m", "cat5", "fast"])
+    {
+        return CableType::Cat5e;
+    }
+    if matches!(fk, Some(PortKind::Rj45 | PortKind::Rj45Poe))
+        || matches!(tk, Some(PortKind::Rj45 | PortKind::Rj45Poe))
+        || port_text_matches(
+            from_port_id,
+            fl,
+            &["eth", "gi", "lan", "wan", "rj45", "nic", "uplink"],
+        )
+        || port_text_matches(
+            to_port_id,
+            tl,
+            &["eth", "gi", "lan", "wan", "rj45", "nic", "uplink"],
+        )
+    {
+        return CableType::Cat6;
+    }
+
+    // 9. Shape-level fallback for generic ports (e.g., basic shapes or AP-to-AP / AP-to-laptop)
+    if from_role == DeviceRole::AccessPoint && to_role == DeviceRole::AccessPoint {
+        return CableType::WirelessPtP;
+    }
+    if (from_role == DeviceRole::AccessPoint && to_role == DeviceRole::PcEndpoint)
+        || (to_role == DeviceRole::AccessPoint && from_role == DeviceRole::PcEndpoint)
+    {
+        return CableType::WirelessWifi;
+    }
+
+    CableType::Cat6
+}
+
+/// Resolve the concrete `CableType` to render for `conn`.
+/// Respects explicit user overrides; when set to `CableType::Auto`, detects from endpoints
+/// (falling back to `conn.media` for legacy basic-shape connectors).
+pub fn resolve_effective_cable_type(conn: &Connector, page: &Page) -> CableType {
+    if conn.cable_type != CableType::Auto {
+        return conn.cable_type;
+    }
+    let from_shape = page.shape(conn.from.shape_id);
+    let to_shape = page.shape(conn.to.shape_id);
+    let has_hardware_context = from_shape.and_then(|s| s.stencil_id.as_ref()).is_some()
+        || to_shape.and_then(|s| s.stencil_id.as_ref()).is_some();
+
+    if has_hardware_context {
+        detect_cable_type(
+            page,
+            conn.from.shape_id,
+            &conn.from.port_id,
+            conn.to.shape_id,
+            &conn.to.port_id,
+        )
+    } else {
+        CableType::from_link_media(conn.media)
+    }
+}
+
 /// Standard visual color and label prefix for each cable/link medium.
 pub fn media_style(media: LinkMedia) -> ([u8; 4], &'static str) {
     match media {
@@ -537,13 +939,37 @@ pub fn media_style(media: LinkMedia) -> ([u8; 4], &'static str) {
     }
 }
 
-/// Format automatic connector label combining media type, speed, VLAN, and length.
+/// Format automatic connector label combining cable/media type, speed, VLAN, and length.
 pub fn format_connector_label(conn: &Connector) -> String {
     let mut parts = Vec::new();
     if !conn.label.trim().is_empty() {
         parts.push(conn.label.trim().to_string());
+    } else if conn.cable_type != CableType::Auto {
+        parts.push(cable_visual_style(conn.cable_type).badge_en.to_string());
     } else {
         parts.push(media_style(conn.media).1.to_string());
+    }
+    if !conn.speed_label.trim().is_empty() {
+        parts.push(conn.speed_label.trim().to_string());
+    }
+    if !conn.vlan.trim().is_empty() {
+        parts.push(format!("VLAN {}", conn.vlan.trim()));
+    }
+    if let Some(m) = conn.length_meters {
+        if m > 0.0 {
+            parts.push(format!("{m:.0}m"));
+        }
+    }
+    parts.join(" • ")
+}
+
+/// Format connector label using a resolved effective `CableType` (for canvas & exporters).
+pub fn format_connector_label_with_cable(conn: &Connector, effective: CableType) -> String {
+    let mut parts = Vec::new();
+    if !conn.label.trim().is_empty() {
+        parts.push(conn.label.trim().to_string());
+    } else if conn.show_cable_badge {
+        parts.push(cable_visual_style(effective).badge_en.to_string());
     }
     if !conn.speed_label.trim().is_empty() {
         parts.push(conn.speed_label.trim().to_string());
@@ -581,6 +1007,8 @@ mod tests {
             id: 10,
             kind: ConnectorKind::Orthogonal,
             media: LinkMedia::Utp,
+            cable_type: CableType::Auto,
+            show_cable_badge: true,
             from: ConnectorEndpoint {
                 shape_id: 1,
                 port_id: "right".into(),
@@ -634,6 +1062,8 @@ mod tests {
             id: 10,
             kind: ConnectorKind::Orthogonal,
             media: LinkMedia::Utp,
+            cable_type: CableType::Auto,
+            show_cable_badge: true,
             from: ConnectorEndpoint {
                 shape_id: 1,
                 port_id: "right".into(),
@@ -654,6 +1084,8 @@ mod tests {
             id: 11,
             kind: ConnectorKind::Orthogonal,
             media: LinkMedia::Utp,
+            cable_type: CableType::Auto,
+            show_cable_badge: true,
             from: ConnectorEndpoint {
                 shape_id: 1,
                 port_id: "right".into(),
@@ -697,6 +1129,8 @@ mod tests {
             id: 10,
             kind: ConnectorKind::Orthogonal,
             media: LinkMedia::Utp,
+            cable_type: CableType::Auto,
+            show_cable_badge: true,
             from: ConnectorEndpoint {
                 shape_id: 1,
                 port_id: "right".into(),
@@ -719,5 +1153,149 @@ mod tests {
         let c = &doc.active_page().connectors[0];
         assert_ne!(c.from.port_id, "right");
         assert_eq!(c.to.port_id, "eth_poe");
+    }
+
+    #[test]
+    fn autodetects_cable_and_wireless_types_from_ports_and_roles() {
+        let mut page = Page::new(1, "AutoDetect");
+
+        let mut poe_sw =
+            Shape::new_basic(1, ShapeKind::Stencil, Rect::new(0.0, 0.0, 260.0, 44.0), 1);
+        poe_sw.stencil_id = Some("switch_8p_poe".into());
+
+        let mut cam = Shape::new_basic(2, ShapeKind::Stencil, Rect::new(320.0, 0.0, 96.0, 48.0), 1);
+        cam.stencil_id = Some("cam_bullet".into());
+
+        let mut router =
+            Shape::new_basic(3, ShapeKind::Stencil, Rect::new(0.0, 120.0, 200.0, 48.0), 1);
+        router.stencil_id = Some("router_enterprise".into());
+
+        let mut odf =
+            Shape::new_basic(4, ShapeKind::Stencil, Rect::new(0.0, 220.0, 200.0, 40.0), 1);
+        odf.stencil_id = Some("fiber_odf".into());
+
+        let mut srv = Shape::new_basic(
+            5,
+            ShapeKind::Stencil,
+            Rect::new(320.0, 220.0, 200.0, 60.0),
+            1,
+        );
+        srv.stencil_id = Some("server_rack_2u".into());
+
+        let mut ap1 = Shape::new_basic(6, ShapeKind::Stencil, Rect::new(0.0, 320.0, 72.0, 72.0), 1);
+        ap1.stencil_id = Some("ap_ceiling".into());
+
+        let mut ap2 = Shape::new_basic(
+            7,
+            ShapeKind::Stencil,
+            Rect::new(160.0, 320.0, 72.0, 72.0),
+            1,
+        );
+        ap2.stencil_id = Some("ap_wall".into());
+
+        let mut laptop = Shape::new_basic(
+            8,
+            ShapeKind::Stencil,
+            Rect::new(320.0, 320.0, 88.0, 60.0),
+            1,
+        );
+        laptop.stencil_id = Some("endpoint_laptop".into());
+
+        let mut ups =
+            Shape::new_basic(9, ShapeKind::Stencil, Rect::new(0.0, 420.0, 200.0, 60.0), 1);
+        ups.stencil_id = Some("ups_2u".into());
+
+        page.shapes
+            .extend([poe_sw, cam, router, odf, srv, ap1, ap2, laptop, ups]);
+
+        // PoE Switch + Camera -> PoE
+        assert_eq!(
+            detect_cable_type(&page, 1, "Gi1/0/1", 2, "eth_poe"),
+            CableType::Poe
+        );
+        // Router + Switch RJ45 -> Cat6
+        assert_eq!(
+            detect_cable_type(&page, 3, "lan1", 1, "Gi1/0/2"),
+            CableType::Cat6
+        );
+        // Switch SFP + ODF Fiber -> FiberSM
+        assert_eq!(
+            detect_cable_type(&page, 1, "SFP1", 4, "fiber1"),
+            CableType::FiberSM
+        );
+        // Switch SFP + Server SFP -> FiberMM (short-reach datacenter)
+        assert_eq!(
+            detect_cable_type(&page, 1, "SFP2", 5, "sfp1"),
+            CableType::FiberMM
+        );
+        // Switch Console -> Console
+        assert_eq!(
+            detect_cable_type(&page, 1, "CON", 8, "eth0"),
+            CableType::Console
+        );
+        // AP Wireless + Laptop -> WirelessWifi
+        assert_eq!(
+            detect_cable_type(&page, 6, "wifi", 8, "wifi"),
+            CableType::WirelessWifi
+        );
+        // AP + AP -> WirelessPtP
+        assert_eq!(
+            detect_cable_type(&page, 6, "wifi", 7, "wifi"),
+            CableType::WirelessPtP
+        );
+        // Coax/BNC port -> Coaxial
+        assert_eq!(
+            detect_cable_type(&page, 2, "bnc_out", 5, "bnc_in"),
+            CableType::Coaxial
+        );
+        // USB port -> Usb
+        assert_eq!(
+            detect_cable_type(&page, 8, "usb_c", 5, "usb1"),
+            CableType::Usb
+        );
+        // Power port -> Power
+        assert_eq!(
+            detect_cable_type(&page, 9, "pwr_out1", 1, "pwr"),
+            CableType::Power
+        );
+    }
+
+    #[test]
+    fn legacy_connector_json_deserializes_with_auto_cable_type_default() {
+        let legacy_json = r#"{
+            "id": 42,
+            "kind": "Orthogonal",
+            "media": "Fiber",
+            "from": { "shape_id": 1, "port_id": "SFP1" },
+            "to": { "shape_id": 2, "port_id": "SFP1" },
+            "label": "",
+            "speed_label": "10G",
+            "vlan": "100",
+            "length_meters": 20.0,
+            "color": [250, 204, 21, 255],
+            "width": 2.0
+        }"#;
+        let conn: Connector = serde_json::from_str(legacy_json).expect("legacy JSON must load");
+        assert_eq!(conn.cable_type, CableType::Auto);
+        assert!(conn.show_cable_badge);
+        assert!(conn.enabled);
+    }
+
+    #[test]
+    fn cable_visual_styles_are_distinct_for_wireless_fiber_poe_and_power() {
+        let wifi = cable_visual_style(CableType::WirelessWifi);
+        let ptp = cable_visual_style(CableType::WirelessPtP);
+        let sm = cable_visual_style(CableType::FiberSM);
+        let mm = cable_visual_style(CableType::FiberMM);
+        let poe = cable_visual_style(CableType::Poe);
+        let pwr = cable_visual_style(CableType::Power);
+        let console = cable_visual_style(CableType::Console);
+
+        assert!(wifi.is_wireless && !wifi.dash_pattern.is_empty());
+        assert!(ptp.is_wireless && ptp.dash_pattern != wifi.dash_pattern);
+        assert_ne!(sm.color, mm.color);
+        assert_ne!(poe.color, pwr.color);
+        assert!(!console.dash_pattern.is_empty());
+        assert!(!pwr.dash_pattern.is_empty());
     }
 }

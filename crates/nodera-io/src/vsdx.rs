@@ -11,8 +11,8 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 use nodera_core::{
-    Connector, ConnectorEndpoint, ConnectorKind, Document, LinkMedia, Page, Rect, Shape, ShapeId,
-    ShapeKind,
+    CableType, Connector, ConnectorEndpoint, ConnectorKind, Document, LinkMedia, Page, Rect, Shape,
+    ShapeId, ShapeKind,
 };
 use quick_xml::events::Event;
 use quick_xml::Reader;
@@ -419,6 +419,8 @@ fn parse_page_xml(xml: &str, page_id: u64, name: &str, max_id: &mut u64) -> Resu
                 id: cid,
                 kind: ConnectorKind::Orthogonal,
                 media: LinkMedia::Utp,
+                cable_type: CableType::Auto,
+                show_cable_badge: true,
                 from: ConnectorEndpoint {
                     shape_id: from_id,
                     port_id: "right".into(),
@@ -467,6 +469,8 @@ mod tests {
             id: 3,
             kind: ConnectorKind::Orthogonal,
             media: LinkMedia::Utp,
+            cable_type: CableType::Auto,
+            show_cable_badge: true,
             from: ConnectorEndpoint {
                 shape_id: 1,
                 port_id: "right".into(),

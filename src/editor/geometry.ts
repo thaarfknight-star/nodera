@@ -1,6 +1,8 @@
 import type {
+  CableType,
   Camera,
   Connector,
+  DeviceRole,
   LinkMedia,
   Page,
   Point,
@@ -257,6 +259,345 @@ export function routeConnectorLocal(
   return pts;
 }
 
+export interface CableVisualStyle {
+  color: [number, number, number, number];
+  dashPattern: number[];
+  strokeWidth: number;
+  badgeEn: string;
+  badgeFa: string;
+  isWireless: boolean;
+}
+
+export interface CableTypeOption {
+  value: CableType;
+  labelEn: string;
+  labelFa: string;
+  groupEn: string;
+  groupFa: string;
+}
+
+export const CABLE_TYPE_OPTIONS: CableTypeOption[] = [
+  { value: "Auto", labelEn: "Auto (Smart Detect)", labelFa: "خودکار (تشخیص هوشمند)", groupEn: "Smart", groupFa: "هوشمند" },
+  { value: "Cat5e", labelEn: "Ethernet Cat5e", labelFa: "اترنت Cat5e", groupEn: "Copper Ethernet", groupFa: "اترنت مسی" },
+  { value: "Cat6", labelEn: "Ethernet Cat6", labelFa: "اترنت Cat6", groupEn: "Copper Ethernet", groupFa: "اترنت مسی" },
+  { value: "Cat6a", labelEn: "Ethernet Cat6a (10G)", labelFa: "اترنت Cat6a (۱۰G)", groupEn: "Copper Ethernet", groupFa: "اترنت مسی" },
+  { value: "Poe", labelEn: "Ethernet PoE / PoE+", labelFa: "اترنت PoE / PoE+", groupEn: "Copper Ethernet", groupFa: "اترنت مسی" },
+  { value: "FiberSM", labelEn: "Fiber Single-Mode (OS2)", labelFa: "فیبر سینگل‌مود (SM)", groupEn: "Fiber Optic", groupFa: "فیبر نوری" },
+  { value: "FiberMM", labelEn: "Fiber Multi-Mode (OM3/4)", labelFa: "فیبر مالتی‌مود (MM)", groupEn: "Fiber Optic", groupFa: "فیبر نوری" },
+  { value: "Coaxial", labelEn: "Coaxial (BNC / RG59)", labelFa: "کواکسیال (BNC)", groupEn: "Direct & Power", groupFa: "مستقیم و برق" },
+  { value: "Console", labelEn: "Console (RS-232 Rollover)", labelFa: "کنسول (RS-232)", groupEn: "Direct & Power", groupFa: "مستقیم و برق" },
+  { value: "Usb", labelEn: "USB Data / Mgmt", labelFa: "کابل USB", groupEn: "Direct & Power", groupFa: "مستقیم و برق" },
+  { value: "Power", labelEn: "Power (AC / DC)", labelFa: "کابل برق (AC/DC)", groupEn: "Direct & Power", groupFa: "مستقیم و برق" },
+  { value: "WirelessWifi", labelEn: "Wireless Wi-Fi", labelFa: "بی‌سیم وای‌فای (Wi-Fi)", groupEn: "Wireless", groupFa: "بی‌سیم" },
+  { value: "WirelessPtP", labelEn: "Wireless PtP / Radio", labelFa: "رادیویی نقطه‌به‌نقطه (PtP)", groupEn: "Wireless", groupFa: "بی‌سیم" },
+];
+
+export function cableVisualStyle(cableType: CableType): CableVisualStyle {
+  switch (cableType) {
+    case "Cat5e":
+      return { color: [56, 189, 248, 255], dashPattern: [], strokeWidth: 2.0, badgeEn: "Cat5e", badgeFa: "کت۵e", isWireless: false };
+    case "Cat6":
+    case "Auto":
+      return { color: [22, 139, 255, 255], dashPattern: [], strokeWidth: 2.2, badgeEn: "Cat6", badgeFa: "کت۶", isWireless: false };
+    case "Cat6a":
+      return { color: [37, 99, 235, 255], dashPattern: [], strokeWidth: 2.6, badgeEn: "Cat6a", badgeFa: "کت۶a", isWireless: false };
+    case "Poe":
+      return { color: [16, 185, 129, 255], dashPattern: [12, 3], strokeWidth: 2.4, badgeEn: "PoE", badgeFa: "PoE", isWireless: false };
+    case "FiberSM":
+      return { color: [250, 204, 21, 255], dashPattern: [], strokeWidth: 2.4, badgeEn: "SM Fiber", badgeFa: "فیبر SM", isWireless: false };
+    case "FiberMM":
+      return { color: [6, 182, 212, 255], dashPattern: [], strokeWidth: 2.4, badgeEn: "MM Fiber", badgeFa: "فیبر MM", isWireless: false };
+    case "Coaxial":
+      return { color: [249, 115, 22, 255], dashPattern: [8, 3, 2, 3], strokeWidth: 2.4, badgeEn: "Coax", badgeFa: "کواکسیال", isWireless: false };
+    case "Console":
+      return { color: [125, 211, 252, 255], dashPattern: [4, 4], strokeWidth: 1.8, badgeEn: "Console", badgeFa: "کنسول", isWireless: false };
+    case "Usb":
+      return { color: [168, 85, 247, 255], dashPattern: [6, 3], strokeWidth: 2.0, badgeEn: "USB", badgeFa: "USB", isWireless: false };
+    case "Power":
+      return { color: [239, 68, 68, 255], dashPattern: [10, 4], strokeWidth: 2.8, badgeEn: "Power", badgeFa: "برق", isWireless: false };
+    case "WirelessWifi":
+      return { color: [34, 211, 238, 255], dashPattern: [2.5, 4.5], strokeWidth: 2.0, badgeEn: "Wi-Fi", badgeFa: "وای‌فای", isWireless: true };
+    case "WirelessPtP":
+      return { color: [192, 132, 252, 255], dashPattern: [6, 4, 2, 4], strokeWidth: 2.2, badgeEn: "PtP RF", badgeFa: "رادیویی PtP", isWireless: true };
+  }
+}
+
+export function cableTypeToLinkMedia(cableType: CableType): LinkMedia {
+  switch (cableType) {
+    case "FiberSM":
+    case "FiberMM":
+      return "Fiber";
+    case "Console":
+    case "Usb":
+      return "Serial";
+    case "Power":
+      return "Power";
+    case "WirelessWifi":
+    case "WirelessPtP":
+      return "Wireless";
+    default:
+      return "Utp";
+  }
+}
+
+export function cableTypeFromLinkMedia(media: LinkMedia): CableType {
+  switch (media) {
+    case "Fiber":
+      return "FiberSM";
+    case "Serial":
+      return "Console";
+    case "Wireless":
+      return "WirelessWifi";
+    case "Vpn":
+      return "WirelessPtP";
+    case "Power":
+      return "Power";
+    default:
+      return "Cat6";
+  }
+}
+
+export function cableDefaultSpeed(cableType: CableType): string {
+  switch (cableType) {
+    case "Cat6a":
+      return "10G";
+    case "Poe":
+      return "1G PoE";
+    case "FiberSM":
+      return "10G SM";
+    case "FiberMM":
+      return "10G MM";
+    case "Coaxial":
+      return "Coax";
+    case "Console":
+      return "9600 bps";
+    case "Usb":
+      return "USB 3.0";
+    case "Power":
+      return "AC/DC";
+    case "WirelessWifi":
+      return "Wi-Fi 6";
+    case "WirelessPtP":
+      return "PtP RF";
+    default:
+      return "1G";
+  }
+}
+
+function inferDeviceRoleLocal(shape?: Shape): DeviceRole {
+  if (!shape) return "Generic";
+  if (shape.meta.device_role) return shape.meta.device_role;
+  const st = shape.stencil_id ?? "";
+  if (!st) return "Generic";
+  if (st.startsWith("cam_")) return "Camera";
+  if (st.includes("nvr") || st.includes("dvr") || st.includes("server") || st.includes("nas")) return "NvrServer";
+  if (st.includes("poe") && st.includes("switch")) return "PoeSwitch";
+  if (st.includes("switch") && st.includes("l3")) return "SwitchL3";
+  if (st.includes("switch")) return "SwitchL2";
+  if (st.includes("router") || st.includes("gateway")) return "Router";
+  if (st.includes("firewall") || st.includes("ngfw")) return "Firewall";
+  if (st.includes("ap_") || st.includes("wifi") || st.includes("wireless")) return "AccessPoint";
+  if (st.includes("pc") || st.includes("laptop") || st.includes("phone") || st.includes("printer")) return "PcEndpoint";
+  return "Generic";
+}
+
+function portTextMatches(portId: string, portLabel: string | undefined, keywords: string[]): boolean {
+  const idL = portId.toLowerCase();
+  const lblL = (portLabel ?? "").toLowerCase();
+  return keywords.some((kw) => idL.includes(kw) || lblL.includes(kw));
+}
+
+function stencilMatches(stencilId: string | null | undefined, keywords: string[]): boolean {
+  if (!stencilId) return false;
+  const stL = stencilId.toLowerCase();
+  return keywords.some((kw) => stL.includes(kw));
+}
+
+function isPoeConsumerLocal(shape: Shape | undefined, role: DeviceRole): boolean {
+  if (role === "Camera" || role === "AccessPoint") return true;
+  return stencilMatches(shape?.stencil_id, ["phone", "cam_", "ap_", "intercom", "reader", "access_ctrl", "poe"]);
+}
+
+/** Local TypeScript mirror of `nodera_core::detect_cable_type` for instant UI feedback & tests. */
+export function detectCableTypeLocal(
+  page: Page,
+  fromShapeId: number,
+  fromPortId: string,
+  toShapeId: number,
+  toPortId: string,
+  stencilMap: Map<string, StencilDef>
+): CableType {
+  const fromShape = page.shapes.find((s) => s.id === fromShapeId);
+  const toShape = page.shapes.find((s) => s.id === toShapeId);
+  const fromSt = fromShape?.stencil_id ? stencilMap.get(fromShape.stencil_id) : undefined;
+  const toSt = toShape?.stencil_id ? stencilMap.get(toShape.stencil_id) : undefined;
+  const fromPort = fromSt?.ports.find((p) => p.id === fromPortId);
+  const toPort = toSt?.ports.find((p) => p.id === toPortId);
+
+  const fk = fromPort?.kind;
+  const tk = toPort?.kind;
+  const fl = fromPort?.label;
+  const tl = toPort?.label;
+  const fst = fromShape?.stencil_id;
+  const tst = toShape?.stencil_id;
+  const fromRole = inferDeviceRoleLocal(fromShape);
+  const toRole = inferDeviceRoleLocal(toShape);
+
+  // 1. Power
+  if (
+    fk === "Power" ||
+    tk === "Power" ||
+    portTextMatches(fromPortId, fl, ["pwr", "power", "ac_in", "dc_in", "psu"]) ||
+    portTextMatches(toPortId, tl, ["pwr", "power", "ac_in", "dc_in", "psu"])
+  ) {
+    return "Power";
+  }
+
+  // 2. Console / Serial
+  if (
+    fk === "Serial" ||
+    tk === "Serial" ||
+    portTextMatches(fromPortId, fl, ["console", "rs232", "rs485", "serial", "tty"]) ||
+    portTextMatches(toPortId, tl, ["console", "rs232", "rs485", "serial", "tty"]) ||
+    fromPortId.toLowerCase() === "con" ||
+    toPortId.toLowerCase() === "con"
+  ) {
+    return "Console";
+  }
+
+  // 3. USB
+  if (portTextMatches(fromPortId, fl, ["usb"]) || portTextMatches(toPortId, tl, ["usb"])) {
+    return "Usb";
+  }
+
+  // 4. Coaxial / BNC
+  if (
+    fk === "Bnc" ||
+    tk === "Bnc" ||
+    portTextMatches(fromPortId, fl, ["bnc", "coax", "rg59", "rg6"]) ||
+    portTextMatches(toPortId, tl, ["bnc", "coax", "rg59", "rg6"])
+  ) {
+    return "Coaxial";
+  }
+
+  // 5. Wireless (Wi-Fi vs PtP)
+  const isWirelessPort =
+    fk === "Wireless" ||
+    tk === "Wireless" ||
+    portTextMatches(fromPortId, fl, ["wifi", "wi-fi", "wlan", "wireless", "radio", "rf", "ant", "ptp"]) ||
+    portTextMatches(toPortId, tl, ["wifi", "wi-fi", "wlan", "wireless", "radio", "rf", "ant", "ptp"]);
+  const isPtpHint =
+    (fromRole === "AccessPoint" && toRole === "AccessPoint") ||
+    portTextMatches(fromPortId, fl, ["ptp", "bridge", "radio", "dish"]) ||
+    portTextMatches(toPortId, tl, ["ptp", "bridge", "radio", "dish"]) ||
+    stencilMatches(fst, ["ptp", "bridge", "radio", "dish", "sector", "outdoor"]) ||
+    stencilMatches(tst, ["ptp", "bridge", "radio", "dish", "sector", "outdoor"]);
+
+  if (isWirelessPort) {
+    return isPtpHint ? "WirelessPtP" : "WirelessWifi";
+  }
+
+  // 6. Fiber Optic (SM vs MM)
+  const isFiberPort =
+    fk === "Fiber" ||
+    fk === "Sfp" ||
+    tk === "Fiber" ||
+    tk === "Sfp" ||
+    portTextMatches(fromPortId, fl, ["sfp", "fiber", "gpon", "pon", "odf", "qsfp", "lc", "sc"]) ||
+    portTextMatches(toPortId, tl, ["sfp", "fiber", "gpon", "pon", "odf", "qsfp", "lc", "sc"]);
+
+  if (isFiberPort) {
+    const explicitMm =
+      portTextMatches(fromPortId, fl, ["mm", "om3", "om4", "multimode"]) ||
+      portTextMatches(toPortId, tl, ["mm", "om3", "om4", "multimode"]) ||
+      stencilMatches(fst, ["multimode", "om3", "om4"]) ||
+      stencilMatches(tst, ["multimode", "om3", "om4"]);
+    const explicitSm =
+      fk === "Fiber" ||
+      tk === "Fiber" ||
+      portTextMatches(fromPortId, fl, ["sm", "os2", "gpon", "pon", "wan", "odf"]) ||
+      portTextMatches(toPortId, tl, ["sm", "os2", "gpon", "pon", "wan", "odf"]) ||
+      stencilMatches(fst, ["odf", "modem", "isp", "router", "firewall", "gpon"]) ||
+      stencilMatches(tst, ["odf", "modem", "isp", "router", "firewall", "gpon"]);
+
+    if (explicitMm && !explicitSm) return "FiberMM";
+    if (explicitSm) return "FiberSM";
+    const dcRoles: DeviceRole[] = ["SwitchL2", "SwitchL3", "PoeSwitch", "NvrServer"];
+    if (dcRoles.includes(fromRole) && dcRoles.includes(toRole)) return "FiberMM";
+    return "FiberSM";
+  }
+
+  // 7. Copper Ethernet — PoE
+  const fromPoe = fk === "Rj45Poe" || portTextMatches(fromPortId, fl, ["poe"]);
+  const toPoe = tk === "Rj45Poe" || portTextMatches(toPortId, tl, ["poe"]);
+  if (
+    (fromPoe && toPoe) ||
+    (fromPoe && isPoeConsumerLocal(toShape, toRole)) ||
+    (toPoe && isPoeConsumerLocal(fromShape, fromRole)) ||
+    (fromRole === "PoeSwitch" && isPoeConsumerLocal(toShape, toRole)) ||
+    (toRole === "PoeSwitch" && isPoeConsumerLocal(fromShape, fromRole))
+  ) {
+    return "Poe";
+  }
+
+  // 8. Copper Ethernet — Cat6a / Cat5e / Cat6
+  if (
+    portTextMatches(fromPortId, fl, ["10g", "2.5g", "5g", "multigig", "cat6a"]) ||
+    portTextMatches(toPortId, tl, ["10g", "2.5g", "5g", "multigig", "cat6a"])
+  ) {
+    return "Cat6a";
+  }
+  if (
+    portTextMatches(fromPortId, fl, ["100m", "cat5", "fast"]) ||
+    portTextMatches(toPortId, tl, ["100m", "cat5", "fast"])
+  ) {
+    return "Cat5e";
+  }
+  if (
+    fk === "Rj45" ||
+    fk === "Rj45Poe" ||
+    tk === "Rj45" ||
+    tk === "Rj45Poe" ||
+    portTextMatches(fromPortId, fl, ["eth", "gi", "lan", "wan", "rj45", "nic", "uplink"]) ||
+    portTextMatches(toPortId, tl, ["eth", "gi", "lan", "wan", "rj45", "nic", "uplink"])
+  ) {
+    return "Cat6";
+  }
+
+  // 9. Shape-level fallback
+  if (fromRole === "AccessPoint" && toRole === "AccessPoint") return "WirelessPtP";
+  if (
+    (fromRole === "AccessPoint" && toRole === "PcEndpoint") ||
+    (toRole === "AccessPoint" && fromRole === "PcEndpoint")
+  ) {
+    return "WirelessWifi";
+  }
+  return "Cat6";
+}
+
+export function resolveEffectiveCableType(
+  conn: Connector,
+  page: Page,
+  stencilMap: Map<string, StencilDef>
+): CableType {
+  if (conn.cable_type && conn.cable_type !== "Auto") {
+    return conn.cable_type;
+  }
+  const fromShape = page.shapes.find((s) => s.id === conn.from.shape_id);
+  const toShape = page.shapes.find((s) => s.id === conn.to.shape_id);
+  if (fromShape?.stencil_id || toShape?.stencil_id) {
+    return detectCableTypeLocal(
+      page,
+      conn.from.shape_id,
+      conn.from.port_id,
+      conn.to.shape_id,
+      conn.to.port_id,
+      stencilMap
+    );
+  }
+  return cableTypeFromLinkMedia(conn.media);
+}
+
 export function mediaStyle(media: LinkMedia): { color: [number, number, number, number]; prefix: string } {
   switch (media) {
     case "Utp":
@@ -274,10 +615,25 @@ export function mediaStyle(media: LinkMedia): { color: [number, number, number, 
   }
 }
 
-export function formatConnectorLabel(conn: Connector): string {
+export function formatConnectorLabel(
+  conn: Connector,
+  effectiveCable?: CableType,
+  lang: "en" | "fa" = "en"
+): string {
   const parts: string[] = [];
-  if (conn.label.trim()) parts.push(conn.label.trim());
-  else parts.push(mediaStyle(conn.media).prefix);
+  if (conn.label.trim()) {
+    parts.push(conn.label.trim());
+  } else if (effectiveCable) {
+    if (conn.show_cable_badge !== false) {
+      const style = cableVisualStyle(effectiveCable);
+      parts.push(lang === "fa" ? style.badgeFa : style.badgeEn);
+    }
+  } else if (conn.cable_type && conn.cable_type !== "Auto") {
+    const style = cableVisualStyle(conn.cable_type);
+    parts.push(lang === "fa" ? style.badgeFa : style.badgeEn);
+  } else {
+    parts.push(mediaStyle(conn.media).prefix);
+  }
   if (conn.speed_label.trim()) parts.push(conn.speed_label.trim());
   if (conn.vlan.trim()) parts.push(`VLAN ${conn.vlan.trim()}`);
   if (conn.length_meters && conn.length_meters > 0) parts.push(`${Math.round(conn.length_meters)}m`);
