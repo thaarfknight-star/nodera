@@ -448,7 +448,11 @@ fn evaluate_single_link(
             connector_id: conn.id,
             status: LinkHealthStatus::Down,
             speed_label: speed_display,
-            reason: Some(format!("Missing port '{}' on {}", conn.from.port_id, shape_name(from_s))),
+            reason: Some(format!(
+                "Missing port '{}' on {}",
+                conn.from.port_id,
+                shape_name(from_s)
+            )),
         };
     };
     let Some(to_kind) = check_port_exists(to_s, &conn.to.port_id) else {
@@ -456,7 +460,11 @@ fn evaluate_single_link(
             connector_id: conn.id,
             status: LinkHealthStatus::Down,
             speed_label: speed_display,
-            reason: Some(format!("Missing port '{}' on {}", conn.to.port_id, shape_name(to_s))),
+            reason: Some(format!(
+                "Missing port '{}' on {}",
+                conn.to.port_id,
+                shape_name(to_s)
+            )),
         };
     };
 
@@ -1055,7 +1063,11 @@ pub fn trace_path(page: &Page, from_id: ShapeId, to_id: ShapeId) -> PathTraceRes
             }],
             failed_hop_shape_id: Some(src.id),
             failed_connector_id: None,
-            reason: format!("No physical link path from {} to {}", shape_name(src), shape_name(dst)),
+            reason: format!(
+                "No physical link path from {} to {}",
+                shape_name(src),
+                shape_name(dst)
+            ),
         };
     };
 
