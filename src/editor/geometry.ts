@@ -26,22 +26,22 @@ export function positiveMod(value: number, modulus: number): number {
   return ((value % modulus) + modulus) % modulus;
 }
 
-export function snapToGrid(value: number, step: number, enabled: boolean): number {
-  if (!enabled || step <= 0) return value;
-  return Math.round(value / step) * step;
+export function snapToGrid(value: number, spacing: number, enabled: boolean): number {
+  if (!enabled || spacing <= 0) return value;
+  return Math.round(value / spacing) * spacing;
 }
 
 export function screenToWorld(screenPt: Point, camera: Camera): Point {
   return {
-    x: (screenPt.x - camera.pan.x) / camera.zoom,
-    y: (screenPt.y - camera.pan.y) / camera.zoom,
+    x: (screenPt.x - camera.pan_x) / camera.zoom,
+    y: (screenPt.y - camera.pan_y) / camera.zoom,
   };
 }
 
 export function worldToScreen(worldPt: Point, camera: Camera): Point {
   return {
-    x: worldPt.x * camera.zoom + camera.pan.x,
-    y: worldPt.y * camera.zoom + camera.pan.y,
+    x: worldPt.x * camera.zoom + camera.pan_x,
+    y: worldPt.y * camera.zoom + camera.pan_y,
   };
 }
 
@@ -51,10 +51,8 @@ export function zoomAroundPoint(camera: Camera, nextZoomRaw: number, cursorScree
   const worldBefore = screenToWorld(cursorScreen, camera);
   return {
     zoom: nextZoom,
-    pan: {
-      x: cursorScreen.x - worldBefore.x * nextZoom,
-      y: cursorScreen.y - worldBefore.y * nextZoom,
-    },
+    pan_x: cursorScreen.x - worldBefore.x * nextZoom,
+    pan_y: cursorScreen.y - worldBefore.y * nextZoom,
   };
 }
 
@@ -65,7 +63,7 @@ export function computeFitCamera(
   padding = 48
 ): Camera {
   if (shapes.length === 0 || viewportW <= 0 || viewportH <= 0) {
-    return { pan: { x: 40, y: 40 }, zoom: 1 };
+    return { pan_x: 40, pan_y: 40, zoom: 1 };
   }
   let minX = Infinity;
   let minY = Infinity;
@@ -86,10 +84,8 @@ export function computeFitCamera(
   const cy = (minY + maxY) * 0.5;
   return {
     zoom,
-    pan: {
-      x: viewportW * 0.5 - cx * zoom,
-      y: viewportH * 0.5 - cy * zoom,
-    },
+    pan_x: viewportW * 0.5 - cx * zoom,
+    pan_y: viewportH * 0.5 - cy * zoom,
   };
 }
 
@@ -166,7 +162,6 @@ function dirOffset(p: Point, dir: PortDirection, stub: number): Point {
   }
 }
 
-/** Exact mirror of `nodera_core::routing::route_connector` for 60fps interactive rerouting. */
 export function routeConnectorLocal(
   conn: Connector,
   page: Page,
@@ -202,7 +197,6 @@ export function routeConnectorLocal(
     return [p0, s0, { x: s0.x, y: midY }, { x: s1.x, y: midY }, s1, p1];
   }
 
-  // Curved (cubic Bezier sampled into 18 segments)
   const dist = Math.max(30, Math.min(140, Math.hypot(p1.x - p0.x, p1.y - p0.y) * 0.35));
   const c0 = dirOffset(p0, d0, dist);
   const c1 = dirOffset(p1, d1, dist);
@@ -250,7 +244,6 @@ export function isRackCabinet(shape: Shape): boolean {
   return Boolean(shape.stencil_id && shape.stencil_id.startsWith("rack_"));
 }
 
-/** Exact mirror of `nodera_core::rack::snap_unit_to_rack` with bottom-U multi-U numbering. */
 export function snapUnitToRackLocal(
   rackRect: Rect,
   totalU: number,
@@ -368,7 +361,6 @@ export function distributeShapes(
 
 const PERSIAN_DIGITS = ["۰", "۱", "۲", "۳", "۴", "۵", "۶", "۷", "۸", "۹"];
 
-/** Convert digits ONLY for display labels (never call on editable IP/MAC/VLAN/Model inputs). */
 export function formatDisplayDigits(text: string, persian: boolean): string {
   if (!persian) return text;
   return text.replace(/[0-9]/g, (d) => PERSIAN_DIGITS[Number(d)] ?? d);

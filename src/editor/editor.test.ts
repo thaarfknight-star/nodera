@@ -62,21 +62,22 @@ function makeShape(id: number, x: number, y: number, w = 120, h = 60, stencilId:
   };
 }
 
-describe("Zoom & Grid geometry", () => {
+describe("Zoom & Grid geometry (Rust Camera/GridConfig contract)", () => {
   it("clamps zoom to shared [0.1, 8.0] range", () => {
     expect(clampZoom(0.01)).toBe(0.1);
     expect(clampZoom(20)).toBe(8.0);
     expect(clampZoom(1.5)).toBe(1.5);
   });
 
-  it("keeps world point stationary when zooming around cursor", () => {
-    const cam = { pan: { x: 100, y: 50 }, zoom: 1.0 };
+  it("keeps world point stationary when zooming around cursor using pan_x/pan_y", () => {
+    const cam = { pan_x: 100, pan_y: 50, zoom: 1.0 };
     const cursor = { x: 400, y: 250 };
     const before = screenToWorld(cursor, cam);
     const nextCam = zoomAroundPoint(cam, 2.5, cursor);
     const after = screenToWorld(cursor, nextCam);
     expect(after.x).toBeCloseTo(before.x, 5);
     expect(after.y).toBeCloseTo(before.y, 5);
+    expect("pan_x" in nextCam && "pan_y" in nextCam).toBe(true);
   });
 
   it("handles negative modulo cleanly for grid offsets", () => {
@@ -103,7 +104,7 @@ describe("Smart Connector routing & live reroute", () => {
       layers: [{ id: 1, name: "L1", visible: true, locked: false }],
       shapes: [s1, s2],
       connectors: [],
-      camera: { pan: { x: 0, y: 0 }, zoom: 1 },
+      camera: { pan_x: 0, pan_y: 0, zoom: 1 },
     };
     const stencil: StencilDef = {
       id: "sw_24",

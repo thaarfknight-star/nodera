@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import logoImg from "./assets/nodera-logo.png";
 import { StencilRenderer } from "./components/StencilRenderer";
@@ -36,6 +37,7 @@ import type {
   Connector,
   ConnectorKind,
   DocumentModel,
+  GridConfig,
   LinkMedia,
   Page,
   Point,
@@ -50,12 +52,68 @@ import type {
 } from "./editor/types";
 
 type Tool = "select" | "pan" | "connect" | "rect" | "ellipse" | "diamond" | "text" | "stencil";
-type MenuKey = "file" | "edit" | "view" | "export" | "help" | null;
+type MenuKey = "file" | "edit" | "export" | null;
 type ResizeHandle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
+type SettingsTab = "appearance" | "canvas" | "updates" | "about";
 
+const APP_VERSION = "1.2.0";
 const RECENT_FILES_KEY = "nodera.recentFiles.v1";
+const SETTINGS_KEY = "nodera.settings.v1";
 
-function createBlankDocument(): DocumentModel {
+interface PersistedSettings {
+  lang: "fa" | "en";
+  themeMode: "dark" | "light";
+  themeStyle: "gradient" | "simple";
+  persianDigits: boolean;
+  grid: GridConfig;
+}
+
+const DEFAULT_SETTINGS: PersistedSettings = {
+  lang: "fa",
+  themeMode: "dark",
+  themeStyle: "gradient",
+  persianDigits: true,
+  grid: {
+    visible: true,
+    snap_enabled: true,
+    spacing: 20,
+    show_rulers: true,
+    show_guides: true,
+  },
+};
+
+function loadSettings(): PersistedSettings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (!raw) return DEFAULT_SETTINGS;
+    const p = JSON.parse(raw) as Partial<PersistedSettings>;
+    return {
+      lang: p.lang === "en" ? "en" : "fa",
+      themeMode: p.themeMode === "light" ? "light" : "dark",
+      themeStyle: p.themeStyle === "simple" ? "simple" : "gradient",
+      persianDigits: typeof p.persianDigits === "boolean" ? p.persianDigits : true,
+      grid: {
+        visible: p.grid?.visible ?? true,
+        snap_enabled: p.grid?.snap_enabled ?? true,
+        spacing: typeof p.grid?.spacing === "number" && p.grid.spacing >= 8 ? p.grid.spacing : 20,
+        show_rulers: p.grid?.show_rulers ?? true,
+        show_guides: p.grid?.show_guides ?? true,
+      },
+    };
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
+}
+
+function saveSettings(s: PersistedSettings): void {
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(s));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function createBlankDocument(grid: GridConfig): DocumentModel {
   return {
     schema_version: 1,
     title: "Untitled Diagram",
@@ -66,11 +124,11 @@ function createBlankDocument(): DocumentModel {
         layers: [{ id: 1, name: "Layer 1", visible: true, locked: false }],
         shapes: [],
         connectors: [],
-        camera: { pan: { x: 40, y: 40 }, zoom: 1 },
+        camera: { pan_x: 40, pan_y: 40, zoom: 1 },
       },
     ],
     active_page_index: 0,
-    grid: { visible: true, snap: true, step: 20, show_rulers: true, show_guides: true },
+    grid: { ...grid },
     next_id: 10,
   };
 }
@@ -111,7 +169,7 @@ function saveRecentFile(path: string, prev: string[]): string[] {
   try {
     localStorage.setItem(RECENT_FILES_KEY, JSON.stringify(next));
   } catch {
-    // ignore storage errors
+    // ignore
   }
   return next;
 }
@@ -127,7 +185,13 @@ const CATEGORIES: { key: StencilCategory | "All"; labelFa: string; labelEn: stri
 ];
 
 export default function App() {
-  const [history, setHistory] = useState(() => createHistory<DocumentModel>(createBlankDocument()));
+  const initialSettings = useMemo(() => loadSettings(), []);
+  const [lang, setLang] = useState<"fa" | "en">(initialSettings.lang);
+  const [themeMode, setThemeMode] = useState<"dark" | "light">(initialSettings.themeMode);
+  const [themeStyle, setThemeStyle] = useState<"gradient" | "simple">(initialSettings.themeStyle);
+  const [persianDigits, setPersianDigits] = useState<boolean>(initialSettings.persianDigits);
+
+  const [history, setHistory] = useState(() => createHistory<DocumentModel>(createBlankDocument(initialSettings.grid)));
   const doc = history.present;
   const activePage: Page = doc.pages[Math.min(doc.active_page_index, doc.pages.length - 1)] ?? doc.pages[0];
 
@@ -138,12 +202,15 @@ export default function App() {
 
   const [currentFilePath, setCurrentFilePath] = useState<string | null>(null);
   const [isDirty, setIsDirty] = useState(false);
+  const isDirtyRef = useRef(false);
+  useEffect(() => {
+    isDirtyRef.current = isDirty;
+  }, [isDirty]);
 
-  const [lang, setLang] = useState<"fa" | "en">("fa");
-  const [themeMode, setThemeMode] = useState<"dark" | "light">("dark");
-  const [themeStyle, setThemeStyle] = useState<"gradient" | "simple">("gradient");
-  const [persianDigits, setPersianDigits] = useState(true);
   const [isMaximized, setIsMaximized] = useState(false);
+  const [showSettingsPage, setShowSettingsPage] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
+  const [showExitModal, setShowExitModal] = useState(false);
 
   const [tool, setTool] = useState<Tool>("select");
   const [activeStencilId, setActiveStencilId] = useState<string | null>(null);
@@ -168,13 +235,25 @@ export default function App() {
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string>("");
   const [bomRows, setBomRows] = useState<BomRow[] | null>(null);
-  const [updateModal, setUpdateModal] = useState<{
+
+  // Nexora-style Updater state
+  const [updateState, setUpdateState] = useState<{
+    open: boolean;
     info: UpdateInfo | null;
     checking: boolean;
     installing: boolean;
     installed: boolean;
+    progressPct: number;
     error: string | null;
-  } | null>(null);
+  }>({
+    open: false,
+    info: null,
+    checking: false,
+    installing: false,
+    installed: false,
+    progressPct: 0,
+    error: null,
+  });
 
   const svgRef = useRef<SVGSVGElement | null>(null);
   const dragStateRef = useRef<{
@@ -183,7 +262,8 @@ export default function App() {
     startScreen: Point;
     startWorld: Point;
     moved: boolean;
-    origPan: Point;
+    origPanX: number;
+    origPanY: number;
     origRects: Map<number, Rect>;
     resizeHandle?: ResizeHandle;
     resizeShapeId?: number;
@@ -195,9 +275,19 @@ export default function App() {
     startScreen: { x: 0, y: 0 },
     startWorld: { x: 0, y: 0 },
     moved: false,
-    origPan: { x: 0, y: 0 },
+    origPanX: 0,
+    origPanY: 0,
     origRects: new Map(),
   });
+
+  // Sync HTML theme/lang attributes AND persist settings across restarts
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    document.documentElement.dir = lang === "fa" ? "rtl" : "ltr";
+    document.documentElement.dataset.theme = themeMode;
+    document.documentElement.dataset.style = themeStyle;
+    saveSettings({ lang, themeMode, themeStyle, persianDigits, grid: doc.grid });
+  }, [lang, themeMode, themeStyle, persianDigits, doc.grid]);
 
   const stencilMap = useMemo(() => {
     const m = new Map<string, StencilDef>();
@@ -228,6 +318,7 @@ export default function App() {
     setPendingConnect(null);
     setCurrentFilePath(filePath);
     setIsDirty(false);
+    setShowSettingsPage(false);
     if (filePath) {
       setRecentFiles((prev) => saveRecentFile(filePath, prev));
     }
@@ -265,13 +356,48 @@ export default function App() {
     void loadStencilsAndStartup();
   }, [loadStencilsAndStartup]);
 
+  // Listen to real-time updater progress events & check silently on launch (Nexora-style)
   useEffect(() => {
-    document.documentElement.lang = lang;
-    document.documentElement.dir = lang === "fa" ? "rtl" : "ltr";
-  }, [lang]);
+    let unlistenProg: (() => void) | undefined;
+    listen<{ downloaded: number; total?: number }>("updater-progress", (ev) => {
+      const { downloaded, total } = ev.payload;
+      const pct = total && total > 0 ? Math.min(100, Math.round((downloaded / total) * 100)) : 65;
+      setUpdateState((prev) => ({ ...prev, progressPct: pct }));
+    })
+      .then((fn) => {
+        unlistenProg = fn;
+      })
+      .catch(() => {});
 
+    const timer = window.setTimeout(async () => {
+      try {
+        const info = await invoke<UpdateInfo>("check_updates");
+        if (info.update_available && !info.error) {
+          setUpdateState({
+            open: true,
+            info,
+            checking: false,
+            installing: false,
+            installed: false,
+            progressPct: 0,
+            error: null,
+          });
+        }
+      } catch {
+        // silent background check
+      }
+    }, 2500);
+
+    return () => {
+      window.clearTimeout(timer);
+      unlistenProg?.();
+    };
+  }, []);
+
+  // Intercept OS window close (Alt+F4 / taskbar) to show 3-button Unsaved Changes dialog
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
+    let unlistenResize: (() => void) | undefined;
+    let unlistenClose: (() => void) | undefined;
     try {
       const win = getCurrentWindow();
       win.isMaximized().then(setIsMaximized).catch(() => {});
@@ -280,14 +406,26 @@ export default function App() {
           win.isMaximized().then(setIsMaximized).catch(() => {});
         })
         .then((fn) => {
-          unlisten = fn;
+          unlistenResize = fn;
+        })
+        .catch(() => {});
+      win
+        .onCloseRequested((event) => {
+          if (isDirtyRef.current) {
+            event.preventDefault();
+            setShowExitModal(true);
+          }
+        })
+        .then((fn) => {
+          unlistenClose = fn;
         })
         .catch(() => {});
     } catch {
       // non-Tauri browser preview
     }
     return () => {
-      unlisten?.();
+      unlistenResize?.();
+      unlistenClose?.();
     };
   }, []);
 
@@ -304,9 +442,9 @@ export default function App() {
   const handleNewDoc = useCallback(() => {
     setOpenMenu(null);
     if (!confirmDiscardIfDirty()) return;
-    replaceDocument(createBlankDocument(), null);
+    replaceDocument(createBlankDocument(doc.grid), null);
     setStatusMsg(lang === "fa" ? "سند جدید ایجاد شد" : "Created new document");
-  }, [confirmDiscardIfDirty, lang, replaceDocument]);
+  }, [confirmDiscardIfDirty, doc.grid, lang, replaceDocument]);
 
   const handleOpenDoc = useCallback(async () => {
     setOpenMenu(null);
@@ -337,7 +475,7 @@ export default function App() {
     [confirmDiscardIfDirty, lang, replaceDocument]
   );
 
-  const handleSaveAs = useCallback(async () => {
+  const handleSaveAs = useCallback(async (): Promise<boolean> => {
     setOpenMenu(null);
     try {
       const savedPath = await invoke<string | null>("save_nodera_dialog", { doc });
@@ -346,26 +484,56 @@ export default function App() {
         setIsDirty(false);
         setRecentFiles((prev) => saveRecentFile(savedPath, prev));
         setStatusMsg(lang === "fa" ? `ذخیره شد: ${savedPath}` : `Saved: ${savedPath}`);
+        return true;
       }
+      return false;
     } catch (err) {
       setErrorBanner(`Save failed: ${String(err)}`);
+      return false;
     }
   }, [doc, lang]);
 
-  const handleSave = useCallback(async () => {
+  const handleSave = useCallback(async (): Promise<boolean> => {
     setOpenMenu(null);
     if (!currentFilePath) {
-      await handleSaveAs();
-      return;
+      return handleSaveAs();
     }
     try {
       await invoke("save_nodera_path", { path: currentFilePath, doc });
       setIsDirty(false);
       setStatusMsg(lang === "fa" ? `ذخیره شد: ${currentFilePath}` : `Saved: ${currentFilePath}`);
+      return true;
     } catch (err) {
       setErrorBanner(`Save failed: ${String(err)}`);
+      return false;
     }
   }, [currentFilePath, doc, handleSaveAs, lang]);
+
+  const forceCloseApp = useCallback(() => {
+    isDirtyRef.current = false;
+    setIsDirty(false);
+    setShowExitModal(false);
+    try {
+      void getCurrentWindow().destroy();
+    } catch {
+      window.close();
+    }
+  }, []);
+
+  const handleCloseButton = useCallback(() => {
+    if (isDirty) {
+      setShowExitModal(true);
+      return;
+    }
+    forceCloseApp();
+  }, [forceCloseApp, isDirty]);
+
+  const handleSaveAndExit = useCallback(async () => {
+    const ok = await handleSave();
+    if (ok) {
+      forceCloseApp();
+    }
+  }, [forceCloseApp, handleSave]);
 
   const handleImportVsdx = useCallback(async () => {
     setOpenMenu(null);
@@ -444,47 +612,56 @@ export default function App() {
     [doc]
   );
 
-  const handleCheckUpdates = useCallback(async () => {
-    setOpenMenu(null);
-    setUpdateModal({ info: null, checking: true, installing: false, installed: false, error: null });
+  const handleCheckUpdates = useCallback(async (openDialog = true) => {
+    setUpdateState((prev) => ({
+      ...prev,
+      open: openDialog,
+      checking: true,
+      error: null,
+      progressPct: 0,
+    }));
     try {
       const info = await invoke<UpdateInfo>("check_updates");
-      setUpdateModal({
+      setUpdateState((prev) => ({
+        ...prev,
+        open: openDialog || prev.open,
         info,
         checking: false,
-        installing: false,
-        installed: false,
         error: info.error,
-      });
+      }));
     } catch (err) {
-      setUpdateModal({
-        info: null,
+      setUpdateState((prev) => ({
+        ...prev,
+        open: openDialog || prev.open,
         checking: false,
-        installing: false,
-        installed: false,
         error: String(err),
-      });
+      }));
     }
   }, []);
 
   const handleInstallUpdate = useCallback(async () => {
-    setUpdateModal((prev) => (prev ? { ...prev, installing: true, error: null } : prev));
+    setUpdateState((prev) => ({ ...prev, installing: true, error: null, progressPct: 8 }));
     try {
       const installed = await invoke<boolean>("download_and_install_update");
-      setUpdateModal((prev) =>
-        prev
-          ? {
-              ...prev,
-              installing: false,
-              installed,
-              error: installed ? null : "No update package was available to install.",
-            }
-          : prev
-      );
+      setUpdateState((prev) => ({
+        ...prev,
+        installing: false,
+        installed,
+        progressPct: installed ? 100 : prev.progressPct,
+        error: installed ? null : "No update package was available to install.",
+      }));
     } catch (err) {
-      setUpdateModal((prev) => (prev ? { ...prev, installing: false, error: String(err) } : prev));
+      setUpdateState((prev) => ({ ...prev, installing: false, error: String(err) }));
     }
   }, []);
+
+  const handleRestartNow = useCallback(async () => {
+    try {
+      await invoke("restart_app");
+    } catch {
+      forceCloseApp();
+    }
+  }, [forceCloseApp]);
 
   // Edit Operations
   const handleDeleteSelection = useCallback(() => {
@@ -671,6 +848,7 @@ export default function App() {
       } else if (e.key === "Escape") {
         setPendingConnect(null);
         setOpenMenu(null);
+        setShowSettingsPage(false);
         setTool("select");
       }
     };
@@ -712,17 +890,23 @@ export default function App() {
       const nextCam = zoomAroundPoint(activePage.camera, activePage.camera.zoom * factor, cursor);
       mutateActivePage((p) => ({ ...p, camera: nextCam }), false);
     } else {
-      const nextPan = {
-        x: activePage.camera.pan.x - e.deltaX,
-        y: activePage.camera.pan.y - e.deltaY,
-      };
-      mutateActivePage((p) => ({ ...p, camera: { ...p.camera, pan: nextPan } }), false);
+      mutateActivePage(
+        (p) => ({
+          ...p,
+          camera: {
+            ...p.camera,
+            pan_x: p.camera.pan_x - e.deltaX,
+            pan_y: p.camera.pan_y - e.deltaY,
+          },
+        }),
+        false
+      );
     }
   };
 
   const createShapeAt = (worldPt: Point) => {
-    const snappedX = snapToGrid(worldPt.x, doc.grid.step, doc.grid.snap);
-    const snappedY = snapToGrid(worldPt.y, doc.grid.step, doc.grid.snap);
+    const snappedX = snapToGrid(worldPt.x, doc.grid.spacing, doc.grid.snap_enabled);
+    const snappedY = snapToGrid(worldPt.y, doc.grid.spacing, doc.grid.snap_enabled);
     const activeLayer = activePage.layers.find((l) => l.visible && !l.locked)?.id ?? 1;
 
     let kind: ShapeKind = "RoundedRect";
@@ -854,7 +1038,8 @@ export default function App() {
         startScreen: screenPt,
         startWorld: worldPt,
         moved: false,
-        origPan: { ...activePage.camera.pan },
+        origPanX: activePage.camera.pan_x,
+        origPanY: activePage.camera.pan_y,
         origRects: new Map(),
       };
       return;
@@ -870,7 +1055,6 @@ export default function App() {
       return;
     }
 
-    // Empty canvas click in select mode -> rubber-band multi-select
     if (!e.shiftKey) {
       setSelectedIds(new Set());
       setSelectedConnId(null);
@@ -882,7 +1066,8 @@ export default function App() {
       startScreen: screenPt,
       startWorld: worldPt,
       moved: false,
-      origPan: { ...activePage.camera.pan },
+      origPanX: activePage.camera.pan_x,
+      origPanY: activePage.camera.pan_y,
       origRects: new Map(),
     };
     setRubberBand({ x: worldPt.x, y: worldPt.y, w: 0, h: 0 });
@@ -903,7 +1088,6 @@ export default function App() {
       return;
     }
 
-    // Never place a new shape when clicking an existing shape
     let nextSelected = new Set(selectedIds);
     if (e.shiftKey) {
       if (nextSelected.has(shape.id)) nextSelected.delete(shape.id);
@@ -932,7 +1116,8 @@ export default function App() {
       startScreen: screenPt,
       startWorld: worldPt,
       moved: false,
-      origPan: { ...activePage.camera.pan },
+      origPanX: activePage.camera.pan_x,
+      origPanY: activePage.camera.pan_y,
       origRects,
     };
   };
@@ -950,7 +1135,8 @@ export default function App() {
       startScreen: screenPt,
       startWorld: worldPt,
       moved: false,
-      origPan: { ...activePage.camera.pan },
+      origPanX: activePage.camera.pan_x,
+      origPanY: activePage.camera.pan_y,
       origRects,
       resizeHandle: handle,
       resizeShapeId: shape.id,
@@ -969,7 +1155,8 @@ export default function App() {
       startScreen: screenPt,
       startWorld: worldPt,
       moved: false,
-      origPan: { ...activePage.camera.pan },
+      origPanX: activePage.camera.pan_x,
+      origPanY: activePage.camera.pan_y,
       origRects: new Map(),
       rotateShapeId: shape.id,
       rotateCenter: { x: shape.rect.x + shape.rect.w * 0.5, y: shape.rect.y + shape.rect.h * 0.5 },
@@ -991,7 +1178,8 @@ export default function App() {
           ...p,
           camera: {
             ...p.camera,
-            pan: { x: st.origPan.x + dxScreen, y: st.origPan.y + dyScreen },
+            pan_x: st.origPanX + dxScreen,
+            pan_y: st.origPanY + dyScreen,
           },
         }),
         false
@@ -1027,13 +1215,12 @@ export default function App() {
         const nextShapes = p.shapes.map((s) => {
           const orig = st.origRects.get(s.id);
           if (!orig) return s;
-          let nx = snapToGrid(orig.x + dxWorld, doc.grid.step, doc.grid.snap);
-          let ny = snapToGrid(orig.y + dyWorld, doc.grid.step, doc.grid.snap);
+          let nx = snapToGrid(orig.x + dxWorld, doc.grid.spacing, doc.grid.snap_enabled);
+          let ny = snapToGrid(orig.y + dyWorld, doc.grid.spacing, doc.grid.snap_enabled);
           let nw = orig.w;
           let nh = orig.h;
           let loc = s.meta.location;
 
-          // Automatic 19" rack U-slot snapping
           if (!isRackCabinet(s) && s.meta.rack_u_height && st.origRects.size === 1) {
             const cx = nx + nw * 0.5;
             const cy = ny + nh * 0.5;
@@ -1081,16 +1268,16 @@ export default function App() {
       if (!orig) return;
       const handle = st.resizeHandle;
       let { x, y, w, h } = orig;
-      if (handle.includes("e")) w = Math.max(24, snapToGrid(orig.w + dxWorld, doc.grid.step, doc.grid.snap));
-      if (handle.includes("s")) h = Math.max(20, snapToGrid(orig.h + dyWorld, doc.grid.step, doc.grid.snap));
+      if (handle.includes("e")) w = Math.max(24, snapToGrid(orig.w + dxWorld, doc.grid.spacing, doc.grid.snap_enabled));
+      if (handle.includes("s")) h = Math.max(20, snapToGrid(orig.h + dyWorld, doc.grid.spacing, doc.grid.snap_enabled));
       if (handle.includes("w")) {
         const right = orig.x + orig.w;
-        x = Math.min(right - 24, snapToGrid(orig.x + dxWorld, doc.grid.step, doc.grid.snap));
+        x = Math.min(right - 24, snapToGrid(orig.x + dxWorld, doc.grid.spacing, doc.grid.snap_enabled));
         w = right - x;
       }
       if (handle.includes("n")) {
         const bottom = orig.y + orig.h;
-        y = Math.min(bottom - 20, snapToGrid(orig.y + dyWorld, doc.grid.step, doc.grid.snap));
+        y = Math.min(bottom - 20, snapToGrid(orig.y + dyWorld, doc.grid.spacing, doc.grid.snap_enabled));
         h = bottom - y;
       }
       const sid = st.resizeShapeId;
@@ -1133,7 +1320,8 @@ export default function App() {
       startScreen: { x: 0, y: 0 },
       startWorld: { x: 0, y: 0 },
       moved: false,
-      origPan: { x: 0, y: 0 },
+      origPanX: 0,
+      origPanY: 0,
       origRects: new Map(),
     };
   };
@@ -1149,7 +1337,7 @@ export default function App() {
         layers: [{ id: 1, name: "Layer 1", visible: true, locked: false }],
         shapes: [],
         connectors: [],
-        camera: { pan: { x: 40, y: 40 }, zoom: 1 },
+        camera: { pan_x: 40, pan_y: 40, zoom: 1 },
       };
       return {
         ...prev,
@@ -1197,7 +1385,6 @@ export default function App() {
     });
   };
 
-  // Filtered stencils
   const filteredStencils = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return stencils.filter((s) => {
@@ -1216,24 +1403,15 @@ export default function App() {
   const selectedConnector =
     selectedConnId !== null ? activePage.connectors.find((c) => c.id === selectedConnId) ?? null : null;
 
-  const gridStepPx = Math.max(8, doc.grid.step * activePage.camera.zoom);
-  const gridOffsetX = positiveMod(activePage.camera.pan.x, gridStepPx);
-  const gridOffsetY = positiveMod(activePage.camera.pan.y, gridStepPx);
+  const gridStepPx = Math.max(8, doc.grid.spacing * activePage.camera.zoom);
+  const gridOffsetX = positiveMod(activePage.camera.pan_x, gridStepPx);
+  const gridOffsetY = positiveMod(activePage.camera.pan_y, gridStepPx);
 
   const startResize = (dir: "North" | "South" | "East" | "West" | "NorthWest" | "NorthEast" | "SouthWest" | "SouthEast") => {
     try {
       void getCurrentWindow().startResizeDragging(dir);
     } catch {
       // ignore outside Tauri
-    }
-  };
-
-  const handleCloseWindow = () => {
-    if (!confirmDiscardIfDirty()) return;
-    try {
-      void getCurrentWindow().close();
-    } catch {
-      window.close();
     }
   };
 
@@ -1259,7 +1437,7 @@ export default function App() {
       <div className="resize-edge resize-sw" onPointerDown={() => startResize("SouthWest")} />
       <div className="resize-edge resize-se" onPointerDown={() => startResize("SouthEast")} />
 
-      {/* Titlebar + Structured Menu Bar */}
+      {/* Titlebar: File / Edit / Export / Settings (View menu removed) */}
       <header className="titlebar" onDoubleClick={() => void handleToggleMaximize()}>
         <div className="titlebar-left">
           <div className="brand-pill">
@@ -1396,65 +1574,6 @@ export default function App() {
               )}
             </div>
 
-            {/* VIEW */}
-            <div style={{ position: "relative" }}>
-              <button
-                className={`menu-trigger ${openMenu === "view" ? "open" : ""}`}
-                onClick={() => setOpenMenu(openMenu === "view" ? null : "view")}
-              >
-                {lang === "fa" ? "نمایش" : "View"}
-              </button>
-              {openMenu === "view" && (
-                <div className="menu-dropdown">
-                  <button className="menu-item" onClick={() => handleFitView(false)}>
-                    <span>{lang === "fa" ? "جای دادن کل نقشه" : "Fit to Content"}</span>
-                    <span className="menu-shortcut">Ctrl+0</span>
-                  </button>
-                  <button className="menu-item" disabled={selectedIds.size === 0} onClick={() => handleFitView(true)}>
-                    <span>{lang === "fa" ? "جای دادن انتخاب" : "Fit Selection"}</span>
-                  </button>
-                  <div className="menu-sep" />
-                  <button
-                    className="menu-item"
-                    onClick={() => mutateDoc((p) => ({ ...p, grid: { ...p.grid, visible: !p.grid.visible } }), false)}
-                  >
-                    <span>{doc.grid.visible ? "✓ " : ""}{lang === "fa" ? "گرید" : "Grid"}</span>
-                  </button>
-                  <button
-                    className="menu-item"
-                    onClick={() => mutateDoc((p) => ({ ...p, grid: { ...p.grid, snap: !p.grid.snap } }), false)}
-                  >
-                    <span>{doc.grid.snap ? "✓ " : ""}{lang === "fa" ? "چسبیدن به گرید (Snap)" : "Snap to Grid"}</span>
-                  </button>
-                  <button
-                    className="menu-item"
-                    onClick={() => mutateDoc((p) => ({ ...p, grid: { ...p.grid, show_rulers: !p.grid.show_rulers } }), false)}
-                  >
-                    <span>{doc.grid.show_rulers ? "✓ " : ""}{lang === "fa" ? "خط‌کش‌ها" : "Rulers"}</span>
-                  </button>
-                  <button
-                    className="menu-item"
-                    onClick={() => mutateDoc((p) => ({ ...p, grid: { ...p.grid, show_guides: !p.grid.show_guides } }), false)}
-                  >
-                    <span>{doc.grid.show_guides ? "✓ " : ""}{lang === "fa" ? "راهنماهای هوشمند" : "Smart Guides"}</span>
-                  </button>
-                  <div className="menu-sep" />
-                  <button className="menu-item" onClick={() => setThemeMode((m) => (m === "dark" ? "light" : "dark"))}>
-                    <span>{lang === "fa" ? `تم: ${themeMode === "dark" ? "تیره" : "روشن"}` : `Theme: ${themeMode}`}</span>
-                  </button>
-                  <button className="menu-item" onClick={() => setThemeStyle((s) => (s === "gradient" ? "simple" : "gradient"))}>
-                    <span>{lang === "fa" ? `سبک: ${themeStyle === "gradient" ? "گرادیانت" : "ساده"}` : `Style: ${themeStyle}`}</span>
-                  </button>
-                  <button className="menu-item" onClick={() => setLang((l) => (l === "fa" ? "en" : "fa"))}>
-                    <span>{lang === "fa" ? "Language: English" : "زبان: فارسی"}</span>
-                  </button>
-                  <button className="menu-item" onClick={() => setPersianDigits((v) => !v)}>
-                    <span>{persianDigits ? "✓ " : ""}{lang === "fa" ? "اعداد فارسی (فقط نمایش)" : "Persian Display Digits"}</span>
-                  </button>
-                </div>
-              )}
-            </div>
-
             {/* EXPORT */}
             <div style={{ position: "relative" }}>
               <button
@@ -1488,28 +1607,25 @@ export default function App() {
               )}
             </div>
 
-            {/* HELP */}
-            <div style={{ position: "relative" }}>
-              <button
-                className={`menu-trigger ${openMenu === "help" ? "open" : ""}`}
-                onClick={() => setOpenMenu(openMenu === "help" ? null : "help")}
-              >
-                {lang === "fa" ? "راهنما" : "Help"}
-              </button>
-              {openMenu === "help" && (
-                <div className="menu-dropdown">
-                  <button className="menu-item" onClick={() => void handleCheckUpdates()}>
-                    <span>{lang === "fa" ? "بررسی به‌روزرسانی..." : "Check for Updates..."}</span>
-                  </button>
-                </div>
-              )}
-            </div>
+            {/* DEDICATED SETTINGS BUTTON */}
+            <button
+              className={`menu-trigger ${showSettingsPage ? "open" : ""}`}
+              onClick={() => {
+                setOpenMenu(null);
+                setShowSettingsPage((v) => !v);
+              }}
+            >
+              ⚙ {lang === "fa" ? "تنظیمات" : "Settings"}
+            </button>
           </nav>
         </div>
 
         <div className="doc-title-bar" data-tauri-drag-region style={{ flex: 1, textAlign: "center" }}>
-          {doc.title}
-          {isDirty ? " ●" : ""}
+          {showSettingsPage
+            ? lang === "fa"
+              ? "تنظیمات Nodera"
+              : "Nodera Settings"
+            : `${doc.title}${isDirty ? " ●" : ""}`}
         </div>
 
         <div className="win-controls" onDoubleClick={(e) => e.stopPropagation()}>
@@ -1533,97 +1649,13 @@ export default function App() {
           >
             {isMaximized ? "❐" : "▢"}
           </button>
-          <button className="win-btn close" title="Close" onClick={handleCloseWindow}>
+          <button className="win-btn close" title="Close" onClick={handleCloseButton}>
             ✕
           </button>
         </div>
       </header>
 
-      {/* Compact Tool Strip */}
-      <div className="toolbar">
-        <div className="tool-group">
-          <button className={`btn ${tool === "select" ? "active" : ""}`} onClick={() => setTool("select")}>
-            {lang === "fa" ? "انتخاب" : "Select"}
-          </button>
-          <button className={`btn ${tool === "pan" ? "active" : ""}`} onClick={() => setTool("pan")}>
-            {lang === "fa" ? "جابه‌جایی" : "Pan"}
-          </button>
-          <button className={`btn ${tool === "connect" ? "active" : ""}`} onClick={() => setTool("connect")}>
-            {lang === "fa" ? "کانکتور هوشمند" : "Connect"}
-          </button>
-        </div>
-
-        <div className="tool-group">
-          <button className={`btn ${tool === "rect" ? "active" : ""}`} onClick={() => setTool("rect")}>
-            ▭
-          </button>
-          <button className={`btn ${tool === "ellipse" ? "active" : ""}`} onClick={() => setTool("ellipse")}>
-            ◯
-          </button>
-          <button className={`btn ${tool === "diamond" ? "active" : ""}`} onClick={() => setTool("diamond")}>
-            ◇
-          </button>
-          <button className={`btn ${tool === "text" ? "active" : ""}`} onClick={() => setTool("text")}>
-            T
-          </button>
-        </div>
-
-        {tool === "connect" && (
-          <div className="tool-group">
-            <select
-              className="select"
-              style={{ width: 105 }}
-              value={connectKind}
-              onChange={(e) => setConnectKind(e.target.value as ConnectorKind)}
-            >
-              <option value="Orthogonal">Orthogonal</option>
-              <option value="Straight">Straight</option>
-              <option value="Curved">Curved</option>
-            </select>
-            <select
-              className="select"
-              style={{ width: 95 }}
-              value={connectMedia}
-              onChange={(e) => setConnectMedia(e.target.value as LinkMedia)}
-            >
-              <option value="Utp">UTP</option>
-              <option value="Fiber">Fiber</option>
-              <option value="Wireless">Wireless</option>
-              <option value="Vpn">VPN</option>
-              <option value="Serial">Serial</option>
-              <option value="Power">Power</option>
-            </select>
-          </div>
-        )}
-
-        <div className="tool-group">
-          <button
-            className="btn"
-            disabled={history.past.length === 0}
-            onClick={() => setHistory((h) => undoHistory(h))}
-            title="Undo (Ctrl+Z)"
-          >
-            ↶
-          </button>
-          <button
-            className="btn"
-            disabled={history.future.length === 0}
-            onClick={() => setHistory((h) => redoHistory(h))}
-            title="Redo (Ctrl+Y)"
-          >
-            ↷
-          </button>
-          <button className="btn" onClick={() => handleFitView(false)}>
-            {lang === "fa" ? "نمای کامل" : "Fit"}
-          </button>
-        </div>
-
-        <span style={{ color: "var(--muted)", fontSize: 11, marginInlineStart: "auto" }}>
-          {statusMsg}
-        </span>
-      </div>
-
-      {/* Visible Error Banner (never swallowed) */}
+      {/* Visible Error Banner */}
       {(errorBanner || stencilsError) && (
         <div className="error-banner">
           <span>{errorBanner || stencilsError}</span>
@@ -1640,433 +1672,248 @@ export default function App() {
         </div>
       )}
 
-      {/* Main Workspace */}
-      <div className="workspace">
-        {/* Left Sidebar: Stencils / Layers / Templates */}
-        <aside className="sidebar">
-          <div className="sidebar-tabs">
+      {/* DEDICATED SETTINGS PAGE */}
+      {showSettingsPage ? (
+        <div className="settings-page">
+          <aside className="settings-nav">
             <button
-              className={`sidebar-tab ${sidebarTab === "stencils" ? "active" : ""}`}
-              onClick={() => setSidebarTab("stencils")}
+              className={`settings-nav-btn ${settingsTab === "appearance" ? "active" : ""}`}
+              onClick={() => setSettingsTab("appearance")}
             >
-              {lang === "fa" ? "تجهیزات" : "Stencils"}
+              {lang === "fa" ? "ظاهر و زبان" : "Appearance & Language"}
             </button>
             <button
-              className={`sidebar-tab ${sidebarTab === "layers" ? "active" : ""}`}
-              onClick={() => setSidebarTab("layers")}
+              className={`settings-nav-btn ${settingsTab === "canvas" ? "active" : ""}`}
+              onClick={() => setSettingsTab("canvas")}
             >
-              {lang === "fa" ? "لایه‌ها" : "Layers"}
+              {lang === "fa" ? "بوم و گرید" : "Canvas & Grid"}
             </button>
             <button
-              className={`sidebar-tab ${sidebarTab === "templates" ? "active" : ""}`}
-              onClick={() => setSidebarTab("templates")}
+              className={`settings-nav-btn ${settingsTab === "updates" ? "active" : ""}`}
+              onClick={() => setSettingsTab("updates")}
             >
-              {lang === "fa" ? "قالب‌ها" : "Templates"}
+              {lang === "fa" ? "موتور آپدیت" : "Updates"}
             </button>
-          </div>
-
-          {sidebarTab === "stencils" && (
-            <div className="sidebar-body">
-              <input
-                className="input"
-                placeholder={lang === "fa" ? "جستجوی تجهیز..." : "Search stencils..."}
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-              />
-              <select
-                className="select"
-                value={category}
-                onChange={(e) => setCategory(e.target.value as StencilCategory | "All")}
-              >
-                {CATEGORIES.map((c) => (
-                  <option key={c.key} value={c.key}>
-                    {lang === "fa" ? c.labelFa : c.labelEn}
-                  </option>
-                ))}
-              </select>
-              <div className="stencil-grid">
-                {filteredStencils.map((st) => (
-                  <button
-                    key={st.id}
-                    className={`stencil-card ${tool === "stencil" && activeStencilId === st.id ? "active" : ""}`}
-                    onClick={() => {
-                      setActiveStencilId(st.id);
-                      setTool("stencil");
-                    }}
-                  >
-                    <strong>{lang === "fa" ? st.name_fa : st.name_en}</strong>
-                    <span style={{ color: "var(--muted)", fontSize: 10 }}>
-                      {st.rack_units ? `${st.rack_units}U` : `${st.ports.length}p`}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {sidebarTab === "layers" && (
-            <div className="sidebar-body">
-              <button
-                className="btn"
-                onClick={() =>
-                  mutateDoc((prev) => {
-                    const id = prev.next_id;
-                    const idx = Math.min(prev.active_page_index, prev.pages.length - 1);
-                    const pages = prev.pages.map((p, i) =>
-                      i === idx
-                        ? {
-                            ...p,
-                            layers: [
-                              ...p.layers,
-                              { id, name: `Layer ${p.layers.length + 1}`, visible: true, locked: false },
-                            ],
-                          }
-                        : p
-                    );
-                    return { ...prev, pages, next_id: id + 1 };
-                  })
-                }
-              >
-                + {lang === "fa" ? "افزودن لایه" : "Add Layer"}
+            <button
+              className={`settings-nav-btn ${settingsTab === "about" ? "active" : ""}`}
+              onClick={() => setSettingsTab("about")}
+            >
+              {lang === "fa" ? "درباره و کپی‌رایت" : "About & Copyright"}
+            </button>
+            <div style={{ marginTop: "auto" }}>
+              <button className="btn active" style={{ width: "100%" }} onClick={() => setShowSettingsPage(false)}>
+                {lang === "fa" ? "← بازگشت به بوم" : "← Back to Canvas"}
               </button>
-              {activePage.layers.map((layer) => (
-                <div
-                  key={layer.id}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    background: "var(--panel-alt)",
-                    padding: "6px 8px",
-                    borderRadius: 6,
-                    border: "1px solid var(--border)",
-                  }}
-                >
-                  <span>{layer.name}</span>
-                  <div style={{ display: "flex", gap: 4 }}>
-                    <button
-                      className="btn"
-                      onClick={() =>
-                        mutateActivePage((p) => ({
-                          ...p,
-                          layers: p.layers.map((l) => (l.id === layer.id ? { ...l, visible: !l.visible } : l)),
-                        }))
-                      }
-                    >
-                      {layer.visible ? "👁" : "✕"}
+            </div>
+          </aside>
+
+          <section className="settings-content">
+            {settingsTab === "appearance" && (
+              <div className="settings-card">
+                <h2>{lang === "fa" ? "ظاهر و زبان" : "Appearance & Language"}</h2>
+                <div className="toggle-row">
+                  <span>{lang === "fa" ? "زبان برنامه" : "Application Language"}</span>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <button className={`btn ${lang === "fa" ? "active" : ""}`} onClick={() => setLang("fa")}>
+                      فارسی
                     </button>
-                    <button
-                      className="btn"
-                      onClick={() =>
-                        mutateActivePage((p) => ({
-                          ...p,
-                          layers: p.layers.map((l) => (l.id === layer.id ? { ...l, locked: !l.locked } : l)),
-                        }))
-                      }
-                    >
-                      {layer.locked ? "🔒" : "🔓"}
+                    <button className={`btn ${lang === "en" ? "active" : ""}`} onClick={() => setLang("en")}>
+                      English
                     </button>
-                    {activePage.layers.length > 1 && (
-                      <button
-                        className="btn danger"
-                        onClick={() =>
-                          mutateActivePage((p) => ({
-                            ...p,
-                            layers: p.layers.filter((l) => l.id !== layer.id),
-                          }))
-                        }
-                      >
-                        🗑
-                      </button>
-                    )}
                   </div>
                 </div>
-              ))}
-            </div>
-          )}
+                <div className="toggle-row">
+                  <span>{lang === "fa" ? "تم رنگی" : "Color Theme"}</span>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <button className={`btn ${themeMode === "dark" ? "active" : ""}`} onClick={() => setThemeMode("dark")}>
+                      {lang === "fa" ? "تیره (Dark)" : "Dark"}
+                    </button>
+                    <button className={`btn ${themeMode === "light" ? "active" : ""}`} onClick={() => setThemeMode("light")}>
+                      {lang === "fa" ? "روشن (Light)" : "Light"}
+                    </button>
+                  </div>
+                </div>
+                <div className="toggle-row">
+                  <span>{lang === "fa" ? "سبک بصری" : "Visual Style"}</span>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <button className={`btn ${themeStyle === "gradient" ? "active" : ""}`} onClick={() => setThemeStyle("gradient")}>
+                      {lang === "fa" ? "گرادیانت" : "Gradient"}
+                    </button>
+                    <button className={`btn ${themeStyle === "simple" ? "active" : ""}`} onClick={() => setThemeStyle("simple")}>
+                      {lang === "fa" ? "ساده" : "Simple"}
+                    </button>
+                  </div>
+                </div>
+                <div className="toggle-row">
+                  <span>{lang === "fa" ? "نمایش اعداد فارسی (بدون تغییر در IP/MAC)" : "Persian Display Digits (labels only)"}</span>
+                  <button className={`btn ${persianDigits ? "active" : ""}`} onClick={() => setPersianDigits((v) => !v)}>
+                    {persianDigits ? (lang === "fa" ? "فعال" : "Enabled") : lang === "fa" ? "غیرفعال" : "Disabled"}
+                  </button>
+                </div>
+              </div>
+            )}
 
-          {sidebarTab === "templates" && (
-            <div className="sidebar-body">
-              {templates.map((t) => (
-                <button
-                  key={t.id}
-                  className="stencil-card"
-                  style={{ textAlign: "start", padding: 10 }}
-                  onClick={() => void handleLoadTemplate(t.id)}
-                >
-                  <strong>{lang === "fa" ? t.name_fa : t.name_en}</strong>
-                  <span style={{ color: "var(--muted)", fontSize: 11 }}>{t.description}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </aside>
-
-        {/* Center Canvas */}
-        <main className="canvas-wrap">
-          {doc.grid.show_rulers && (
-            <>
-              <div className="ruler-top" />
-              <div className="ruler-left" />
-            </>
-          )}
-
-          <svg
-            ref={svgRef}
-            width="100%"
-            height="100%"
-            style={{
-              cursor:
-                tool === "pan" || spacePressed
-                  ? "grab"
-                  : tool === "connect"
-                  ? "crosshair"
-                  : tool !== "select"
-                  ? "copy"
-                  : "default",
-            }}
-            onWheel={handleWheel}
-            onPointerDown={handleCanvasPointerDown}
-            onPointerMove={handleCanvasPointerMove}
-            onPointerUp={handleCanvasPointerUp}
-          >
-            <defs>
-              <pattern
-                id="nodera-grid"
-                width={gridStepPx}
-                height={gridStepPx}
-                x={gridOffsetX}
-                y={gridOffsetY}
-                patternUnits="userSpaceOnUse"
-              >
-                <circle
-                  cx={1}
-                  cy={1}
-                  r={1}
-                  fill={themeMode === "dark" ? "rgba(148,163,184,0.22)" : "rgba(15,23,42,0.18)"}
-                />
-              </pattern>
-            </defs>
-
-            {doc.grid.visible && <rect width="100%" height="100%" fill="url(#nodera-grid)" />}
-
-            <g transform={`translate(${activePage.camera.pan.x} ${activePage.camera.pan.y}) scale(${activePage.camera.zoom})`}>
-              {/* Smart alignment guides */}
-              {guideLines.x !== undefined && (
-                <line x1={guideLines.x} y1={-4000} x2={guideLines.x} y2={4000} stroke="#00E5E5" strokeDasharray="4 4" strokeWidth={1} />
-              )}
-              {guideLines.y !== undefined && (
-                <line x1={-4000} y1={guideLines.y} x2={4000} y2={guideLines.y} stroke="#00E5E5" strokeDasharray="4 4" strokeWidth={1} />
-              )}
-
-              {/* Camera FOV cones */}
-              {activePage.shapes.map((s) => {
-                if (!s.fov?.enabled) return null;
-                const layer = activePage.layers.find((l) => l.id === s.layer_id);
-                if (layer && !layer.visible) return null;
-                const cx = s.rect.x + s.rect.w * 0.5;
-                const cy = s.rect.y + s.rect.h * 0.5;
-                const r = Math.max(24, Math.min(500, s.fov.range_meters * 12));
-                const half = ((s.fov.angle_deg * 0.5) * Math.PI) / 180;
-                const hd = (s.fov.heading_deg * Math.PI) / 180;
-                const x0 = cx + Math.cos(hd - half) * r;
-                const y0 = cy + Math.sin(hd - half) * r;
-                const x1 = cx + Math.cos(hd + half) * r;
-                const y1 = cy + Math.sin(hd + half) * r;
-                const large = s.fov.angle_deg > 180 ? 1 : 0;
-                return (
-                  <path
-                    key={`fov-${s.id}`}
-                    d={`M ${cx} ${cy} L ${x0} ${y0} A ${r} ${r} 0 ${large} 1 ${x1} ${y1} Z`}
-                    fill={`rgba(${s.fov.color_rgba[0]},${s.fov.color_rgba[1]},${s.fov.color_rgba[2]},${(
-                      s.fov.color_rgba[3] / 255
-                    ).toFixed(3)})`}
-                    stroke="#00E5E5"
-                    strokeWidth={1}
-                    pointerEvents="none"
-                  />
-                );
-              })}
-
-              {/* Smart Connectors (live rerouting + clickable selection) */}
-              {activePage.connectors.map((conn) => {
-                const pts = routeConnectorLocal(conn, activePage, stencilMap);
-                if (pts.length < 2) return null;
-                const pointsStr = pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
-                const mid = pts[Math.floor(pts.length / 2)];
-                const isSel = selectedConnId === conn.id;
-                const strokeCol = isSel ? "#00E5E5" : rgbaToHex(conn.color);
-                const lbl = formatConnectorLabel(conn);
-                return (
-                  <g
-                    key={`conn-${conn.id}`}
-                    style={{ cursor: "pointer" }}
-                    onPointerDown={(e) => {
-                      e.stopPropagation();
-                      setSelectedIds(new Set());
-                      setSelectedConnId(conn.id);
-                    }}
+            {settingsTab === "canvas" && (
+              <div className="settings-card">
+                <h2>{lang === "fa" ? "تنظیمات بوم و گرید" : "Canvas & Grid"}</h2>
+                <div className="toggle-row">
+                  <span>{lang === "fa" ? "نمایش گرید" : "Show Grid"}</span>
+                  <button
+                    className={`btn ${doc.grid.visible ? "active" : ""}`}
+                    onClick={() => mutateDoc((p) => ({ ...p, grid: { ...p.grid, visible: !p.grid.visible } }), false)}
                   >
-                    <polyline points={pointsStr} fill="none" stroke="transparent" strokeWidth={12} />
-                    <polyline
-                      points={pointsStr}
-                      fill="none"
-                      stroke={strokeCol}
-                      strokeWidth={isSel ? conn.width + 1.4 : conn.width}
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeDasharray={conn.media === "Wireless" || conn.media === "Vpn" ? "6 4" : undefined}
-                    />
-                    {lbl && (
-                      <text
-                        x={mid.x}
-                        y={mid.y - 8}
-                        textAnchor="middle"
-                        fill={themeMode === "dark" ? "#CBD5E1" : "#334155"}
-                        fontSize={11}
-                        fontFamily="Vazirmatn, Exo 2, sans-serif"
-                      >
-                        {formatDisplayDigits(lbl, persianDigits)}
-                      </text>
-                    )}
-                  </g>
-                );
-              })}
-
-              {/* Shapes + Real Stencil VectorPrimitives + Ports + Rack Summary */}
-              {activePage.shapes.map((shape) => {
-                const layer = activePage.layers.find((l) => l.id === shape.layer_id);
-                if (layer && !layer.visible) return null;
-                const isSel = selectedIds.has(shape.id);
-                const st = shape.stencil_id ? stencilMap.get(shape.stencil_id) : undefined;
-                const rackSum = isRackCabinet(shape) ? summarizeRackLocal(shape, activePage.shapes) : null;
-
-                return (
-                  <g key={shape.id} onPointerDown={(e) => handleShapePointerDown(e, shape)}>
-                    <StencilRenderer
-                      shape={shape}
-                      stencil={st}
-                      zoom={activePage.camera.zoom}
-                      isDark={themeMode === "dark"}
-                      isSelected={isSel}
-                      connectMode={tool === "connect"}
-                      hoveredPortId={hoveredPort?.shapeId === shape.id ? hoveredPort.portId : null}
-                      pendingFromPortId={pendingConnect?.shapeId === shape.id ? pendingConnect.portId : null}
-                      rackSummary={rackSum}
-                      persianDigits={persianDigits}
-                      onPortHover={(sid, port) => setHoveredPort(port ? { shapeId: sid, portId: port.id } : null)}
-                      onPortPointerDown={(_e, s, port: PortDef) => completeConnection(s.id, port.id)}
-                    />
-                  </g>
-                );
-              })}
-
-              {/* Single-selection Resize (8 handles) + Rotate handle */}
-              {singleSelectedShape && (
-                <g>
-                  {(
-                    [
-                      ["nw", singleSelectedShape.rect.x, singleSelectedShape.rect.y],
-                      ["n", singleSelectedShape.rect.x + singleSelectedShape.rect.w * 0.5, singleSelectedShape.rect.y],
-                      ["ne", singleSelectedShape.rect.x + singleSelectedShape.rect.w, singleSelectedShape.rect.y],
-                      ["e", singleSelectedShape.rect.x + singleSelectedShape.rect.w, singleSelectedShape.rect.y + singleSelectedShape.rect.h * 0.5],
-                      ["se", singleSelectedShape.rect.x + singleSelectedShape.rect.w, singleSelectedShape.rect.y + singleSelectedShape.rect.h],
-                      ["s", singleSelectedShape.rect.x + singleSelectedShape.rect.w * 0.5, singleSelectedShape.rect.y + singleSelectedShape.rect.h],
-                      ["sw", singleSelectedShape.rect.x, singleSelectedShape.rect.y + singleSelectedShape.rect.h],
-                      ["w", singleSelectedShape.rect.x, singleSelectedShape.rect.y + singleSelectedShape.rect.h * 0.5],
-                    ] as [ResizeHandle, number, number][]
-                  ).map(([hName, hx, hy]) => (
-                    <rect
-                      key={hName}
-                      x={hx - 4}
-                      y={hy - 4}
-                      width={8}
-                      height={8}
-                      rx={2}
-                      fill="#00E5E5"
-                      stroke="#050609"
-                      strokeWidth={1}
-                      style={{ cursor: `${hName}-resize` }}
-                      onPointerDown={(e) => handleResizePointerDown(e, singleSelectedShape, hName)}
-                    />
-                  ))}
-                  {/* Rotate handle */}
-                  <line
-                    x1={singleSelectedShape.rect.x + singleSelectedShape.rect.w * 0.5}
-                    y1={singleSelectedShape.rect.y}
-                    x2={singleSelectedShape.rect.x + singleSelectedShape.rect.w * 0.5}
-                    y2={singleSelectedShape.rect.y - 20}
-                    stroke="#8B5CF6"
-                    strokeWidth={1.2}
+                    {doc.grid.visible ? (lang === "fa" ? "روشن" : "On") : lang === "fa" ? "خاموش" : "Off"}
+                  </button>
+                </div>
+                <div className="toggle-row">
+                  <span>{lang === "fa" ? "چسبیدن به گرید (Snap)" : "Snap to Grid"}</span>
+                  <button
+                    className={`btn ${doc.grid.snap_enabled ? "active" : ""}`}
+                    onClick={() =>
+                      mutateDoc((p) => ({ ...p, grid: { ...p.grid, snap_enabled: !p.grid.snap_enabled } }), false)
+                    }
+                  >
+                    {doc.grid.snap_enabled ? (lang === "fa" ? "روشن" : "On") : lang === "fa" ? "خاموش" : "Off"}
+                  </button>
+                </div>
+                <div className="toggle-row">
+                  <span>{lang === "fa" ? "فاصله گرید (پیکسل)" : "Grid Spacing (px)"}</span>
+                  <input
+                    className="input ltr"
+                    style={{ width: 90 }}
+                    type="number"
+                    min={8}
+                    max={80}
+                    value={doc.grid.spacing}
+                    onChange={(e) => {
+                      const spacing = Math.max(8, Math.min(80, Number(e.target.value) || 20));
+                      mutateDoc((p) => ({ ...p, grid: { ...p.grid, spacing } }), false);
+                    }}
                   />
-                  <circle
-                    cx={singleSelectedShape.rect.x + singleSelectedShape.rect.w * 0.5}
-                    cy={singleSelectedShape.rect.y - 22}
-                    r={5}
-                    fill="#8B5CF6"
-                    stroke="#F4F7FB"
-                    strokeWidth={1}
-                    style={{ cursor: "grab" }}
-                    onPointerDown={(e) => handleRotatePointerDown(e, singleSelectedShape)}
-                  />
-                </g>
-              )}
+                </div>
+                <div className="toggle-row">
+                  <span>{lang === "fa" ? "خط‌کش‌ها" : "Rulers"}</span>
+                  <button
+                    className={`btn ${doc.grid.show_rulers ? "active" : ""}`}
+                    onClick={() =>
+                      mutateDoc((p) => ({ ...p, grid: { ...p.grid, show_rulers: !p.grid.show_rulers } }), false)
+                    }
+                  >
+                    {doc.grid.show_rulers ? (lang === "fa" ? "روشن" : "On") : lang === "fa" ? "خاموش" : "Off"}
+                  </button>
+                </div>
+                <div className="toggle-row">
+                  <span>{lang === "fa" ? "راهنماهای هوشمند تراز" : "Smart Alignment Guides"}</span>
+                  <button
+                    className={`btn ${doc.grid.show_guides ? "active" : ""}`}
+                    onClick={() =>
+                      mutateDoc((p) => ({ ...p, grid: { ...p.grid, show_guides: !p.grid.show_guides } }), false)
+                    }
+                  >
+                    {doc.grid.show_guides ? (lang === "fa" ? "روشن" : "On") : lang === "fa" ? "خاموش" : "Off"}
+                  </button>
+                </div>
+              </div>
+            )}
 
-              {/* Rubber-band selection box */}
-              {rubberBand && (
-                <rect
-                  x={rubberBand.x}
-                  y={rubberBand.y}
-                  width={rubberBand.w}
-                  height={rubberBand.h}
-                  fill="rgba(0,229,229,0.1)"
-                  stroke="#00E5E5"
-                  strokeDasharray="4 3"
-                  strokeWidth={1}
-                />
-              )}
-            </g>
-          </svg>
-        </main>
+            {settingsTab === "updates" && (
+              <div className="settings-card">
+                <h2>{lang === "fa" ? "موتور به‌روزرسانی خودکار" : "Auto-Update Engine"}</h2>
+                <div className="version-pill">
+                  <span>Nodera v{APP_VERSION}</span>
+                </div>
+                <p style={{ color: "var(--muted)", lineHeight: 1.7 }}>
+                  {lang === "fa"
+                    ? "نودرا به‌طور خودکار نسخه‌های امضاشده را از مخزن رسمی بررسی و با یک کلیک نصب می‌کند."
+                    : "Nodera checks for signed releases automatically and installs updates with one click."}
+                </p>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button className="btn active" onClick={() => void handleCheckUpdates(true)}>
+                    {lang === "fa" ? "بررسی به‌روزرسانی" : "Check for Updates"}
+                  </button>
+                </div>
+              </div>
+            )}
 
-        {/* Right Inspector: Shape / Connector / Document */}
-        <aside className="inspector">
-          {selectedConnector ? (
-            <div className="prop-section">
-              <div className="prop-title">{lang === "fa" ? "ویژگی‌های کانکتور" : "Connector Properties"}</div>
-              <div className="prop-row">
-                <span>Kind</span>
+            {settingsTab === "about" && (
+              <div className="settings-card">
+                <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+                  <img src={logoImg} alt="Nodera" style={{ width: 52, height: 52 }} />
+                  <div>
+                    <h2 style={{ fontFamily: "Exo 2, sans-serif", fontSize: 20 }}>NODERA</h2>
+                    <div style={{ color: "var(--cyan)", fontSize: 12 }}>Think. Connect. Visualize.</div>
+                  </div>
+                </div>
+                <div className="toggle-row">
+                  <span>{lang === "fa" ? "نسخه" : "Version"}</span>
+                  <span style={{ fontFamily: "Exo 2, sans-serif" }}>v{APP_VERSION}</span>
+                </div>
+                <div className="toggle-row">
+                  <span>{lang === "fa" ? "کپی‌رایت" : "Copyright"}</span>
+                  <span>Copyright © 2026 Taha Arefi</span>
+                </div>
+                <div className="toggle-row">
+                  <span>{lang === "fa" ? "مجوز" : "License"}</span>
+                  <span>MIT OR Apache-2.0</span>
+                </div>
+                <div className="toggle-row">
+                  <span>{lang === "fa" ? "مخزن گیت‌هاب" : "GitHub"}</span>
+                  <span style={{ direction: "ltr", fontFamily: "Exo 2, monospace", color: "var(--accent)" }}>
+                    github.com/thaarfknight-star/nodera
+                  </span>
+                </div>
+              </div>
+            )}
+          </section>
+        </div>
+      ) : (
+        <>
+          {/* Compact Tool Strip */}
+          <div className="toolbar">
+            <div className="tool-group">
+              <button className={`btn ${tool === "select" ? "active" : ""}`} onClick={() => setTool("select")}>
+                {lang === "fa" ? "انتخاب" : "Select"}
+              </button>
+              <button className={`btn ${tool === "pan" ? "active" : ""}`} onClick={() => setTool("pan")}>
+                {lang === "fa" ? "جابه‌جایی" : "Pan"}
+              </button>
+              <button className={`btn ${tool === "connect" ? "active" : ""}`} onClick={() => setTool("connect")}>
+                {lang === "fa" ? "کانکتور هوشمند" : "Connect"}
+              </button>
+            </div>
+
+            <div className="tool-group">
+              <button className={`btn ${tool === "rect" ? "active" : ""}`} onClick={() => setTool("rect")}>
+                ▭
+              </button>
+              <button className={`btn ${tool === "ellipse" ? "active" : ""}`} onClick={() => setTool("ellipse")}>
+                ◯
+              </button>
+              <button className={`btn ${tool === "diamond" ? "active" : ""}`} onClick={() => setTool("diamond")}>
+                ◇
+              </button>
+              <button className={`btn ${tool === "text" ? "active" : ""}`} onClick={() => setTool("text")}>
+                T
+              </button>
+            </div>
+
+            {tool === "connect" && (
+              <div className="tool-group">
                 <select
                   className="select"
-                  value={selectedConnector.kind}
-                  onChange={(e) => {
-                    const kind = e.target.value as ConnectorKind;
-                    mutateActivePage((p) => ({
-                      ...p,
-                      connectors: p.connectors.map((c) => (c.id === selectedConnector.id ? { ...c, kind } : c)),
-                    }));
-                  }}
+                  style={{ width: 105 }}
+                  value={connectKind}
+                  onChange={(e) => setConnectKind(e.target.value as ConnectorKind)}
                 >
                   <option value="Orthogonal">Orthogonal</option>
                   <option value="Straight">Straight</option>
                   <option value="Curved">Curved</option>
                 </select>
-              </div>
-              <div className="prop-row">
-                <span>Media</span>
                 <select
                   className="select"
-                  value={selectedConnector.media}
-                  onChange={(e) => {
-                    const media = e.target.value as LinkMedia;
-                    const { color } = mediaStyle(media);
-                    mutateActivePage((p) => ({
-                      ...p,
-                      connectors: p.connectors.map((c) =>
-                        c.id === selectedConnector.id ? { ...c, media, color } : c
-                      ),
-                    }));
-                  }}
+                  style={{ width: 95 }}
+                  value={connectMedia}
+                  onChange={(e) => setConnectMedia(e.target.value as LinkMedia)}
                 >
                   <option value="Utp">UTP</option>
                   <option value="Fiber">Fiber</option>
@@ -2076,376 +1923,847 @@ export default function App() {
                   <option value="Power">Power</option>
                 </select>
               </div>
-              <div className="prop-row">
-                <span>Label</span>
-                <input
-                  className="input"
-                  value={selectedConnector.label}
-                  onChange={(e) => {
-                    const label = e.target.value;
-                    mutateActivePage((p) => ({
-                      ...p,
-                      connectors: p.connectors.map((c) => (c.id === selectedConnector.id ? { ...c, label } : c)),
-                    }));
-                  }}
-                />
-              </div>
-              <div className="prop-row">
-                <span>Speed</span>
-                <input
-                  className="input ltr"
-                  value={selectedConnector.speed_label}
-                  onChange={(e) => {
-                    const speed_label = e.target.value;
-                    mutateActivePage((p) => ({
-                      ...p,
-                      connectors: p.connectors.map((c) =>
-                        c.id === selectedConnector.id ? { ...c, speed_label } : c
-                      ),
-                    }));
-                  }}
-                />
-              </div>
-              <div className="prop-row">
-                <span>VLAN</span>
-                <input
-                  className="input ltr"
-                  value={selectedConnector.vlan}
-                  onChange={(e) => {
-                    const vlan = e.target.value;
-                    mutateActivePage((p) => ({
-                      ...p,
-                      connectors: p.connectors.map((c) => (c.id === selectedConnector.id ? { ...c, vlan } : c)),
-                    }));
-                  }}
-                />
-              </div>
-              <div className="prop-row">
-                <span>Length (m)</span>
-                <input
-                  className="input ltr"
-                  type="number"
-                  value={selectedConnector.length_meters ?? ""}
-                  onChange={(e) => {
-                    const val = e.target.value ? Number(e.target.value) : null;
-                    mutateActivePage((p) => ({
-                      ...p,
-                      connectors: p.connectors.map((c) =>
-                        c.id === selectedConnector.id ? { ...c, length_meters: val } : c
-                      ),
-                    }));
-                  }}
-                />
-              </div>
-              <div className="prop-row">
-                <span>Color</span>
-                <input
-                  type="color"
-                  value={rgbaToHex(selectedConnector.color)}
-                  onChange={(e) => {
-                    const color = hexToRgba(e.target.value);
-                    mutateActivePage((p) => ({
-                      ...p,
-                      connectors: p.connectors.map((c) => (c.id === selectedConnector.id ? { ...c, color } : c)),
-                    }));
-                  }}
-                />
-              </div>
-              <div className="prop-row">
-                <span>Width</span>
-                <input
-                  className="input ltr"
-                  type="number"
-                  min={1}
-                  max={10}
-                  step={0.5}
-                  value={selectedConnector.width}
-                  onChange={(e) => {
-                    const width = Math.max(1, Number(e.target.value) || 2);
-                    mutateActivePage((p) => ({
-                      ...p,
-                      connectors: p.connectors.map((c) => (c.id === selectedConnector.id ? { ...c, width } : c)),
-                    }));
-                  }}
-                />
-              </div>
-              <button className="btn danger" onClick={handleDeleteSelection}>
-                {lang === "fa" ? "حذف کانکتور" : "Delete Connector"}
+            )}
+
+            <div className="tool-group">
+              <button
+                className="btn"
+                disabled={history.past.length === 0}
+                onClick={() => setHistory((h) => undoHistory(h))}
+                title="Undo (Ctrl+Z)"
+              >
+                ↶
+              </button>
+              <button
+                className="btn"
+                disabled={history.future.length === 0}
+                onClick={() => setHistory((h) => redoHistory(h))}
+                title="Redo (Ctrl+Y)"
+              >
+                ↷
+              </button>
+              <button className="btn" onClick={() => handleFitView(false)}>
+                {lang === "fa" ? "نمای کامل" : "Fit"}
+              </button>
+              <button className="btn" disabled={selectedIds.size === 0} onClick={() => handleFitView(true)}>
+                {lang === "fa" ? "روی انتخاب" : "Fit Sel"}
               </button>
             </div>
-          ) : singleSelectedShape ? (
-            <>
-              <div className="prop-section">
-                <div className="prop-title">{lang === "fa" ? "ویژگی‌های شکل" : "Shape Properties"}</div>
-                <div className="prop-row">
-                  <span>{lang === "fa" ? "متن" : "Text"}</span>
+
+            <span style={{ color: "var(--muted)", fontSize: 11, marginInlineStart: "auto" }}>
+              {statusMsg}
+            </span>
+          </div>
+
+          {/* Main Workspace */}
+          <div className="workspace">
+            {/* Left Sidebar */}
+            <aside className="sidebar">
+              <div className="sidebar-tabs">
+                <button
+                  className={`sidebar-tab ${sidebarTab === "stencils" ? "active" : ""}`}
+                  onClick={() => setSidebarTab("stencils")}
+                >
+                  {lang === "fa" ? "تجهیزات" : "Stencils"}
+                </button>
+                <button
+                  className={`sidebar-tab ${sidebarTab === "layers" ? "active" : ""}`}
+                  onClick={() => setSidebarTab("layers")}
+                >
+                  {lang === "fa" ? "لایه‌ها" : "Layers"}
+                </button>
+                <button
+                  className={`sidebar-tab ${sidebarTab === "templates" ? "active" : ""}`}
+                  onClick={() => setSidebarTab("templates")}
+                >
+                  {lang === "fa" ? "قالب‌ها" : "Templates"}
+                </button>
+              </div>
+
+              {sidebarTab === "stencils" && (
+                <div className="sidebar-body">
                   <input
                     className="input"
-                    value={singleSelectedShape.text}
-                    onChange={(e) => {
-                      const text = e.target.value;
-                      mutateActivePage((p) => ({
-                        ...p,
-                        shapes: p.shapes.map((s) =>
-                          s.id === singleSelectedShape.id
-                            ? { ...s, text, meta: { ...s.meta, display_name: text } }
-                            : s
-                        ),
-                      }));
-                    }}
+                    placeholder={lang === "fa" ? "جستجوی تجهیز..." : "Search stencils..."}
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
                   />
-                </div>
-                <div className="prop-row">
-                  <span>{lang === "fa" ? "رنگ خط" : "Stroke"}</span>
-                  <input
-                    type="color"
-                    value={rgbaToHex(singleSelectedShape.style.stroke)}
-                    onChange={(e) => {
-                      const stroke = hexToRgba(e.target.value);
-                      mutateActivePage((p) => ({
-                        ...p,
-                        shapes: p.shapes.map((s) =>
-                          s.id === singleSelectedShape.id ? { ...s, style: { ...s.style, stroke } } : s
-                        ),
-                      }));
-                    }}
-                  />
-                </div>
-                <div className="prop-row">
-                  <span>{lang === "fa" ? "چرخش °" : "Rotate °"}</span>
-                  <input
-                    className="input ltr"
-                    type="number"
-                    value={Math.round(singleSelectedShape.rotation_deg)}
-                    onChange={(e) => {
-                      const deg = Number(e.target.value) || 0;
-                      mutateActivePage((p) => ({
-                        ...p,
-                        shapes: p.shapes.map((s) =>
-                          s.id === singleSelectedShape.id ? { ...s, rotation_deg: deg } : s
-                        ),
-                      }));
-                    }}
-                  />
-                </div>
-                <div className="prop-row">
-                  <span>{lang === "fa" ? "لایه" : "Layer"}</span>
                   <select
                     className="select"
-                    value={singleSelectedShape.layer_id}
-                    onChange={(e) => {
-                      const layer_id = Number(e.target.value);
-                      mutateActivePage((p) => ({
-                        ...p,
-                        shapes: p.shapes.map((s) =>
-                          s.id === singleSelectedShape.id ? { ...s, layer_id } : s
-                        ),
-                      }));
-                    }}
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value as StencilCategory | "All")}
                   >
-                    {activePage.layers.map((l) => (
-                      <option key={l.id} value={l.id}>
-                        {l.name}
+                    {CATEGORIES.map((c) => (
+                      <option key={c.key} value={c.key}>
+                        {lang === "fa" ? c.labelFa : c.labelEn}
                       </option>
                     ))}
                   </select>
+                  <div className="stencil-grid">
+                    {filteredStencils.map((st) => (
+                      <button
+                        key={st.id}
+                        className={`stencil-card ${tool === "stencil" && activeStencilId === st.id ? "active" : ""}`}
+                        onClick={() => {
+                          setActiveStencilId(st.id);
+                          setTool("stencil");
+                        }}
+                      >
+                        <strong>{lang === "fa" ? st.name_fa : st.name_en}</strong>
+                        <span style={{ color: "var(--muted)", fontSize: 10 }}>
+                          {st.rack_units ? `${st.rack_units}U` : `${st.ports.length}p`}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
 
-              {/* Technical metadata inputs stay raw ASCII/LTR (never Persian-digit mutated) */}
-              <div className="prop-section">
-                <div className="prop-title">{lang === "fa" ? "اطلاعات فنی (BOM)" : "Equipment Metadata"}</div>
-                <div className="prop-row">
-                  <span>IP</span>
-                  <input
-                    className="input ltr"
-                    value={singleSelectedShape.meta.ip_address}
-                    onChange={(e) => {
-                      const ip_address = e.target.value;
-                      mutateActivePage((p) => ({
-                        ...p,
-                        shapes: p.shapes.map((s) =>
-                          s.id === singleSelectedShape.id ? { ...s, meta: { ...s.meta, ip_address } } : s
-                        ),
-                      }));
-                    }}
-                  />
+              {sidebarTab === "layers" && (
+                <div className="sidebar-body">
+                  <button
+                    className="btn"
+                    onClick={() =>
+                      mutateDoc((prev) => {
+                        const id = prev.next_id;
+                        const idx = Math.min(prev.active_page_index, prev.pages.length - 1);
+                        const pages = prev.pages.map((p, i) =>
+                          i === idx
+                            ? {
+                                ...p,
+                                layers: [
+                                  ...p.layers,
+                                  { id, name: `Layer ${p.layers.length + 1}`, visible: true, locked: false },
+                                ],
+                              }
+                            : p
+                        );
+                        return { ...prev, pages, next_id: id + 1 };
+                      })
+                    }
+                  >
+                    + {lang === "fa" ? "افزودن لایه" : "Add Layer"}
+                  </button>
+                  {activePage.layers.map((layer) => (
+                    <div
+                      key={layer.id}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        background: "var(--panel-alt)",
+                        padding: "6px 8px",
+                        borderRadius: 6,
+                        border: "1px solid var(--border)",
+                      }}
+                    >
+                      <span>{layer.name}</span>
+                      <div style={{ display: "flex", gap: 4 }}>
+                        <button
+                          className="btn"
+                          onClick={() =>
+                            mutateActivePage((p) => ({
+                              ...p,
+                              layers: p.layers.map((l) => (l.id === layer.id ? { ...l, visible: !l.visible } : l)),
+                            }))
+                          }
+                        >
+                          {layer.visible ? "👁" : "✕"}
+                        </button>
+                        <button
+                          className="btn"
+                          onClick={() =>
+                            mutateActivePage((p) => ({
+                              ...p,
+                              layers: p.layers.map((l) => (l.id === layer.id ? { ...l, locked: !l.locked } : l)),
+                            }))
+                          }
+                        >
+                          {layer.locked ? "🔒" : "🔓"}
+                        </button>
+                        {activePage.layers.length > 1 && (
+                          <button
+                            className="btn danger"
+                            onClick={() =>
+                              mutateActivePage((p) => ({
+                                ...p,
+                                layers: p.layers.filter((l) => l.id !== layer.id),
+                              }))
+                            }
+                          >
+                            🗑
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
                 </div>
-                <div className="prop-row">
-                  <span>MAC</span>
-                  <input
-                    className="input ltr"
-                    value={singleSelectedShape.meta.mac_address}
-                    onChange={(e) => {
-                      const mac_address = e.target.value;
-                      mutateActivePage((p) => ({
-                        ...p,
-                        shapes: p.shapes.map((s) =>
-                          s.id === singleSelectedShape.id ? { ...s, meta: { ...s.meta, mac_address } } : s
-                        ),
-                      }));
-                    }}
-                  />
+              )}
+
+              {sidebarTab === "templates" && (
+                <div className="sidebar-body">
+                  {templates.map((t) => (
+                    <button
+                      key={t.id}
+                      className="stencil-card"
+                      style={{ textAlign: "start", padding: 10 }}
+                      onClick={() => void handleLoadTemplate(t.id)}
+                    >
+                      <strong>{lang === "fa" ? t.name_fa : t.name_en}</strong>
+                      <span style={{ color: "var(--muted)", fontSize: 11 }}>{t.description}</span>
+                    </button>
+                  ))}
                 </div>
-                <div className="prop-row">
-                  <span>Model</span>
-                  <input
-                    className="input ltr"
-                    value={singleSelectedShape.meta.model}
-                    onChange={(e) => {
-                      const model = e.target.value;
-                      mutateActivePage((p) => ({
-                        ...p,
-                        shapes: p.shapes.map((s) =>
-                          s.id === singleSelectedShape.id ? { ...s, meta: { ...s.meta, model } } : s
-                        ),
-                      }));
-                    }}
-                  />
+              )}
+            </aside>
+
+            {/* Center Canvas */}
+            <main className="canvas-wrap">
+              {doc.grid.show_rulers && (
+                <>
+                  <div className="ruler-top" />
+                  <div className="ruler-left" />
+                </>
+              )}
+
+              <svg
+                ref={svgRef}
+                width="100%"
+                height="100%"
+                style={{
+                  cursor:
+                    tool === "pan" || spacePressed
+                      ? "grab"
+                      : tool === "connect"
+                      ? "crosshair"
+                      : tool !== "select"
+                      ? "copy"
+                      : "default",
+                }}
+                onWheel={handleWheel}
+                onPointerDown={handleCanvasPointerDown}
+                onPointerMove={handleCanvasPointerMove}
+                onPointerUp={handleCanvasPointerUp}
+              >
+                <defs>
+                  <pattern
+                    id="nodera-grid"
+                    width={gridStepPx}
+                    height={gridStepPx}
+                    x={gridOffsetX}
+                    y={gridOffsetY}
+                    patternUnits="userSpaceOnUse"
+                  >
+                    <circle
+                      cx={1}
+                      cy={1}
+                      r={1}
+                      fill={themeMode === "dark" ? "rgba(148,163,184,0.22)" : "rgba(15,23,42,0.18)"}
+                    />
+                  </pattern>
+                </defs>
+
+                {doc.grid.visible && <rect width="100%" height="100%" fill="url(#nodera-grid)" />}
+
+                <g transform={`translate(${activePage.camera.pan_x} ${activePage.camera.pan_y}) scale(${activePage.camera.zoom})`}>
+                  {guideLines.x !== undefined && (
+                    <line x1={guideLines.x} y1={-4000} x2={guideLines.x} y2={4000} stroke="#00E5E5" strokeDasharray="4 4" strokeWidth={1} />
+                  )}
+                  {guideLines.y !== undefined && (
+                    <line x1={-4000} y1={guideLines.y} x2={4000} y2={guideLines.y} stroke="#00E5E5" strokeDasharray="4 4" strokeWidth={1} />
+                  )}
+
+                  {activePage.shapes.map((s) => {
+                    if (!s.fov?.enabled) return null;
+                    const layer = activePage.layers.find((l) => l.id === s.layer_id);
+                    if (layer && !layer.visible) return null;
+                    const cx = s.rect.x + s.rect.w * 0.5;
+                    const cy = s.rect.y + s.rect.h * 0.5;
+                    const r = Math.max(24, Math.min(500, s.fov.range_meters * 12));
+                    const half = ((s.fov.angle_deg * 0.5) * Math.PI) / 180;
+                    const hd = (s.fov.heading_deg * Math.PI) / 180;
+                    const x0 = cx + Math.cos(hd - half) * r;
+                    const y0 = cy + Math.sin(hd - half) * r;
+                    const x1 = cx + Math.cos(hd + half) * r;
+                    const y1 = cy + Math.sin(hd + half) * r;
+                    const large = s.fov.angle_deg > 180 ? 1 : 0;
+                    return (
+                      <path
+                        key={`fov-${s.id}`}
+                        d={`M ${cx} ${cy} L ${x0} ${y0} A ${r} ${r} 0 ${large} 1 ${x1} ${y1} Z`}
+                        fill={`rgba(${s.fov.color_rgba[0]},${s.fov.color_rgba[1]},${s.fov.color_rgba[2]},${(
+                          s.fov.color_rgba[3] / 255
+                        ).toFixed(3)})`}
+                        stroke="#00E5E5"
+                        strokeWidth={1}
+                        pointerEvents="none"
+                      />
+                    );
+                  })}
+
+                  {activePage.connectors.map((conn) => {
+                    const pts = routeConnectorLocal(conn, activePage, stencilMap);
+                    if (pts.length < 2) return null;
+                    const pointsStr = pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+                    const mid = pts[Math.floor(pts.length / 2)];
+                    const isSel = selectedConnId === conn.id;
+                    const strokeCol = isSel ? "#00E5E5" : rgbaToHex(conn.color);
+                    const lbl = formatConnectorLabel(conn);
+                    return (
+                      <g
+                        key={`conn-${conn.id}`}
+                        style={{ cursor: "pointer" }}
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          setSelectedIds(new Set());
+                          setSelectedConnId(conn.id);
+                        }}
+                      >
+                        <polyline points={pointsStr} fill="none" stroke="transparent" strokeWidth={12} />
+                        <polyline
+                          points={pointsStr}
+                          fill="none"
+                          stroke={strokeCol}
+                          strokeWidth={isSel ? conn.width + 1.4 : conn.width}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeDasharray={conn.media === "Wireless" || conn.media === "Vpn" ? "6 4" : undefined}
+                        />
+                        {lbl && (
+                          <text
+                            x={mid.x}
+                            y={mid.y - 8}
+                            textAnchor="middle"
+                            fill={themeMode === "dark" ? "#CBD5E1" : "#334155"}
+                            fontSize={11}
+                            fontFamily="Vazirmatn, Exo 2, sans-serif"
+                          >
+                            {formatDisplayDigits(lbl, persianDigits)}
+                          </text>
+                        )}
+                      </g>
+                    );
+                  })}
+
+                  {activePage.shapes.map((shape) => {
+                    const layer = activePage.layers.find((l) => l.id === shape.layer_id);
+                    if (layer && !layer.visible) return null;
+                    const isSel = selectedIds.has(shape.id);
+                    const st = shape.stencil_id ? stencilMap.get(shape.stencil_id) : undefined;
+                    const rackSum = isRackCabinet(shape) ? summarizeRackLocal(shape, activePage.shapes) : null;
+
+                    return (
+                      <g key={shape.id} onPointerDown={(e) => handleShapePointerDown(e, shape)}>
+                        <StencilRenderer
+                          shape={shape}
+                          stencil={st}
+                          zoom={activePage.camera.zoom}
+                          isDark={themeMode === "dark"}
+                          isSelected={isSel}
+                          connectMode={tool === "connect"}
+                          hoveredPortId={hoveredPort?.shapeId === shape.id ? hoveredPort.portId : null}
+                          pendingFromPortId={pendingConnect?.shapeId === shape.id ? pendingConnect.portId : null}
+                          rackSummary={rackSum}
+                          persianDigits={persianDigits}
+                          onPortHover={(sid, port) => setHoveredPort(port ? { shapeId: sid, portId: port.id } : null)}
+                          onPortPointerDown={(_e, s, port: PortDef) => completeConnection(s.id, port.id)}
+                        />
+                      </g>
+                    );
+                  })}
+
+                  {singleSelectedShape && (
+                    <g>
+                      {(
+                        [
+                          ["nw", singleSelectedShape.rect.x, singleSelectedShape.rect.y],
+                          ["n", singleSelectedShape.rect.x + singleSelectedShape.rect.w * 0.5, singleSelectedShape.rect.y],
+                          ["ne", singleSelectedShape.rect.x + singleSelectedShape.rect.w, singleSelectedShape.rect.y],
+                          ["e", singleSelectedShape.rect.x + singleSelectedShape.rect.w, singleSelectedShape.rect.y + singleSelectedShape.rect.h * 0.5],
+                          ["se", singleSelectedShape.rect.x + singleSelectedShape.rect.w, singleSelectedShape.rect.y + singleSelectedShape.rect.h],
+                          ["s", singleSelectedShape.rect.x + singleSelectedShape.rect.w * 0.5, singleSelectedShape.rect.y + singleSelectedShape.rect.h],
+                          ["sw", singleSelectedShape.rect.x, singleSelectedShape.rect.y + singleSelectedShape.rect.h],
+                          ["w", singleSelectedShape.rect.x, singleSelectedShape.rect.y + singleSelectedShape.rect.h * 0.5],
+                        ] as [ResizeHandle, number, number][]
+                      ).map(([hName, hx, hy]) => (
+                        <rect
+                          key={hName}
+                          x={hx - 4}
+                          y={hy - 4}
+                          width={8}
+                          height={8}
+                          rx={2}
+                          fill="#00E5E5"
+                          stroke="#050609"
+                          strokeWidth={1}
+                          style={{ cursor: `${hName}-resize` }}
+                          onPointerDown={(e) => handleResizePointerDown(e, singleSelectedShape, hName)}
+                        />
+                      ))}
+                      <line
+                        x1={singleSelectedShape.rect.x + singleSelectedShape.rect.w * 0.5}
+                        y1={singleSelectedShape.rect.y}
+                        x2={singleSelectedShape.rect.x + singleSelectedShape.rect.w * 0.5}
+                        y2={singleSelectedShape.rect.y - 20}
+                        stroke="#8B5CF6"
+                        strokeWidth={1.2}
+                      />
+                      <circle
+                        cx={singleSelectedShape.rect.x + singleSelectedShape.rect.w * 0.5}
+                        cy={singleSelectedShape.rect.y - 22}
+                        r={5}
+                        fill="#8B5CF6"
+                        stroke="#F4F7FB"
+                        strokeWidth={1}
+                        style={{ cursor: "grab" }}
+                        onPointerDown={(e) => handleRotatePointerDown(e, singleSelectedShape)}
+                      />
+                    </g>
+                  )}
+
+                  {rubberBand && (
+                    <rect
+                      x={rubberBand.x}
+                      y={rubberBand.y}
+                      width={rubberBand.w}
+                      height={rubberBand.h}
+                      fill="rgba(0,229,229,0.1)"
+                      stroke="#00E5E5"
+                      strokeDasharray="4 3"
+                      strokeWidth={1}
+                    />
+                  )}
+                </g>
+              </svg>
+            </main>
+
+            {/* Right Inspector */}
+            <aside className="inspector">
+              {selectedConnector ? (
+                <div className="prop-section">
+                  <div className="prop-title">{lang === "fa" ? "ویژگی‌های کانکتور" : "Connector Properties"}</div>
+                  <div className="prop-row">
+                    <span>Kind</span>
+                    <select
+                      className="select"
+                      value={selectedConnector.kind}
+                      onChange={(e) => {
+                        const kind = e.target.value as ConnectorKind;
+                        mutateActivePage((p) => ({
+                          ...p,
+                          connectors: p.connectors.map((c) => (c.id === selectedConnector.id ? { ...c, kind } : c)),
+                        }));
+                      }}
+                    >
+                      <option value="Orthogonal">Orthogonal</option>
+                      <option value="Straight">Straight</option>
+                      <option value="Curved">Curved</option>
+                    </select>
+                  </div>
+                  <div className="prop-row">
+                    <span>Media</span>
+                    <select
+                      className="select"
+                      value={selectedConnector.media}
+                      onChange={(e) => {
+                        const media = e.target.value as LinkMedia;
+                        const { color } = mediaStyle(media);
+                        mutateActivePage((p) => ({
+                          ...p,
+                          connectors: p.connectors.map((c) =>
+                            c.id === selectedConnector.id ? { ...c, media, color } : c
+                          ),
+                        }));
+                      }}
+                    >
+                      <option value="Utp">UTP</option>
+                      <option value="Fiber">Fiber</option>
+                      <option value="Wireless">Wireless</option>
+                      <option value="Vpn">VPN</option>
+                      <option value="Serial">Serial</option>
+                      <option value="Power">Power</option>
+                    </select>
+                  </div>
+                  <div className="prop-row">
+                    <span>Label</span>
+                    <input
+                      className="input"
+                      value={selectedConnector.label}
+                      onChange={(e) => {
+                        const label = e.target.value;
+                        mutateActivePage((p) => ({
+                          ...p,
+                          connectors: p.connectors.map((c) => (c.id === selectedConnector.id ? { ...c, label } : c)),
+                        }));
+                      }}
+                    />
+                  </div>
+                  <div className="prop-row">
+                    <span>Speed</span>
+                    <input
+                      className="input ltr"
+                      value={selectedConnector.speed_label}
+                      onChange={(e) => {
+                        const speed_label = e.target.value;
+                        mutateActivePage((p) => ({
+                          ...p,
+                          connectors: p.connectors.map((c) =>
+                            c.id === selectedConnector.id ? { ...c, speed_label } : c
+                          ),
+                        }));
+                      }}
+                    />
+                  </div>
+                  <div className="prop-row">
+                    <span>VLAN</span>
+                    <input
+                      className="input ltr"
+                      value={selectedConnector.vlan}
+                      onChange={(e) => {
+                        const vlan = e.target.value;
+                        mutateActivePage((p) => ({
+                          ...p,
+                          connectors: p.connectors.map((c) => (c.id === selectedConnector.id ? { ...c, vlan } : c)),
+                        }));
+                      }}
+                    />
+                  </div>
+                  <div className="prop-row">
+                    <span>Length (m)</span>
+                    <input
+                      className="input ltr"
+                      type="number"
+                      value={selectedConnector.length_meters ?? ""}
+                      onChange={(e) => {
+                        const val = e.target.value ? Number(e.target.value) : null;
+                        mutateActivePage((p) => ({
+                          ...p,
+                          connectors: p.connectors.map((c) =>
+                            c.id === selectedConnector.id ? { ...c, length_meters: val } : c
+                          ),
+                        }));
+                      }}
+                    />
+                  </div>
+                  <div className="prop-row">
+                    <span>Color</span>
+                    <input
+                      type="color"
+                      value={rgbaToHex(selectedConnector.color)}
+                      onChange={(e) => {
+                        const color = hexToRgba(e.target.value);
+                        mutateActivePage((p) => ({
+                          ...p,
+                          connectors: p.connectors.map((c) => (c.id === selectedConnector.id ? { ...c, color } : c)),
+                        }));
+                      }}
+                    />
+                  </div>
+                  <div className="prop-row">
+                    <span>Width</span>
+                    <input
+                      className="input ltr"
+                      type="number"
+                      min={1}
+                      max={10}
+                      step={0.5}
+                      value={selectedConnector.width}
+                      onChange={(e) => {
+                        const width = Math.max(1, Number(e.target.value) || 2);
+                        mutateActivePage((p) => ({
+                          ...p,
+                          connectors: p.connectors.map((c) => (c.id === selectedConnector.id ? { ...c, width } : c)),
+                        }));
+                      }}
+                    />
+                  </div>
+                  <button className="btn danger" onClick={handleDeleteSelection}>
+                    {lang === "fa" ? "حذف کانکتور" : "Delete Connector"}
+                  </button>
                 </div>
-                <div className="prop-row">
-                  <span>VLAN</span>
-                  <input
-                    className="input ltr"
-                    value={singleSelectedShape.meta.vlan}
-                    onChange={(e) => {
-                      const vlan = e.target.value;
-                      mutateActivePage((p) => ({
-                        ...p,
-                        shapes: p.shapes.map((s) =>
-                          s.id === singleSelectedShape.id ? { ...s, meta: { ...s.meta, vlan } } : s
-                        ),
-                      }));
-                    }}
-                  />
+              ) : singleSelectedShape ? (
+                <>
+                  <div className="prop-section">
+                    <div className="prop-title">{lang === "fa" ? "ویژگی‌های شکل" : "Shape Properties"}</div>
+                    <div className="prop-row">
+                      <span>{lang === "fa" ? "متن" : "Text"}</span>
+                      <input
+                        className="input"
+                        value={singleSelectedShape.text}
+                        onChange={(e) => {
+                          const text = e.target.value;
+                          mutateActivePage((p) => ({
+                            ...p,
+                            shapes: p.shapes.map((s) =>
+                              s.id === singleSelectedShape.id
+                                ? { ...s, text, meta: { ...s.meta, display_name: text } }
+                                : s
+                            ),
+                          }));
+                        }}
+                      />
+                    </div>
+                    <div className="prop-row">
+                      <span>{lang === "fa" ? "رنگ خط" : "Stroke"}</span>
+                      <input
+                        type="color"
+                        value={rgbaToHex(singleSelectedShape.style.stroke)}
+                        onChange={(e) => {
+                          const stroke = hexToRgba(e.target.value);
+                          mutateActivePage((p) => ({
+                            ...p,
+                            shapes: p.shapes.map((s) =>
+                              s.id === singleSelectedShape.id ? { ...s, style: { ...s.style, stroke } } : s
+                            ),
+                          }));
+                        }}
+                      />
+                    </div>
+                    <div className="prop-row">
+                      <span>{lang === "fa" ? "چرخش °" : "Rotate °"}</span>
+                      <input
+                        className="input ltr"
+                        type="number"
+                        value={Math.round(singleSelectedShape.rotation_deg)}
+                        onChange={(e) => {
+                          const deg = Number(e.target.value) || 0;
+                          mutateActivePage((p) => ({
+                            ...p,
+                            shapes: p.shapes.map((s) =>
+                              s.id === singleSelectedShape.id ? { ...s, rotation_deg: deg } : s
+                            ),
+                          }));
+                        }}
+                      />
+                    </div>
+                    <div className="prop-row">
+                      <span>{lang === "fa" ? "لایه" : "Layer"}</span>
+                      <select
+                        className="select"
+                        value={singleSelectedShape.layer_id}
+                        onChange={(e) => {
+                          const layer_id = Number(e.target.value);
+                          mutateActivePage((p) => ({
+                            ...p,
+                            shapes: p.shapes.map((s) =>
+                              s.id === singleSelectedShape.id ? { ...s, layer_id } : s
+                            ),
+                          }));
+                        }}
+                      >
+                        {activePage.layers.map((l) => (
+                          <option key={l.id} value={l.id}>
+                            {l.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="prop-section">
+                    <div className="prop-title">{lang === "fa" ? "اطلاعات فنی (BOM)" : "Equipment Metadata"}</div>
+                    <div className="prop-row">
+                      <span>IP</span>
+                      <input
+                        className="input ltr"
+                        value={singleSelectedShape.meta.ip_address}
+                        onChange={(e) => {
+                          const ip_address = e.target.value;
+                          mutateActivePage((p) => ({
+                            ...p,
+                            shapes: p.shapes.map((s) =>
+                              s.id === singleSelectedShape.id ? { ...s, meta: { ...s.meta, ip_address } } : s
+                            ),
+                          }));
+                        }}
+                      />
+                    </div>
+                    <div className="prop-row">
+                      <span>MAC</span>
+                      <input
+                        className="input ltr"
+                        value={singleSelectedShape.meta.mac_address}
+                        onChange={(e) => {
+                          const mac_address = e.target.value;
+                          mutateActivePage((p) => ({
+                            ...p,
+                            shapes: p.shapes.map((s) =>
+                              s.id === singleSelectedShape.id ? { ...s, meta: { ...s.meta, mac_address } } : s
+                            ),
+                          }));
+                        }}
+                      />
+                    </div>
+                    <div className="prop-row">
+                      <span>Model</span>
+                      <input
+                        className="input ltr"
+                        value={singleSelectedShape.meta.model}
+                        onChange={(e) => {
+                          const model = e.target.value;
+                          mutateActivePage((p) => ({
+                            ...p,
+                            shapes: p.shapes.map((s) =>
+                              s.id === singleSelectedShape.id ? { ...s, meta: { ...s.meta, model } } : s
+                            ),
+                          }));
+                        }}
+                      />
+                    </div>
+                    <div className="prop-row">
+                      <span>VLAN</span>
+                      <input
+                        className="input ltr"
+                        value={singleSelectedShape.meta.vlan}
+                        onChange={(e) => {
+                          const vlan = e.target.value;
+                          mutateActivePage((p) => ({
+                            ...p,
+                            shapes: p.shapes.map((s) =>
+                              s.id === singleSelectedShape.id ? { ...s, meta: { ...s.meta, vlan } } : s
+                            ),
+                          }));
+                        }}
+                      />
+                    </div>
+                    <div className="prop-row">
+                      <span>Watts</span>
+                      <input
+                        className="input ltr"
+                        type="number"
+                        value={singleSelectedShape.meta.power_watts ?? ""}
+                        onChange={(e) => {
+                          const power_watts = e.target.value ? Number(e.target.value) : null;
+                          mutateActivePage((p) => ({
+                            ...p,
+                            shapes: p.shapes.map((s) =>
+                              s.id === singleSelectedShape.id ? { ...s, meta: { ...s.meta, power_watts } } : s
+                            ),
+                          }));
+                        }}
+                      />
+                    </div>
+                    <button className="btn danger" onClick={handleDeleteSelection}>
+                      {lang === "fa" ? "حذف شکل" : "Delete Shape"}
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <div className="prop-section">
+                  <div className="prop-title">{lang === "fa" ? "سند" : "Document"}</div>
+                  <div className="prop-row">
+                    <span>{lang === "fa" ? "عنوان" : "Title"}</span>
+                    <input
+                      className="input"
+                      value={doc.title}
+                      onChange={(e) => mutateDoc((p) => ({ ...p, title: e.target.value }))}
+                    />
+                  </div>
+                  <div style={{ color: "var(--muted)", fontSize: 11 }}>
+                    {formatDisplayDigits(
+                      `${activePage.shapes.length} shapes • ${activePage.connectors.length} links • ${stencils.length} stencils`,
+                      persianDigits
+                    )}
+                  </div>
                 </div>
-                <div className="prop-row">
-                  <span>Watts</span>
-                  <input
-                    className="input ltr"
-                    type="number"
-                    value={singleSelectedShape.meta.power_watts ?? ""}
-                    onChange={(e) => {
-                      const power_watts = e.target.value ? Number(e.target.value) : null;
-                      mutateActivePage((p) => ({
-                        ...p,
-                        shapes: p.shapes.map((s) =>
-                          s.id === singleSelectedShape.id ? { ...s, meta: { ...s.meta, power_watts } } : s
-                        ),
-                      }));
-                    }}
-                  />
+              )}
+            </aside>
+          </div>
+
+          {/* Statusbar */}
+          <footer className="statusbar">
+            <div className="page-tabs">
+              {doc.pages.map((p, i) => (
+                <div
+                  key={p.id}
+                  className={`page-tab ${i === doc.active_page_index ? "active" : ""}`}
+                  onClick={() => {
+                    mutateDoc((prev) => ({ ...prev, active_page_index: i }), false);
+                    setSelectedIds(new Set());
+                    setSelectedConnId(null);
+                  }}
+                  onDoubleClick={() => renamePage(i)}
+                >
+                  <span>{p.name}</span>
+                  {i > 0 && (
+                    <span title="Move Left" onClick={(e) => { e.stopPropagation(); movePage(i, -1); }}>
+                      ‹
+                    </span>
+                  )}
+                  {i < doc.pages.length - 1 && (
+                    <span title="Move Right" onClick={(e) => { e.stopPropagation(); movePage(i, 1); }}>
+                      ›
+                    </span>
+                  )}
+                  {doc.pages.length > 1 && (
+                    <span title="Delete Page" onClick={(e) => { e.stopPropagation(); deletePage(i); }}>
+                      ×
+                    </span>
+                  )}
                 </div>
-                <button className="btn danger" onClick={handleDeleteSelection}>
-                  {lang === "fa" ? "حذف شکل" : "Delete Shape"}
-                </button>
-              </div>
-            </>
-          ) : (
-            <div className="prop-section">
-              <div className="prop-title">{lang === "fa" ? "سند" : "Document"}</div>
-              <div className="prop-row">
-                <span>{lang === "fa" ? "عنوان" : "Title"}</span>
-                <input
-                  className="input"
-                  value={doc.title}
-                  onChange={(e) => mutateDoc((p) => ({ ...p, title: e.target.value }))}
-                />
-              </div>
-              <div style={{ color: "var(--muted)", fontSize: 11 }}>
-                {formatDisplayDigits(
-                  `${activePage.shapes.length} shapes • ${activePage.connectors.length} links • ${stencils.length} stencils`,
-                  persianDigits
-                )}
-              </div>
+              ))}
+              <button className="page-tab" onClick={addPage}>
+                +
+              </button>
             </div>
-          )}
-        </aside>
-      </div>
 
-      {/* Statusbar + Page Management */}
-      <footer className="statusbar">
-        <div className="page-tabs">
-          {doc.pages.map((p, i) => (
-            <div
-              key={p.id}
-              className={`page-tab ${i === doc.active_page_index ? "active" : ""}`}
-              onClick={() => {
-                mutateDoc((prev) => ({ ...prev, active_page_index: i }), false);
-                setSelectedIds(new Set());
-                setSelectedConnId(null);
-              }}
-              onDoubleClick={() => renamePage(i)}
-            >
-              <span>{p.name}</span>
-              {i > 0 && (
-                <span
-                  title="Move Left"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    movePage(i, -1);
-                  }}
-                >
-                  ‹
-                </span>
-              )}
-              {i < doc.pages.length - 1 && (
-                <span
-                  title="Move Right"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    movePage(i, 1);
-                  }}
-                >
-                  ›
-                </span>
-              )}
-              {doc.pages.length > 1 && (
-                <span
-                  title="Delete Page"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    deletePage(i);
-                  }}
-                >
-                  ×
-                </span>
-              )}
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <button
+                className="btn"
+                onClick={() =>
+                  mutateActivePage(
+                    (p) => ({ ...p, camera: { ...p.camera, zoom: clampZoom(p.camera.zoom / 1.2) } }),
+                    false
+                  )
+                }
+              >
+                −
+              </button>
+              <span style={{ minWidth: 48, textAlign: "center" }}>
+                {formatDisplayDigits(`${Math.round(activePage.camera.zoom * 100)}%`, persianDigits)}
+              </span>
+              <button
+                className="btn"
+                onClick={() =>
+                  mutateActivePage(
+                    (p) => ({ ...p, camera: { ...p.camera, zoom: clampZoom(p.camera.zoom * 1.2) } }),
+                    false
+                  )
+                }
+              >
+                +
+              </button>
             </div>
-          ))}
-          <button className="page-tab" onClick={addPage}>
-            +
-          </button>
-        </div>
+          </footer>
+        </>
+      )}
 
-        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          <button
-            className="btn"
-            onClick={() =>
-              mutateActivePage(
-                (p) => ({ ...p, camera: { ...p.camera, zoom: clampZoom(p.camera.zoom / 1.2) } }),
-                false
-              )
-            }
-          >
-            −
-          </button>
-          <span style={{ minWidth: 48, textAlign: "center" }}>
-            {formatDisplayDigits(`${Math.round(activePage.camera.zoom * 100)}%`, persianDigits)}
-          </span>
-          <button
-            className="btn"
-            onClick={() =>
-              mutateActivePage(
-                (p) => ({ ...p, camera: { ...p.camera, zoom: clampZoom(p.camera.zoom * 1.2) } }),
-                false
-              )
-            }
-          >
-            +
-          </button>
+      {/* 3-Button Unsaved Changes Exit Modal (Save & Exit / Don't Save / Cancel) */}
+      {showExitModal && (
+        <div className="modal-backdrop" onClick={() => setShowExitModal(false)}>
+          <div className="modal-card" style={{ maxWidth: 430 }} onClick={(e) => e.stopPropagation()}>
+            <strong style={{ fontSize: 15 }}>
+              {lang === "fa" ? "تغییرات ذخیره نشده‌اند" : "Unsaved Changes"}
+            </strong>
+            <p style={{ color: "var(--muted)", lineHeight: 1.7 }}>
+              {lang === "fa"
+                ? `سند «${doc.title}» تغییر کرده و ذخیره نشده است. قبل از خروج چه کاری انجام شود؟`
+                : `"${doc.title}" has unsaved changes. What would you like to do before exiting?`}
+            </p>
+            <div className="exit-actions">
+              <button className="btn" onClick={() => setShowExitModal(false)}>
+                {lang === "fa" ? "انصراف" : "Cancel"}
+              </button>
+              <button className="btn danger" onClick={forceCloseApp}>
+                {lang === "fa" ? "خروج بدون ذخیره" : "Don't Save"}
+              </button>
+              <button className="btn active" onClick={() => void handleSaveAndExit()}>
+                {lang === "fa" ? "ذخیره و خروج" : "Save & Exit"}
+              </button>
+            </div>
+          </div>
         </div>
-      </footer>
+      )}
 
       {/* BOM Modal */}
       {bomRows && (
@@ -2491,67 +2809,122 @@ export default function App() {
         </div>
       )}
 
-      {/* Updater Modal */}
-      {updateModal && (
-        <div className="modal-backdrop" onClick={() => setUpdateModal(null)}>
-          <div className="modal-card" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <strong>{lang === "fa" ? "به‌روزرسانی Nodera" : "Nodera Updates"}</strong>
-              <button className="btn" onClick={() => setUpdateModal(null)}>
-                ✕
-              </button>
-            </div>
-            {updateModal.checking && <p>{lang === "fa" ? "در حال بررسی..." : "Checking for updates..."}</p>}
-            {updateModal.error && (
-              <div className="error-banner" style={{ borderRadius: 6 }}>
-                {updateModal.error}
+      {/* Nexora-Style Update Window */}
+      {updateState.open && (
+        <div
+          className="modal-backdrop"
+          onClick={() => !updateState.installing && setUpdateState((p) => ({ ...p, open: false }))}
+        >
+          <div className="modal-card update-window" onClick={(e) => e.stopPropagation()}>
+            <div className="update-hero">
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <img src={logoImg} alt="Nodera" style={{ width: 32, height: 32 }} />
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 14 }}>
+                    {lang === "fa" ? "به‌روزرسانی Nodera" : "Nodera Update"}
+                  </div>
+                  <div style={{ fontSize: 11, color: "var(--muted)" }}>Think. Connect. Visualize.</div>
+                </div>
               </div>
-            )}
-            {updateModal.info && !updateModal.error && (
-              <>
-                <p>
-                  {lang === "fa" ? "نسخه فعلی:" : "Current version:"} <strong>v{updateModal.info.current_version}</strong>
+              {!updateState.installing && (
+                <button className="win-btn" onClick={() => setUpdateState((p) => ({ ...p, open: false }))}>
+                  ✕
+                </button>
+              )}
+            </div>
+
+            <div className="update-body">
+              {updateState.checking && (
+                <p style={{ color: "var(--muted)" }}>
+                  {lang === "fa" ? "در حال بررسی نسخه‌های جدید..." : "Checking for new releases..."}
                 </p>
-                {updateModal.info.update_available ? (
-                  <>
-                    <p>
-                      {lang === "fa" ? "نسخه جدید موجود است:" : "New version available:"}{" "}
-                      <strong>v{updateModal.info.available_version}</strong>
-                    </p>
-                    {updateModal.info.notes && (
-                      <pre style={{ whiteSpace: "pre-wrap", fontSize: 11, color: "var(--muted)" }}>
-                        {updateModal.info.notes}
-                      </pre>
+              )}
+
+              {updateState.error && (
+                <div className="error-banner" style={{ borderRadius: 8 }}>
+                  {updateState.error}
+                </div>
+              )}
+
+              {updateState.info && !updateState.checking && (
+                <>
+                  <div className="version-pill">
+                    <span>v{updateState.info.current_version}</span>
+                    {updateState.info.update_available && updateState.info.available_version && (
+                      <>
+                        <span>→</span>
+                        <span style={{ color: "var(--cyan)" }}>v{updateState.info.available_version}</span>
+                      </>
                     )}
-                    {updateModal.installed ? (
+                  </div>
+
+                  {updateState.info.update_available ? (
+                    <>
+                      {updateState.info.notes && (
+                        <div
+                          style={{
+                            maxHeight: 160,
+                            overflowY: "auto",
+                            background: "var(--panel-alt)",
+                            border: "1px solid var(--border)",
+                            borderRadius: 8,
+                            padding: 10,
+                            fontSize: 12,
+                            whiteSpace: "pre-wrap",
+                            color: "var(--muted)",
+                          }}
+                        >
+                          {updateState.info.notes}
+                        </div>
+                      )}
+
+                      {updateState.installing && (
+                        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12 }}>
+                            <span>{lang === "fa" ? "در حال دانلود و نصب..." : "Downloading & installing..."}</span>
+                            <span>{formatDisplayDigits(`${updateState.progressPct}%`, persianDigits)}</span>
+                          </div>
+                          <div className="progress-track">
+                            <div className="progress-fill" style={{ width: `${updateState.progressPct}%` }} />
+                          </div>
+                        </div>
+                      )}
+
+                      {updateState.installed ? (
+                        <div className="exit-actions">
+                          <button className="btn active" onClick={() => void handleRestartNow()}>
+                            {lang === "fa" ? "راه‌اندازی مجدد اکنون" : "Restart Now"}
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="exit-actions">
+                          <button
+                            className="btn"
+                            disabled={updateState.installing}
+                            onClick={() => setUpdateState((p) => ({ ...p, open: false }))}
+                          >
+                            {lang === "fa" ? "بعداً" : "Later"}
+                          </button>
+                          <button
+                            className="btn active"
+                            disabled={updateState.installing}
+                            onClick={() => void handleInstallUpdate()}
+                          >
+                            {lang === "fa" ? "دانلود و نصب" : "Download & Install"}
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    !updateState.error && (
                       <p style={{ color: "var(--success)" }}>
-                        {lang === "fa"
-                          ? "به‌روزرسانی نصب شد. برای اعمال نسخه جدید، برنامه را ببندید و دوباره باز کنید."
-                          : "Update installed. Please restart Nodera to launch the new version."}
+                        {lang === "fa" ? "شما آخرین نسخه Nodera را دارید." : "You are up to date with the latest Nodera release."}
                       </p>
-                    ) : (
-                      <button
-                        className="btn active"
-                        disabled={updateModal.installing}
-                        onClick={() => void handleInstallUpdate()}
-                      >
-                        {updateModal.installing
-                          ? lang === "fa"
-                            ? "در حال دانلود و نصب..."
-                            : "Downloading & installing..."
-                          : lang === "fa"
-                          ? "دانلود و نصب به‌روزرسانی"
-                          : "Download & Install Update"}
-                      </button>
-                    )}
-                  </>
-                ) : (
-                  <p style={{ color: "var(--success)" }}>
-                    {lang === "fa" ? "شما آخرین نسخه Nodera را دارید." : "You are on the latest version of Nodera."}
-                  </p>
-                )}
-              </>
-            )}
+                    )
+                  )}
+                </>
+              )}
+            </div>
           </div>
         </div>
       )}

@@ -197,6 +197,7 @@ export const StencilRenderer: React.FC<StencilRendererProps> = ({
   const lines = shape.text ? shape.text.split("\n").slice(0, 3) : [];
   const cx = x + w * 0.5;
   const cy = y + h * 0.5;
+  const isEquipment = shape.kind === "Stencil" || shape.stencil_id !== null;
 
   const renderBaseShape = () => {
     if (shape.kind === "Ellipse") {
@@ -252,6 +253,11 @@ export const StencilRenderer: React.FC<StencilRendererProps> = ({
     );
   };
 
+  // Equipment labels are rendered cleanly outside below the device so they never cover ports or LEDs
+  const estLabelW = Math.max(64, Math.min(260, (lines[0]?.length ?? 6) * 7.2 + 18));
+  const estLabelH = lines.length * (shape.style.font_size * 1.25) + 6;
+  const outsideLabelY = y + h + 14;
+
   return (
     <g transform={shape.rotation_deg ? `rotate(${shape.rotation_deg} ${cx} ${cy})` : undefined}>
       {renderBaseShape()}
@@ -286,10 +292,40 @@ export const StencilRenderer: React.FC<StencilRendererProps> = ({
         </g>
       )}
 
-      {lines.length > 0 && (
+      {lines.length > 0 && isEquipment && (
+        <g pointerEvents="none">
+          <rect
+            x={cx - estLabelW * 0.5}
+            y={y + h + 5}
+            width={estLabelW}
+            height={estLabelH}
+            rx={5}
+            fill={isDark ? "rgba(5, 6, 9, 0.82)" : "rgba(255, 255, 255, 0.92)"}
+            stroke={isSelected ? "rgba(0,229,229,0.65)" : isDark ? "rgba(148,163,184,0.22)" : "rgba(15,23,42,0.14)"}
+            strokeWidth={0.8}
+          />
+          <text
+            x={cx}
+            y={outsideLabelY + estLabelH * 0.35}
+            textAnchor="middle"
+            dominantBaseline="middle"
+            fill={textFill}
+            fontSize={Math.max(11, shape.style.font_size - 1)}
+            fontFamily="Vazirmatn, Exo 2, sans-serif"
+          >
+            {lines.map((line, i) => (
+              <tspan key={i} x={cx} dy={i === 0 ? 0 : "1.2em"}>
+                {line}
+              </tspan>
+            ))}
+          </text>
+        </g>
+      )}
+
+      {lines.length > 0 && !isEquipment && (
         <text
           x={cx}
-          y={rackSummary ? y + h - 10 : cy}
+          y={cy}
           textAnchor="middle"
           dominantBaseline="middle"
           fill={textFill}

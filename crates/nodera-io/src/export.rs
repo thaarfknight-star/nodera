@@ -364,7 +364,12 @@ pub fn export_svg(path: &Path, doc: &Document, opts: &ExportOptions) -> Result<(
         if !s.text.trim().is_empty() {
             let lines: Vec<&str> = s.text.lines().take(3).collect();
             let line_h = s.style.font_size * 1.25;
-            let start_y = cy - (lines.len().saturating_sub(1) as f32 * line_h) * 0.5;
+            let label_cy = if s.stencil_id.is_some() {
+                y + sh + 14.0
+            } else {
+                cy
+            };
+            let start_y = label_cy - (lines.len().saturating_sub(1) as f32 * line_h) * 0.5;
             for (idx, line) in lines.iter().enumerate() {
                 body.push_str(&format!(
                     "<text x=\"{cx:.1}\" y=\"{:.1}\" text-anchor=\"middle\" dominant-baseline=\"middle\" fill=\"{text_col}\" font-family=\"Vazirmatn, Exo 2, sans-serif\" font-size=\"{:.1}\">{}</text>\n",
@@ -725,7 +730,11 @@ pub fn export_png(path: &Path, doc: &Document, opts: &ExportOptions) -> Result<(
                 &font,
                 &s.text,
                 x + sw * 0.5,
-                y + sh * 0.5,
+                if s.stencil_id.is_some() {
+                    y + sh + 14.0
+                } else {
+                    y + sh * 0.5
+                },
                 s.style.font_size,
                 text_rgba,
             );
@@ -1009,7 +1018,11 @@ pub fn export_pdf(path: &Path, doc: &Document, opts: &ExportOptions) -> Result<(
                 &font,
                 &s.text,
                 x + s.rect.w * 0.5,
-                y_pdf + s.rect.h * 0.5,
+                if s.stencil_id.is_some() {
+                    y_pdf - 14.0
+                } else {
+                    y_pdf + s.rect.h * 0.5
+                },
                 s.style.font_size,
                 text_rgba,
             );

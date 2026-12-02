@@ -34,15 +34,18 @@ export interface Rect {
   h: number;
 }
 
+/** Matches `nodera_core::geometry::Camera` exactly for Rust IPC serialization. */
 export interface Camera {
-  pan: Point;
+  pan_x: number;
+  pan_y: number;
   zoom: number;
 }
 
+/** Matches `nodera_core::geometry::GridConfig` exactly for Rust IPC serialization. */
 export interface GridConfig {
   visible: boolean;
-  snap: boolean;
-  step: number;
+  snap_enabled: boolean;
+  spacing: number;
   show_rulers: boolean;
   show_guides: boolean;
 }

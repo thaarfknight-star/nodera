@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.2.0] - 2026-12-02
+
+### Bug Fixes & UX Overhaul
+- **Fixed Save / Export Serialization**: Aligned frontend `Camera` (`pan_x`, `pan_y`, `zoom`) and `GridConfig` (`snap_enabled`, `spacing`) with `nodera-core`, fixing `save_nodera_dialog`, `save_nodera_path`, VSDX, SVG/PNG/PDF, and BOM commands.
+- **2× High-DPI NSIS Installer Banners**: Upgraded `installer-sidebar.bmp` (`328×628`) and `installer-header.bmp` (`300×114`) with 4× supersampling from the 1024px `Exact_Logo_Pack` logo for razor-sharp rendering on 125%–200% Windows scaling.
+- **External Equipment Labels**: Moved stencil equipment names outside below each device (with readable theme-aware backdrop pills) on both canvas and SVG/PNG/PDF exports so labels never overlap ports or LEDs.
+- **3-Button Unsaved Exit Dialog**: Added a dedicated modal (`Save & Exit`, `Don't Save`, `Cancel`) hooked to both the titlebar close button and OS `onCloseRequested` (Alt+F4 / taskbar close).
+- **Dedicated Settings Page**: Removed the `View` menu and consolidated Appearance, Language, Canvas & Grid, Auto-Update Engine, and About/Copyright into a full Settings view.
+- **Persistent Settings & Light Mode Titlebar**: Saved language, Dark/Light theme, Gradient/Simple style, Persian display digits, and grid settings in `localStorage` across restarts, and fixed Light-mode titlebar & inspector contrast.
+- **Nexora-Style Update Window**: Added an animated update dialog with real-time `updater-progress` download bar, version diff pill, release notes, automatic silent startup check, and one-click `Restart Now`.
+
 ## [1.1.1] - 2026-12-01
 
 ### Signed Auto-Updates Ready

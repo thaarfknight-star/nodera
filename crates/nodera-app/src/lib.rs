@@ -17,7 +17,7 @@ use nodera_io::{
     import_vsdx, load_nodera, save_nodera, BomRow, ExportOptions,
 };
 use serde::Serialize;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use tauri_plugin_updater::UpdaterExt;
 
 const UPDATER_PLACEHOLDER_PREFIX: &str = "REPLACE_WITH_TAURI_SIGNER_PUBKEY";
@@ -372,11 +372,30 @@ async fn download_and_install_update(app: tauri::AppHandle) -> Result<bool, Stri
     let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
         return Ok(false);
     };
+    let app_for_prog = app.clone();
+    let mut downloaded: u64 = 0;
     update
-        .download_and_install(|_, _| {}, || {})
+        .download_and_install(
+            move |chunk_len, content_len| {
+                downloaded = downloaded.saturating_add(chunk_len as u64);
+                let _ = app_for_prog.emit(
+                    "updater-progress",
+                    serde_json::json!({
+                        "downloaded": downloaded,
+                        "total": content_len,
+                    }),
+                );
+            },
+            || {},
+        )
         .await
         .map_err(|e| e.to_string())?;
     Ok(true)
+}
+
+#[tauri::command]
+fn restart_app(app: tauri::AppHandle) {
+    app.restart();
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -432,6 +451,7 @@ pub fn run() {
             export_bom_dialog,
             check_updates,
             download_and_install_update,
+            restart_app,
         ])
         .run(tauri::generate_context!());
 
