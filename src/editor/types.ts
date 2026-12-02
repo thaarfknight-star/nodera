@@ -1,6 +1,32 @@
 export type ShapeKind = "Rectangle" | "RoundedRect" | "Ellipse" | "Diamond" | "Text" | "Stencil";
 export type ConnectorKind = "Straight" | "Orthogonal" | "Curved";
 export type LinkMedia = "Utp" | "Fiber" | "Serial" | "Wireless" | "Vpn" | "Power";
+export type CableType =
+  | "Auto"
+  | "Cat5e"
+  | "Cat6"
+  | "Cat6a"
+  | "Poe"
+  | "FiberSM"
+  | "FiberMM"
+  | "Coaxial"
+  | "Console"
+  | "Usb"
+  | "Power"
+  | "WirelessWifi"
+  | "WirelessPtP";
+
+export interface DetectedCableInfo {
+  cable_type: CableType;
+  media: LinkMedia;
+  color: [number, number, number, number];
+  dash_pattern: number[];
+  stroke_width: number;
+  badge_en: string;
+  badge_fa: string;
+  default_speed: string;
+  is_wireless: boolean;
+}
 export type PortDirection = "Top" | "Bottom" | "Left" | "Right" | "Any";
 export type PortKind =
   | "Rj45"
@@ -121,6 +147,8 @@ export interface Connector {
   id: number;
   kind: ConnectorKind;
   media: LinkMedia;
+  cable_type?: CableType;
+  show_cable_badge?: boolean;
   from: ConnectorEndpoint;
   to: ConnectorEndpoint;
   label: string;

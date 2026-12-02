@@ -1555,6 +1555,8 @@ mod tests {
                 id: 101,
                 kind: ConnectorKind::Orthogonal,
                 media: LinkMedia::Utp,
+                cable_type: crate::model::CableType::Auto,
+                show_cable_badge: true,
                 from: ConnectorEndpoint {
                     shape_id: 1,
                     port_id: "Gi1/0/1".into(),
@@ -1575,6 +1577,8 @@ mod tests {
                 id: 102,
                 kind: ConnectorKind::Straight,
                 media: LinkMedia::Wireless,
+                cable_type: crate::model::CableType::WirelessWifi,
+                show_cable_badge: true,
                 from: ConnectorEndpoint {
                     shape_id: 2,
                     port_id: "wifi".into(),
@@ -1595,6 +1599,8 @@ mod tests {
                 id: 103,
                 kind: ConnectorKind::Straight,
                 media: LinkMedia::Wireless,
+                cable_type: crate::model::CableType::WirelessWifi,
+                show_cable_badge: true,
                 from: ConnectorEndpoint {
                     shape_id: 2,
                     port_id: "wifi".into(),

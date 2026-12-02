@@ -5,9 +5,10 @@ use nodera_core_types::*;
 mod nodera_core_types {
     pub use crate::geometry::Rect;
     pub use crate::model::{
-        Connector, ConnectorEndpoint, ConnectorKind, Document, LinkMedia, Page, Shape, ShapeKind,
+        CableType, Connector, ConnectorEndpoint, ConnectorKind, Document, LinkMedia, Page, Shape,
+        ShapeKind,
     };
-    pub use crate::routing::media_style;
+    pub use crate::routing::{cable_visual_style, media_style, resolve_effective_cable_type};
     pub use crate::stencil::FovConfig;
 }
 
@@ -108,6 +109,8 @@ fn link(
         id,
         kind: ConnectorKind::Orthogonal,
         media,
+        cable_type: CableType::Auto,
+        show_cable_badge: true,
         from: ConnectorEndpoint {
             shape_id: from,
             port_id: "right".into(),
@@ -742,6 +745,15 @@ pub fn create_from_template(template_id: &str) -> Document {
         _ => {}
     }
     let _ = crate::routing::migrate_legacy_connector_ports(&mut doc);
+    for page in &mut doc.pages {
+        let snapshot = page.clone();
+        for conn in &mut page.connectors {
+            let eff = resolve_effective_cable_type(conn, &snapshot);
+            let style = cable_visual_style(eff);
+            conn.color = style.color;
+            conn.width = style.stroke_width;
+        }
+    }
     doc
 }
 

@@ -114,6 +114,81 @@ pub enum LinkMedia {
     Power,
 }
 
+/// Explicit physical cable or wireless link type for a connector.
+/// Defaults to `Auto` so legacy `.nodera` files deserialize cleanly without breaking.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum CableType {
+    #[default]
+    Auto,
+    Cat5e,
+    Cat6,
+    Cat6a,
+    Poe,
+    FiberSM,
+    FiberMM,
+    Coaxial,
+    Console,
+    Usb,
+    Power,
+    WirelessWifi,
+    WirelessPtP,
+}
+
+impl CableType {
+    /// Map a concrete `CableType` to its legacy/coarse `LinkMedia` category.
+    pub fn to_link_media(self) -> Option<LinkMedia> {
+        match self {
+            Self::Auto => None,
+            Self::Cat5e | Self::Cat6 | Self::Cat6a | Self::Poe | Self::Coaxial => {
+                Some(LinkMedia::Utp)
+            }
+            Self::FiberSM | Self::FiberMM => Some(LinkMedia::Fiber),
+            Self::Console | Self::Usb => Some(LinkMedia::Serial),
+            Self::Power => Some(LinkMedia::Power),
+            Self::WirelessWifi | Self::WirelessPtP => Some(LinkMedia::Wireless),
+        }
+    }
+
+    /// Fallback concrete `CableType` derived from a legacy `LinkMedia`.
+    pub fn from_link_media(media: LinkMedia) -> Self {
+        match media {
+            LinkMedia::Utp => Self::Cat6,
+            LinkMedia::Fiber => Self::FiberSM,
+            LinkMedia::Serial => Self::Console,
+            LinkMedia::Wireless => Self::WirelessWifi,
+            LinkMedia::Vpn => Self::WirelessPtP,
+            LinkMedia::Power => Self::Power,
+        }
+    }
+
+    /// Default link speed label suggested when creating a connector of this cable type.
+    pub fn default_speed(self) -> &'static str {
+        match self {
+            Self::Auto | Self::Cat5e | Self::Cat6 => "1G",
+            Self::Cat6a => "10G",
+            Self::Poe => "1G PoE",
+            Self::FiberSM => "10G SM",
+            Self::FiberMM => "10G MM",
+            Self::Coaxial => "Coax",
+            Self::Console => "9600 bps",
+            Self::Usb => "USB 3.0",
+            Self::Power => "AC/DC",
+            Self::WirelessWifi => "Wi-Fi 6",
+            Self::WirelessPtP => "PtP RF",
+        }
+    }
+
+    /// Returns `true` for wireless RF link types (`WirelessWifi` or `WirelessPtP`).
+    pub fn is_wireless(self) -> bool {
+        matches!(self, Self::WirelessWifi | Self::WirelessPtP)
+    }
+
+    /// Returns `true` for copper twisted-pair Ethernet cables subject to the 100m IEEE 802.3 limit.
+    pub fn is_copper_ethernet(self) -> bool {
+        matches!(self, Self::Cat5e | Self::Cat6 | Self::Cat6a | Self::Poe)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ConnectorEndpoint {
     pub shape_id: ShapeId,
@@ -129,6 +204,10 @@ pub struct Connector {
     pub id: ConnectorId,
     pub kind: ConnectorKind,
     pub media: LinkMedia,
+    #[serde(default)]
+    pub cable_type: CableType,
+    #[serde(default = "default_true")]
+    pub show_cable_badge: bool,
     pub from: ConnectorEndpoint,
     pub to: ConnectorEndpoint,
     pub label: String,

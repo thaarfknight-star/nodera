@@ -19,8 +19,8 @@ pub use digits::{format_digits, DigitStyle};
 pub use geometry::{Camera, GridConfig, Point, Rect, Size};
 pub use library::{builtin_stencils, find_stencil, search_stencils};
 pub use model::{
-    Connector, ConnectorEndpoint, ConnectorKind, Document, Layer, LinkMedia, Page, Shape, ShapeId,
-    ShapeKind, ShapeStyle,
+    CableType, Connector, ConnectorEndpoint, ConnectorKind, Document, Layer, LinkMedia, Page,
+    Shape, ShapeId, ShapeKind, ShapeStyle,
 };
 pub use network::{
     infer_device_role, ping, test_cameras_to_nvr, trace_path, validate_network, CameraNvrTestRow,
@@ -29,8 +29,10 @@ pub use network::{
 };
 pub use rack::{snap_unit_to_rack, summarize_rack, RackSummary};
 pub use routing::{
-    format_connector_label, media_style, migrate_legacy_connector_ports, resolve_endpoint,
-    route_connector, route_page_connectors, validate_port_connection,
+    cable_visual_style, detect_cable_type, format_connector_label,
+    format_connector_label_with_cable, media_style, migrate_legacy_connector_ports,
+    resolve_effective_cable_type, resolve_endpoint, route_connector, route_page_connectors,
+    validate_port_connection, CableVisualStyle,
 };
 pub use stencil::{
     DeviceRole, EquipmentMeta, FovConfig, PortDef, PortDirection, PortKind, PortMode,

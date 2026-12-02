@@ -4,11 +4,19 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import logoImg from "./assets/nodera-logo.png";
 import { ConnectedPortVisual, getCameraLensOrigin, StencilRenderer } from "./components/StencilRenderer";
+import { ChangelogChangesView, WhatsNewModal } from "./components/WhatsNewModal";
+import { markVersionSeen, parseRemoteReleaseNotes, shouldShowWhatsNew } from "./data/changelog";
 import { ZoomControls } from "./components/ZoomControls";
 import {
   alignShapes,
+  CABLE_TYPE_OPTIONS,
+  cableDefaultSpeed,
+  cableTypeToLinkMedia,
+  cableVisualStyle,
+  clampZoom,
   computeFitCamera,
   computeWheelZoom,
+  detectCableTypeLocal,
   distributeShapes,
   findNearestPort,
   findOrthogonalCrossings,
@@ -25,6 +33,7 @@ import {
   MIN_ZOOM,
   positiveMod,
   rectsIntersect,
+  resolveEffectiveCableType,
   routePageConnectorsLocal,
   screenToWorld,
   snapToGrid,
@@ -45,9 +54,11 @@ import {
 } from "./editor/history";
 import type {
   BomRow,
+  CableType,
   Camera,
   CameraNvrTestRow,
   Connector,
+  DetectedCableInfo,
   DeviceRole,
   LinkEvaluation,
   NetworkIssue,
@@ -230,6 +241,14 @@ export default function App() {
   const [showSettingsPage, setShowSettingsPage] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
   const [showExitModal, setShowExitModal] = useState(false);
+  const [whatsNewState, setWhatsNewState] = useState<{ open: boolean; allowHistory: boolean }>(() => ({
+    open: shouldShowWhatsNew(APP_VERSION),
+    allowHistory: false,
+  }));
+  const handleCloseWhatsNew = useCallback(() => {
+    markVersionSeen(APP_VERSION);
+    setWhatsNewState((prev) => ({ ...prev, open: false }));
+  }, []);
 
   // Diagram | Network mode switch + separate camera per mode
   const [editorMode, setEditorMode] = useState<"diagram" | "network">("diagram");
@@ -255,7 +274,7 @@ export default function App() {
   const [clipboard, setClipboard] = useState<Shape[]>([]);
 
   const [connectKind, setConnectKind] = useState<ConnectorKind>("Orthogonal");
-  const [connectMedia, setConnectMedia] = useState<LinkMedia>("Utp");
+  const [connectCableType, setConnectCableType] = useState<CableType>("Auto");
   const [pendingConnect, setPendingConnect] = useState<{ shapeId: number; portId: string } | null>(null);
   const [hoveredPort, setHoveredPort] = useState<{ shapeId: number; portId: string } | null>(null);
 
@@ -667,6 +686,7 @@ export default function App() {
       try {
         const info = await invoke<UpdateInfo>("check_updates");
         if (info.update_available && !info.error) {
+          setWhatsNewState((prev) => (prev.open ? { ...prev, open: false } : prev));
           setUpdateState({
             open: true,
             info,
@@ -1368,10 +1388,41 @@ export default function App() {
             toPortId: nextTo.port_id,
             ignoreConnectorId: existing.id,
           });
+          let nextMedia = existing.media;
+          let nextColor = existing.color;
+          let nextWidth = existing.width;
+          if (!existing.cable_type || existing.cable_type === "Auto") {
+            let detected: CableType = detectCableTypeLocal(
+              activePage,
+              nextFrom.shape_id,
+              nextFrom.port_id,
+              nextTo.shape_id,
+              nextTo.port_id,
+              stencilMap
+            );
+            try {
+              const info = await invoke<DetectedCableInfo>("detect_cable_type_cmd", {
+                page: activePage,
+                fromShapeId: nextFrom.shape_id,
+                fromPortId: nextFrom.port_id,
+                toShapeId: nextTo.shape_id,
+                toPortId: nextTo.port_id,
+              });
+              detected = info.cable_type;
+            } catch {
+              // fallback to local detection
+            }
+            const cStyle = cableVisualStyle(detected);
+            nextMedia = cableTypeToLinkMedia(detected);
+            nextColor = cStyle.color;
+            nextWidth = cStyle.strokeWidth;
+          }
           mutateActivePage((p) => ({
             ...p,
             connectors: p.connectors.map((c) =>
-              c.id === existing.id ? { ...c, from: nextFrom, to: nextTo } : c
+              c.id === existing.id
+                ? { ...c, from: nextFrom, to: nextTo, media: nextMedia, color: nextColor, width: nextWidth }
+                : c
             ),
           }));
           setStatusMsg(lang === "fa" ? `کابل به پورت ${toPortId} منتقل شد` : `Moved cable end to ${toPortId}`);
@@ -1422,32 +1473,65 @@ export default function App() {
       setPendingConnect(null);
       return;
     }
-    const isWirelessPorts =
-      findPortKind(pendingConnect.shapeId, pendingConnect.portId) === "Wireless" ||
-      findPortKind(toShapeId, toPortId) === "Wireless";
-    const effectiveMedia: LinkMedia = isWirelessPorts ? "Wireless" : connectMedia;
-    const { color } = mediaStyle(effectiveMedia);
+    let effectiveCable: CableType = connectCableType;
+    if (connectCableType === "Auto") {
+      effectiveCable = detectCableTypeLocal(
+        activePage,
+        pendingConnect.shapeId,
+        pendingConnect.portId,
+        toShapeId,
+        toPortId,
+        stencilMap
+      );
+      try {
+        const info = await invoke<DetectedCableInfo>("detect_cable_type_cmd", {
+          page: activePage,
+          fromShapeId: pendingConnect.shapeId,
+          fromPortId: pendingConnect.portId,
+          toShapeId,
+          toPortId,
+        });
+        effectiveCable = info.cable_type;
+      } catch {
+        // local detection mirror already resolved effectiveCable
+      }
+    }
+    const cStyle = cableVisualStyle(effectiveCable);
+    const resolvedMedia = cableTypeToLinkMedia(effectiveCable);
+    const resolvedSpeed = cableDefaultSpeed(effectiveCable);
     let newConnId = 0;
     mutateDoc((prev) => {
       newConnId = prev.next_id;
       const conn: Connector = {
         id: newConnId,
         kind: connectKind,
-        media: effectiveMedia,
+        media: resolvedMedia,
+        cable_type: connectCableType,
+        show_cable_badge: true,
         from: { shape_id: pendingConnect.shapeId, port_id: pendingConnect.portId },
         to: { shape_id: toShapeId, port_id: toPortId },
         label: "",
-        speed_label: connectMedia === "Fiber" ? "10G" : "1G",
+        speed_label: resolvedSpeed,
         vlan: "",
         length_meters: null,
-        color,
-        width: 2.2,
+        color: cStyle.color,
+        width: cStyle.strokeWidth,
         enabled: true,
       };
       const idx = Math.min(prev.active_page_index, prev.pages.length - 1);
       const pages = prev.pages.map((p, i) => (i === idx ? { ...p, connectors: [...p.connectors, conn] } : p));
       return { ...prev, pages, next_id: prev.next_id + 1 };
     });
+    const badgeTxt = lang === "fa" ? cStyle.badgeFa : cStyle.badgeEn;
+    setStatusMsg(
+      connectCableType === "Auto"
+        ? lang === "fa"
+          ? `تشخیص خودکار لینک: ${badgeTxt}`
+          : `Auto-detected link: ${badgeTxt}`
+        : lang === "fa"
+        ? `لینک ایجاد شد: ${badgeTxt}`
+        : `Connected: ${badgeTxt}`
+    );
     setPendingConnect(null);
     setSelectedIds(new Set());
     setSelectedConnId(newConnId);
@@ -2285,9 +2369,15 @@ export default function App() {
                     ? "نودرا به‌طور خودکار نسخه‌های امضاشده را از مخزن رسمی بررسی و با یک کلیک نصب می‌کند."
                     : "Nodera checks for signed releases automatically and installs updates with one click."}
                 </p>
-                <div style={{ display: "flex", gap: 8 }}>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                   <button className="btn active" onClick={() => void handleCheckUpdates(true)}>
                     {lang === "fa" ? "بررسی به‌روزرسانی" : "Check for Updates"}
+                  </button>
+                  <button
+                    className="btn"
+                    onClick={() => setWhatsNewState({ open: true, allowHistory: true })}
+                  >
+                    ✨ {lang === "fa" ? "تغییرات نسخه جدید" : "What's New"}
                   </button>
                 </div>
               </div>
@@ -2416,16 +2506,16 @@ export default function App() {
                 </select>
                 <select
                   className="select"
-                  style={{ width: 95 }}
-                  value={connectMedia}
-                  onChange={(e) => setConnectMedia(e.target.value as LinkMedia)}
+                  style={{ width: 175 }}
+                  value={connectCableType}
+                  onChange={(e) => setConnectCableType(e.target.value as CableType)}
+                  title={lang === "fa" ? "نوع کابل / لینک (خودکار یا دستی)" : "Cable / Link Type (Auto or Manual)"}
                 >
-                  <option value="Utp">UTP</option>
-                  <option value="Fiber">Fiber</option>
-                  <option value="Wireless">Wireless</option>
-                  <option value="Vpn">VPN</option>
-                  <option value="Serial">Serial</option>
-                  <option value="Power">Power</option>
+                  {CABLE_TYPE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {lang === "fa" ? opt.labelFa : opt.labelEn}
+                    </option>
+                  ))}
                 </select>
               </div>
             )}
@@ -2818,11 +2908,22 @@ export default function App() {
                         : ev?.status === "down"
                         ? "#EF4444"
                         : rgbaToHex(conn.color);
+                    const effCable = resolveEffectiveCableType(conn, activePage, stencilMap);
+                    const cStyle = cableVisualStyle(effCable);
                     const strokeCol = isSel ? "#00E5E5" : editorMode === "network" ? netCol : rgbaToHex(conn.color);
+                    const dashStr =
+                      cStyle.dashPattern.length > 0
+                        ? cStyle.dashPattern.join(" ")
+                        : conn.media === "Vpn"
+                        ? "6 4"
+                        : undefined;
                     const lbl =
                       editorMode === "network" && ev
                         ? `${ev.speed_label}${ev.status === "down" ? " ✕" : ev.status === "warning" ? " ⚠" : ""}`
-                        : formatConnectorLabel(conn);
+                        : formatConnectorLabel(conn, effCable, lang);
+                    const displayLbl = formatDisplayDigits(lbl, persianDigits);
+                    const showPill = conn.show_cable_badge !== false && Boolean(displayLbl);
+                    const pillW = Math.max(40, Math.min(220, displayLbl.length * 6.5 + 14));
                     return (
                       <g
                         key={`conn-${conn.id}`}
@@ -2834,6 +2935,17 @@ export default function App() {
                         }}
                       >
                         <polyline points={pointsStr} fill="none" stroke="transparent" strokeWidth={12} />
+                        {cStyle.isWireless && (
+                          <polyline
+                            points={pointsStr}
+                            fill="none"
+                            stroke={strokeCol}
+                            strokeOpacity={0.24}
+                            strokeWidth={(isSel ? conn.width + 1.4 : conn.width) + 4}
+                            strokeLinecap="round"
+                            strokeDasharray="2 8"
+                          />
+                        )}
                         <polyline
                           points={pointsStr}
                           fill="none"
@@ -2841,9 +2953,33 @@ export default function App() {
                           strokeWidth={isSel ? conn.width + 1.4 : conn.width}
                           strokeLinecap="round"
                           strokeLinejoin="round"
-                          strokeDasharray={conn.media === "Wireless" || conn.media === "Vpn" ? "6 4" : undefined}
+                          strokeDasharray={dashStr}
                         />
-                        {lbl && (
+                        {displayLbl && showPill && (
+                          <g pointerEvents="none">
+                            <rect
+                              x={mid.x - pillW * 0.5}
+                              y={mid.y - 21}
+                              width={pillW}
+                              height={16}
+                              rx={5}
+                              fill={themeMode === "dark" ? "rgba(12,16,28,0.88)" : "rgba(255,255,255,0.92)"}
+                              stroke={strokeCol}
+                              strokeWidth={1}
+                            />
+                            <text
+                              x={mid.x}
+                              y={mid.y - 10}
+                              textAnchor="middle"
+                              fill={themeMode === "dark" ? "#E2E8F0" : "#1E293B"}
+                              fontSize={10}
+                              fontFamily="Vazirmatn, Exo 2, sans-serif"
+                            >
+                              {displayLbl}
+                            </text>
+                          </g>
+                        )}
+                        {displayLbl && !showPill && (
                           <text
                             x={mid.x}
                             y={mid.y - 8}
@@ -2855,7 +2991,7 @@ export default function App() {
                             fontSize={10.5}
                             fontFamily="Vazirmatn, Exo 2, sans-serif"
                           >
-                            {formatDisplayDigits(lbl, persianDigits)}
+                            {displayLbl}
                           </text>
                         )}
                         {/* Re-terminatable endpoint handles when cable is selected */}
@@ -3098,7 +3234,7 @@ export default function App() {
                     {`${activePage.shapes.find((s) => s.id === selectedConnector.from.shape_id)?.text?.split("\n")[0] ?? `#${selectedConnector.from.shape_id}`} ${selectedConnector.from.port_id} → ${activePage.shapes.find((s) => s.id === selectedConnector.to.shape_id)?.text?.split("\n")[0] ?? `#${selectedConnector.to.shape_id}`} ${selectedConnector.to.port_id}`}
                   </div>
                   <div className="prop-row">
-                    <span>Kind</span>
+                    <span>{lang === "fa" ? "نوع مسیر" : "Routing"}</span>
                     <select
                       className="select"
                       value={selectedConnector.kind}
@@ -3110,13 +3246,96 @@ export default function App() {
                         }));
                       }}
                     >
-                      <option value="Orthogonal">Orthogonal</option>
-                      <option value="Straight">Straight</option>
-                      <option value="Curved">Curved</option>
+                      <option value="Orthogonal">{lang === "fa" ? "عمود (Orthogonal)" : "Orthogonal"}</option>
+                      <option value="Straight">{lang === "fa" ? "مستقیم (Straight)" : "Straight"}</option>
+                      <option value="Curved">{lang === "fa" ? "منحنی (Curved)" : "Curved"}</option>
                     </select>
                   </div>
                   <div className="prop-row">
-                    <span>Media</span>
+                    <span>{lang === "fa" ? "نوع کابل / لینک" : "Cable Type"}</span>
+                    <select
+                      className="select"
+                      value={selectedConnector.cable_type ?? "Auto"}
+                      onChange={(e) => {
+                        const nextType = e.target.value as CableType;
+                        const resolved =
+                          nextType === "Auto"
+                            ? detectCableTypeLocal(
+                                activePage,
+                                selectedConnector.from.shape_id,
+                                selectedConnector.from.port_id,
+                                selectedConnector.to.shape_id,
+                                selectedConnector.to.port_id,
+                                stencilMap
+                              )
+                            : nextType;
+                        const cStyle = cableVisualStyle(resolved);
+                        const nextMedia = cableTypeToLinkMedia(resolved);
+                        mutateActivePage((p) => ({
+                          ...p,
+                          connectors: p.connectors.map((c) =>
+                            c.id === selectedConnector.id
+                              ? {
+                                  ...c,
+                                  cable_type: nextType,
+                                  media: nextMedia,
+                                  color: cStyle.color,
+                                  width: cStyle.strokeWidth,
+                                }
+                              : c
+                          ),
+                        }));
+                      }}
+                    >
+                      {CABLE_TYPE_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {lang === "fa" ? opt.labelFa : opt.labelEn}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  {(!selectedConnector.cable_type || selectedConnector.cable_type === "Auto") && (() => {
+                    const detected = resolveEffectiveCableType(selectedConnector, activePage, stencilMap);
+                    const dStyle = cableVisualStyle(detected);
+                    return (
+                      <div
+                        style={{
+                          fontSize: 11,
+                          padding: "4px 8px",
+                          borderRadius: 6,
+                          border: `1px solid ${rgbaToHex(dStyle.color)}`,
+                          background: "var(--surface-alt)",
+                          color: "var(--text)",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                        }}
+                      >
+                        <span>{lang === "fa" ? "تشخیص خودکار:" : "Auto-detected:"}</span>
+                        <strong style={{ color: rgbaToHex(dStyle.color) }}>
+                          {formatDisplayDigits(lang === "fa" ? dStyle.badgeFa : dStyle.badgeEn, persianDigits)}
+                        </strong>
+                      </div>
+                    );
+                  })()}
+                  <div className="prop-row">
+                    <span>{lang === "fa" ? "نمایش برچسب کابل" : "Cable Badge"}</span>
+                    <input
+                      type="checkbox"
+                      checked={selectedConnector.show_cable_badge !== false}
+                      onChange={(e) => {
+                        const show_cable_badge = e.target.checked;
+                        mutateActivePage((p) => ({
+                          ...p,
+                          connectors: p.connectors.map((c) =>
+                            c.id === selectedConnector.id ? { ...c, show_cable_badge } : c
+                          ),
+                        }));
+                      }}
+                    />
+                  </div>
+                  <div className="prop-row">
+                    <span>{lang === "fa" ? "بستر (Media)" : "Media"}</span>
                     <select
                       className="select"
                       value={selectedConnector.media}
@@ -3140,7 +3359,7 @@ export default function App() {
                     </select>
                   </div>
                   <div className="prop-row">
-                    <span>Label</span>
+                    <span>{lang === "fa" ? "عنوان" : "Label"}</span>
                     <input
                       className="input"
                       value={selectedConnector.label}
@@ -3154,7 +3373,7 @@ export default function App() {
                     />
                   </div>
                   <div className="prop-row">
-                    <span>Speed</span>
+                    <span>{lang === "fa" ? "سرعت" : "Speed"}</span>
                     <input
                       className="input ltr"
                       value={selectedConnector.speed_label}
@@ -3184,7 +3403,7 @@ export default function App() {
                     />
                   </div>
                   <div className="prop-row">
-                    <span>Length (m)</span>
+                    <span>{lang === "fa" ? "طول (متر)" : "Length (m)"}</span>
                     <input
                       className="input ltr"
                       type="number"
@@ -3201,7 +3420,7 @@ export default function App() {
                     />
                   </div>
                   <div className="prop-row">
-                    <span>Color</span>
+                    <span>{lang === "fa" ? "رنگ" : "Color"}</span>
                     <input
                       type="color"
                       value={rgbaToHex(selectedConnector.color)}
@@ -3215,7 +3434,7 @@ export default function App() {
                     />
                   </div>
                   <div className="prop-row">
-                    <span>Width</span>
+                    <span>{lang === "fa" ? "ضخامت" : "Width"}</span>
                     <input
                       className="input ltr"
                       type="number"
@@ -4034,23 +4253,16 @@ export default function App() {
 
                   {updateState.info.update_available ? (
                     <>
-                      {updateState.info.notes && (
-                        <div
-                          style={{
-                            maxHeight: 160,
-                            overflowY: "auto",
-                            background: "var(--panel-alt)",
-                            border: "1px solid var(--border)",
-                            borderRadius: 8,
-                            padding: 10,
-                            fontSize: 12,
-                            whiteSpace: "pre-wrap",
-                            color: "var(--muted)",
-                          }}
-                        >
-                          {updateState.info.notes}
-                        </div>
-                      )}
+                      <ChangelogChangesView
+                        changelog={parseRemoteReleaseNotes(
+                          updateState.info.notes,
+                          updateState.info.available_version,
+                          lang
+                        )}
+                        lang={lang}
+                        persianDigits={persianDigits}
+                        compact
+                      />
 
                       {updateState.installing && (
                         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -4102,6 +4314,16 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* Post-Update & Settings Bilingual "What's New" Modal */}
+      <WhatsNewModal
+        open={whatsNewState.open}
+        currentVersion={APP_VERSION}
+        lang={lang}
+        persianDigits={persianDigits}
+        allowHistoryBrowse={whatsNewState.allowHistory}
+        onClose={handleCloseWhatsNew}
+      />
     </div>
   );
 }
