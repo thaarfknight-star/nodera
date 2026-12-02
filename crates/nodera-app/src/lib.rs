@@ -9,8 +9,8 @@ use std::sync::Mutex;
 
 use nodera_core::{
     builtin_stencils, create_from_template, find_stencil, list_templates, route_connector,
-    snap_unit_to_rack, summarize_rack, Document, Page, Point, Rect, Shape, StencilDef,
-    TemplateInfo,
+    snap_unit_to_rack, summarize_rack, CameraNvrTestRow, Document, NetworkValidationReport, Page,
+    PathTraceResult, PingResult, Point, Rect, Shape, StencilDef, TemplateInfo,
 };
 use nodera_io::{
     build_bom, export_bom_csv, export_bom_xlsx, export_pdf, export_png, export_svg, export_vsdx,
@@ -279,6 +279,26 @@ async fn export_diagram_dialog(
 }
 
 #[tauri::command]
+fn validate_network(page: Page) -> NetworkValidationReport {
+    nodera_core::validate_network(&page)
+}
+
+#[tauri::command]
+fn trace_path(page: Page, from_id: u64, to_id: u64) -> PathTraceResult {
+    nodera_core::trace_path(&page, from_id, to_id)
+}
+
+#[tauri::command]
+fn ping(page: Page, from_id: u64, to_id: u64) -> PingResult {
+    nodera_core::ping(&page, from_id, to_id)
+}
+
+#[tauri::command]
+fn test_cameras_to_nvr(page: Page) -> Vec<CameraNvrTestRow> {
+    nodera_core::test_cameras_to_nvr(&page)
+}
+
+#[tauri::command]
 fn get_bom_preview(doc: Document) -> Vec<BomRow> {
     build_bom(&doc)
 }
@@ -447,6 +467,10 @@ pub fn run() {
             import_vsdx_dialog,
             export_vsdx_dialog,
             export_diagram_dialog,
+            validate_network,
+            trace_path,
+            ping,
+            test_cameras_to_nvr,
             get_bom_preview,
             export_bom_dialog,
             check_updates,

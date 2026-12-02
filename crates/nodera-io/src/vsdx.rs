@@ -422,6 +422,7 @@ fn parse_page_xml(xml: &str, page_id: u64, name: &str, max_id: &mut u64) -> Resu
                 from: ConnectorEndpoint {
                     shape_id: from_id,
                     port_id: "right".into(),
+                    enabled: true,
                 },
                 to: ConnectorEndpoint {
                     shape_id: to_id,
@@ -469,6 +470,7 @@ mod tests {
             from: ConnectorEndpoint {
                 shape_id: 1,
                 port_id: "right".into(),
+                enabled: true,
             },
             to: ConnectorEndpoint {
                 shape_id: 2,

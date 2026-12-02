@@ -8,6 +8,7 @@ pub mod digits;
 pub mod geometry;
 pub mod library;
 pub mod model;
+pub mod network;
 pub mod rack;
 pub mod routing;
 pub mod stencil;
@@ -21,10 +22,15 @@ pub use model::{
     Connector, ConnectorEndpoint, ConnectorKind, Document, Layer, LinkMedia, Page, Shape, ShapeId,
     ShapeKind, ShapeStyle,
 };
+pub use network::{
+    infer_device_role, ping, test_cameras_to_nvr, trace_path, validate_network, CameraNvrTestRow,
+    IssueSeverity, LinkEvaluation, LinkHealthStatus, NetworkIssue, NetworkValidationReport,
+    PathHop, PathTraceResult, PingResult, SwitchPoeUsage,
+};
 pub use rack::{snap_unit_to_rack, summarize_rack, RackSummary};
 pub use routing::{format_connector_label, media_style, resolve_endpoint, route_connector};
 pub use stencil::{
-    EquipmentMeta, FovConfig, PortDef, PortDirection, PortKind, StencilCategory, StencilDef,
-    VectorPrimitive,
+    DeviceRole, EquipmentMeta, FovConfig, PortDef, PortDirection, PortKind, PortMode,
+    PortNetConfig, StencilCategory, StencilDef, VectorPrimitive,
 };
 pub use templates::{create_from_template, list_templates, TemplateInfo};

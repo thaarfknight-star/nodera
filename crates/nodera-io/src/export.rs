@@ -124,6 +124,25 @@ fn port_color(kind: PortKind) -> [u8; 4] {
     }
 }
 
+fn camera_lens_world_pos(s: &Shape) -> (f32, f32) {
+    if let Some(st) = s.stencil_id.as_deref().and_then(find_stencil) {
+        for prim in &st.primitives {
+            if let VectorPrimitive::CameraLens { ncx, ncy, .. } = *prim {
+                return (s.rect.x + ncx * s.rect.w, s.rect.y + ncy * s.rect.h);
+            }
+        }
+    }
+    let c = s.rect.center();
+    (c.x, c.y)
+}
+
+fn is_camera_stencil(s: &Shape) -> bool {
+    s.stencil_id
+        .as_deref()
+        .map(|id| id.starts_with("cam_"))
+        .unwrap_or(false)
+}
+
 fn visible_shapes(page: &Page) -> impl Iterator<Item = &Shape> {
     page.shapes.iter().filter(|s| {
         page.layers
@@ -155,8 +174,9 @@ pub fn export_svg(path: &Path, doc: &Document, opts: &ExportOptions) -> Result<(
     for s in visible_shapes(page) {
         if let Some(fov) = &s.fov {
             if fov.enabled {
-                let cx = s.rect.center().x - ox;
-                let cy = s.rect.center().y - oy;
+                let (lx, ly) = camera_lens_world_pos(s);
+                let cx = lx - ox;
+                let cy = ly - oy;
                 let r = (fov.range_meters * 12.0).clamp(24.0, 500.0);
                 let half = (fov.angle_deg * 0.5).to_radians();
                 let hd = fov.heading_deg.to_radians();
@@ -219,13 +239,15 @@ pub fn export_svg(path: &Path, doc: &Document, opts: &ExportOptions) -> Result<(
             ));
         }
 
-        body.push_str(&format!(
-            "<rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{sw:.1}\" height=\"{sh:.1}\" rx=\"{:.1}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{:.1}\"/>\n",
-            s.style.corner_radius,
-            rgba_css(s.style.fill),
-            rgba_css(s.style.stroke),
-            s.style.stroke_width
-        ));
+        if !is_camera_stencil(s) {
+            body.push_str(&format!(
+                "<rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{sw:.1}\" height=\"{sh:.1}\" rx=\"{:.1}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{:.1}\"/>\n",
+                s.style.corner_radius,
+                rgba_css(s.style.fill),
+                rgba_css(s.style.stroke),
+                s.style.stroke_width
+            ));
+        }
 
         if let Some(st) = s.stencil_id.as_deref().and_then(find_stencil) {
             for prim in &st.primitives {
@@ -361,27 +383,32 @@ pub fn export_svg(path: &Path, doc: &Document, opts: &ExportOptions) -> Result<(
             }
         }
 
+        if rotated {
+            body.push_str(
+                "</g>
+",
+            );
+        }
+
         if !s.text.trim().is_empty() {
+            let halo_col = if dark_bg { "#050609" } else { "#F4F7FB" };
             let lines: Vec<&str> = s.text.lines().take(3).collect();
             let line_h = s.style.font_size * 1.25;
             let label_cy = if s.stencil_id.is_some() {
-                y + sh + 14.0
+                y + sh + 15.0
             } else {
                 cy
             };
             let start_y = label_cy - (lines.len().saturating_sub(1) as f32 * line_h) * 0.5;
             for (idx, line) in lines.iter().enumerate() {
                 body.push_str(&format!(
-                    "<text x=\"{cx:.1}\" y=\"{:.1}\" text-anchor=\"middle\" dominant-baseline=\"middle\" fill=\"{text_col}\" font-family=\"Vazirmatn, Exo 2, sans-serif\" font-size=\"{:.1}\">{}</text>\n",
+                    "<text x=\"{cx:.1}\" y=\"{:.1}\" text-anchor=\"middle\" dominant-baseline=\"middle\" fill=\"{text_col}\" stroke=\"{halo_col}\" stroke-width=\"3.5\" stroke-linejoin=\"round\" paint-order=\"stroke\" font-family=\"Vazirmatn, Exo 2, sans-serif\" font-size=\"{:.1}\">{}</text>
+",
                     start_y + idx as f32 * line_h,
                     s.style.font_size,
                     xml_esc(line)
                 ));
             }
-        }
-
-        if rotated {
-            body.push_str("</g>\n");
         }
     }
 
@@ -725,16 +752,34 @@ pub fn export_png(path: &Path, doc: &Document, opts: &ExportOptions) -> Result<(
         }
 
         if !s.text.trim().is_empty() {
+            let tx = x + sw * 0.5;
+            let ty = if s.stencil_id.is_some() {
+                y + sh + 15.0
+            } else {
+                y + sh * 0.5
+            };
+            let halo_rgba = if dark_bg {
+                [5, 6, 9, 220]
+            } else {
+                [244, 247, 251, 220]
+            };
+            for (dx, dy) in [(-1.0_f32, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
+                draw_text_png(
+                    &mut pixmap,
+                    &font,
+                    &s.text,
+                    tx + dx,
+                    ty + dy,
+                    s.style.font_size,
+                    halo_rgba,
+                );
+            }
             draw_text_png(
                 &mut pixmap,
                 &font,
                 &s.text,
-                x + sw * 0.5,
-                if s.stencil_id.is_some() {
-                    y + sh + 14.0
-                } else {
-                    y + sh * 0.5
-                },
+                tx,
+                ty,
                 s.style.font_size,
                 text_rgba,
             );
@@ -919,18 +964,20 @@ pub fn export_pdf(path: &Path, doc: &Document, opts: &ExportOptions) -> Result<(
         let x = s.rect.x - ox;
         let y_top = s.rect.y - oy;
         let y_pdf = h - y_top - s.rect.h;
-        stream.push_str(&format!(
-            "{:.3} {:.3} {:.3} rg {:.3} {:.3} {:.3} RG {:.2} w {x:.1} {y_pdf:.1} {:.1} {:.1} re B\n",
-            s.style.fill[0] as f32 / 255.0,
-            s.style.fill[1] as f32 / 255.0,
-            s.style.fill[2] as f32 / 255.0,
-            s.style.stroke[0] as f32 / 255.0,
-            s.style.stroke[1] as f32 / 255.0,
-            s.style.stroke[2] as f32 / 255.0,
-            s.style.stroke_width,
-            s.rect.w,
-            s.rect.h
-        ));
+        if !is_camera_stencil(s) {
+            stream.push_str(&format!(
+                "{:.3} {:.3} {:.3} rg {:.3} {:.3} {:.3} RG {:.2} w {x:.1} {y_pdf:.1} {:.1} {:.1} re B\n",
+                s.style.fill[0] as f32 / 255.0,
+                s.style.fill[1] as f32 / 255.0,
+                s.style.fill[2] as f32 / 255.0,
+                s.style.stroke[0] as f32 / 255.0,
+                s.style.stroke[1] as f32 / 255.0,
+                s.style.stroke[2] as f32 / 255.0,
+                s.style.stroke_width,
+                s.rect.w,
+                s.rect.h
+            ));
+        }
 
         if let Some(st) = s.stencil_id.as_deref().and_then(find_stencil) {
             let sw = s.rect.w;
@@ -1005,6 +1052,42 @@ pub fn export_pdf(path: &Path, doc: &Document, opts: &ExportOptions) -> Result<(
                             h - (y_top + ny1 * sh),
                             x + nx2 * sw,
                             h - (y_top + ny2 * sh)
+                        ));
+                    }
+                    VectorPrimitive::Circle {
+                        ncx,
+                        ncy,
+                        nr,
+                        fill_token: Some(tok),
+                        ..
+                    } => {
+                        let c = token_color(tok, dark_bg);
+                        let cx_p = x + ncx * sw;
+                        let cy_p = h - (y_top + ncy * sh);
+                        let r = (nr * sw.min(sh)).max(1.5);
+                        let k = r * 0.5523;
+                        stream.push_str(&format!(
+                            "{:.3} {:.3} {:.3} rg {:.2} {:.2} m {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c f\n",
+                            c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0,
+                            cx_p + r, cy_p,
+                            cx_p + r, cy_p + k, cx_p + k, cy_p + r, cx_p, cy_p + r,
+                            cx_p - k, cy_p + r, cx_p - r, cy_p + k, cx_p - r, cy_p,
+                            cx_p - r, cy_p - k, cx_p - k, cy_p - r, cx_p, cy_p - r,
+                            cx_p + k, cy_p - r, cx_p + r, cy_p - k, cx_p + r, cy_p
+                        ));
+                    }
+                    VectorPrimitive::CameraLens { ncx, ncy, nr, .. } => {
+                        let cx_p = x + ncx * sw;
+                        let cy_p = h - (y_top + ncy * sh);
+                        let r = (nr * sw.min(sh)).max(3.5);
+                        let k = r * 0.5523;
+                        stream.push_str(&format!(
+                            "0.043 0.071 0.125 rg 0.000 0.898 0.898 RG 1.2 w {:.2} {:.2} m {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c B\n",
+                            cx_p + r, cy_p,
+                            cx_p + r, cy_p + k, cx_p + k, cy_p + r, cx_p, cy_p + r,
+                            cx_p - k, cy_p + r, cx_p - r, cy_p + k, cx_p - r, cy_p,
+                            cx_p - r, cy_p - k, cx_p - k, cy_p - r, cx_p, cy_p - r,
+                            cx_p + k, cy_p - r, cx_p + r, cy_p - k, cx_p + r, cy_p
                         ));
                     }
                     _ => {}

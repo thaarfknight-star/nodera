@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.0] - 2026-12-02
+
+### Frameless Equipment Labels, Distinct CCTV Silhouettes & Network Simulation Mode
+- **Frameless Horizontal Equipment Labels**: Removed the box/border around equipment names on Canvas, SVG, PNG, and PDF exports; labels stay horizontal (never rotate with shapes) and use a canvas-matched `paint-order: stroke` halo for readability in both Dark and Light themes.
+- **Distinct Camera Silhouettes**: Redrew all 7 `cam_*` stencils (`cam_bullet`, `cam_box`, `cam_lpr`, `cam_dome`, `cam_fisheye`, `cam_turret`, `cam_ptz`) with recognizable vector silhouettes, LOD detail tiers, lens-aligned FOV cone origins, and a Rust unit test asserting unique primitive sets.
+- **New "Network" Mode (`Diagram | Network`)**: Added a Cisco Packet Tracer–style live connectivity engine in `nodera-core/src/network.rs` exposed via `validate_network`, `trace_path`, `ping`, and `test_cameras_to_nvr` Tauri commands, featuring color-coded live links, bottom diagnostics panel with click-to-focus, hop-by-hop animated Ping packet visualization, Cameras → NVR pass/fail table, device power-off & link-cut testing, hover mini-info cards, separate per-mode camera state, and a built-in CCTV demo with 3 working cameras + 1 deliberate VLAN/cable fault.
+
 ## [1.2.0] - 2026-12-02
 
 ### Bug Fixes & UX Overhaul

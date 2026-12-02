@@ -120,6 +120,10 @@ pub struct ConnectorEndpoint {
     pub port_id: String,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Connector {
     pub id: ConnectorId,
@@ -133,6 +137,8 @@ pub struct Connector {
     pub length_meters: Option<f32>,
     pub color: [u8; 4],
     pub width: f32,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

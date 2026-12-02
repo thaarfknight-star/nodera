@@ -75,6 +75,12 @@ export interface EquipmentMeta {
   rack_u_height: number | null;
   power_watts: number | null;
   notes: string;
+  device_role?: DeviceRole | null;
+  subnet_mask?: string;
+  gateway?: string;
+  poe_budget_watts?: number | null;
+  stp_enabled?: boolean;
+  port_configs?: PortNetConfig[];
 }
 
 export interface FovConfig {
@@ -116,6 +122,7 @@ export interface Connector {
   length_meters: number | null;
   color: [number, number, number, number];
   width: number;
+  enabled?: boolean;
 }
 
 export interface Layer {
@@ -244,4 +251,102 @@ export interface RackSummary {
   used_u: number;
   free_u: number;
   total_watts: number;
+}
+
+export type DeviceRole =
+  | "Router"
+  | "SwitchL2"
+  | "SwitchL3"
+  | "PoeSwitch"
+  | "Camera"
+  | "NvrServer"
+  | "AccessPoint"
+  | "PcEndpoint"
+  | "Firewall"
+  | "Generic";
+
+export type PortMode = "Access" | "Trunk";
+
+export interface PortNetConfig {
+  port_id: string;
+  mode: PortMode;
+  vlan: string;
+  allowed_vlans: string;
+  speed_mbps: number | null;
+  admin_up: boolean;
+}
+
+export type LinkHealthStatus = "up" | "warning" | "down";
+
+export interface LinkEvaluation {
+  connector_id: number;
+  status: LinkHealthStatus;
+  speed_label: string;
+  reason: string | null;
+}
+
+export interface NetworkIssue {
+  id: string;
+  severity: "error" | "warning";
+  code: string;
+  message: string;
+  shape_id: number | null;
+  connector_id: number | null;
+}
+
+export interface SwitchPoeUsage {
+  shape_id: number;
+  switch_name: string;
+  used_watts: number;
+  budget_watts: number;
+  exceeded: boolean;
+}
+
+export interface NetworkValidationReport {
+  issues: NetworkIssue[];
+  link_states: LinkEvaluation[];
+  poe_usage: SwitchPoeUsage[];
+  healthy_links: number;
+  fault_links: number;
+}
+
+export interface PathHop {
+  shape_id: number;
+  connector_id: number | null;
+  device_name: string;
+  ip: string;
+  ok: boolean;
+  note: string;
+}
+
+export interface PathTraceResult {
+  success: boolean;
+  hops: PathHop[];
+  failed_hop_shape_id: number | null;
+  failed_connector_id: number | null;
+  reason: string;
+}
+
+export interface PingResult {
+  from_id: number;
+  to_id: number;
+  success: boolean;
+  rtt_ms: number | null;
+  packet_loss_pct: number;
+  hops: PathHop[];
+  failed_hop_shape_id: number | null;
+  failed_connector_id: number | null;
+  reason: string;
+}
+
+export interface CameraNvrTestRow {
+  camera_id: number;
+  camera_name: string;
+  camera_ip: string;
+  nvr_id: number | null;
+  nvr_name: string;
+  passed: boolean;
+  hops: number;
+  rtt_ms: number | null;
+  reason: string;
 }

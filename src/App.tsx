@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import logoImg from "./assets/nodera-logo.png";
-import { StencilRenderer } from "./components/StencilRenderer";
+import { getCameraLensOrigin, StencilRenderer } from "./components/StencilRenderer";
 import {
   alignShapes,
   clampZoom,
@@ -34,7 +34,14 @@ import {
 } from "./editor/history";
 import type {
   BomRow,
+  Camera,
+  CameraNvrTestRow,
   Connector,
+  DeviceRole,
+  LinkEvaluation,
+  NetworkIssue,
+  NetworkValidationReport,
+  PingResult,
   ConnectorKind,
   DocumentModel,
   GridConfig,
@@ -56,7 +63,7 @@ type MenuKey = "file" | "edit" | "export" | null;
 type ResizeHandle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
 type SettingsTab = "appearance" | "canvas" | "updates" | "about";
 
-const APP_VERSION = "1.2.0";
+const APP_VERSION = "1.3.0";
 const RECENT_FILES_KEY = "nodera.recentFiles.v1";
 const SETTINGS_KEY = "nodera.settings.v1";
 
@@ -212,6 +219,18 @@ export default function App() {
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
   const [showExitModal, setShowExitModal] = useState(false);
 
+  // Diagram | Network mode switch + separate camera per mode
+  const [editorMode, setEditorMode] = useState<"diagram" | "network">("diagram");
+  const savedCameraRef = useRef<{ diagram?: Camera; network?: Camera }>({});
+  const [netReport, setNetReport] = useState<NetworkValidationReport | null>(null);
+  const [netPanelTab, setNetPanelTab] = useState<"issues" | "ping" | "cameras" | null>(null);
+  const [pingMode, setPingMode] = useState(false);
+  const [pingSourceId, setPingSourceId] = useState<number | null>(null);
+  const [pingResult, setPingResult] = useState<PingResult | null>(null);
+  const [camTestRows, setCamTestRows] = useState<CameraNvrTestRow[] | null>(null);
+  const [hoveredDeviceId, setHoveredDeviceId] = useState<number | null>(null);
+  const [packetAnim, setPacketAnim] = useState<{ x: number; y: number; ok: boolean; label: string } | null>(null);
+
   const [tool, setTool] = useState<Tool>("select");
   const [activeStencilId, setActiveStencilId] = useState<string | null>(null);
   const [sidebarTab, setSidebarTab] = useState<"stencils" | "layers" | "templates">("stencils");
@@ -310,6 +329,164 @@ export default function App() {
     },
     [mutateDoc]
   );
+
+  const linkEvalMap = useMemo(() => {
+    const m = new Map<number, LinkEvaluation>();
+    if (netReport) {
+      for (const ls of netReport.link_states) m.set(ls.connector_id, ls);
+    }
+    return m;
+  }, [netReport]);
+
+  const runValidateNetwork = useCallback(
+    async (openPanel = false) => {
+      try {
+        const rep = await invoke<NetworkValidationReport>("validate_network", { page: activePage });
+        setNetReport(rep);
+        if (openPanel) setNetPanelTab("issues");
+      } catch (err) {
+        setErrorBanner(`Network validation failed: ${String(err)}`);
+      }
+    },
+    [activePage]
+  );
+
+  // Keep Network mode live-validated whenever page changes in Network mode
+  useEffect(() => {
+    if (editorMode === "network") {
+      void runValidateNetwork(false);
+    }
+  }, [editorMode, activePage, runValidateNetwork]);
+
+  const animatePacketAlongHops = useCallback(
+    (res: PingResult) => {
+      if (res.hops.length === 0) return;
+      const waypoints: { x: number; y: number; ok: boolean; label: string }[] = [];
+      for (const hop of res.hops) {
+        const sh = activePage.shapes.find((s) => s.id === hop.shape_id);
+        if (sh) {
+          waypoints.push({
+            x: sh.rect.x + sh.rect.w * 0.5,
+            y: sh.rect.y + sh.rect.h * 0.5,
+            ok: hop.ok,
+            label: hop.device_name,
+          });
+        }
+      }
+      if (waypoints.length === 0) return;
+      let step = 0;
+      const totalStepsPerSeg = 12;
+      const totalFrames = Math.max(1, (waypoints.length - 1) * totalStepsPerSeg);
+      const tick = () => {
+        if (waypoints.length === 1) {
+          setPacketAnim(waypoints[0]);
+          window.setTimeout(() => setPacketAnim(null), 1600);
+          return;
+        }
+        const seg = Math.min(waypoints.length - 2, Math.floor(step / totalStepsPerSeg));
+        const t = (step % totalStepsPerSeg) / totalStepsPerSeg;
+        const a = waypoints[seg];
+        const b = waypoints[seg + 1];
+        setPacketAnim({
+          x: a.x + (b.x - a.x) * t,
+          y: a.y + (b.y - a.y) * t,
+          ok: b.ok,
+          label: b.label,
+        });
+        step++;
+        if (step <= totalFrames) {
+          window.requestAnimationFrame(tick);
+        } else {
+          setPacketAnim({
+            x: waypoints[waypoints.length - 1].x,
+            y: waypoints[waypoints.length - 1].y,
+            ok: res.success,
+            label: res.success ? `OK (${res.rtt_ms ?? 2}ms)` : "FAIL",
+          });
+          window.setTimeout(() => setPacketAnim(null), 1800);
+        }
+      };
+      window.requestAnimationFrame(tick);
+    },
+    [activePage.shapes]
+  );
+
+  const runPingBetween = useCallback(
+    async (fromId: number, toId: number) => {
+      try {
+        const res = await invoke<PingResult>("ping", { page: activePage, fromId, toId });
+        setPingResult(res);
+        setNetPanelTab("ping");
+        animatePacketAlongHops(res);
+      } catch (err) {
+        setErrorBanner(`Ping failed: ${String(err)}`);
+      }
+    },
+    [activePage, animatePacketAlongHops]
+  );
+
+  const runCamerasToNvrTest = useCallback(async () => {
+    try {
+      const rows = await invoke<CameraNvrTestRow[]>("test_cameras_to_nvr", { page: activePage });
+      setCamTestRows(rows);
+      setNetPanelTab("cameras");
+    } catch (err) {
+      setErrorBanner(`Cameras -> NVR test failed: ${String(err)}`);
+    }
+  }, [activePage]);
+
+  const switchEditorMode = useCallback(
+    (nextMode: "diagram" | "network") => {
+      if (nextMode === editorMode) return;
+      // Preserve current mode camera and restore target mode camera
+      savedCameraRef.current[editorMode] = { ...activePage.camera };
+      const restored = savedCameraRef.current[nextMode];
+      if (restored) {
+        mutateActivePage((p) => ({ ...p, camera: { ...restored } }), false);
+      }
+      setEditorMode(nextMode);
+      setShowSettingsPage(false);
+      setOpenMenu(null);
+      setPingMode(false);
+      setPingSourceId(null);
+      if (nextMode === "network") {
+        setTool("select");
+      }
+    },
+    [activePage.camera, editorMode, mutateActivePage]
+  );
+
+  const focusIssue = useCallback(
+    (issue: NetworkIssue) => {
+      if (issue.shape_id !== null) {
+        const target = activePage.shapes.find((s) => s.id === issue.shape_id);
+        setSelectedIds(new Set([issue.shape_id]));
+        setSelectedConnId(null);
+        if (target && svgRef.current) {
+          const box = svgRef.current.getBoundingClientRect();
+          const cam = computeFitCamera([target], box.width, box.height, 140);
+          mutateActivePage((p) => ({ ...p, camera: cam }), false);
+        }
+      } else if (issue.connector_id !== null) {
+        setSelectedIds(new Set());
+        setSelectedConnId(issue.connector_id);
+        const conn = activePage.connectors.find((c) => c.id === issue.connector_id);
+        if (conn && svgRef.current) {
+          const endpoints = activePage.shapes.filter(
+            (s) => s.id === conn.from.shape_id || s.id === conn.to.shape_id
+          );
+          if (endpoints.length > 0) {
+            const box = svgRef.current.getBoundingClientRect();
+            const cam = computeFitCamera(endpoints, box.width, box.height, 100);
+            mutateActivePage((p) => ({ ...p, camera: cam }), false);
+          }
+        }
+      }
+    },
+    [activePage.connectors, activePage.shapes, mutateActivePage]
+  );
+
+
 
   const replaceDocument = useCallback((nextDoc: DocumentModel, filePath: string | null) => {
     setHistory(resetHistory(nextDoc));
@@ -1082,6 +1259,18 @@ export default function App() {
     const screenPt = getScreenPt(e);
     const worldPt = screenToWorld(screenPt, activePage.camera);
 
+    if (editorMode === "network" && pingMode) {
+      if (pingSourceId === null) {
+        setPingSourceId(shape.id);
+        setSelectedIds(new Set([shape.id]));
+        setStatusMsg(lang === "fa" ? "مقصد پینگ را انتخاب کنید..." : "Select Ping destination device...");
+      } else {
+        void runPingBetween(pingSourceId, shape.id);
+        setPingSourceId(null);
+      }
+      return;
+    }
+
     if (tool === "connect") {
       const nearest = findNearestPort(shape, shape.stencil_id ? stencilMap.get(shape.stencil_id) : undefined, worldPt);
       completeConnection(shape.id, nearest.port.id);
@@ -1574,7 +1763,8 @@ export default function App() {
               )}
             </div>
 
-            {/* EXPORT */}
+            {/* EXPORT (hidden in Network simulation mode) */}
+            {editorMode === "diagram" && (
             <div style={{ position: "relative" }}>
               <button
                 className={`menu-trigger ${openMenu === "export" ? "open" : ""}`}
@@ -1607,6 +1797,8 @@ export default function App() {
               )}
             </div>
 
+            )}
+
             {/* DEDICATED SETTINGS BUTTON */}
             <button
               className={`menu-trigger ${showSettingsPage ? "open" : ""}`}
@@ -1618,6 +1810,21 @@ export default function App() {
               ⚙ {lang === "fa" ? "تنظیمات" : "Settings"}
             </button>
           </nav>
+        </div>
+
+        <div className="mode-switch" onDoubleClick={(e) => e.stopPropagation()}>
+          <button
+            className={`mode-pill ${editorMode === "diagram" ? "active" : ""}`}
+            onClick={() => switchEditorMode("diagram")}
+          >
+            {lang === "fa" ? "نقشه" : "Diagram"}
+          </button>
+          <button
+            className={`mode-pill ${editorMode === "network" ? "active net" : ""}`}
+            onClick={() => switchEditorMode("network")}
+          >
+            {lang === "fa" ? "شبکه" : "Network"}
+          </button>
         </div>
 
         <div className="doc-title-bar" data-tauri-drag-region style={{ flex: 1, textAlign: "center" }}>
@@ -1868,8 +2075,55 @@ export default function App() {
         </div>
       ) : (
         <>
-          {/* Compact Tool Strip */}
+          {/* Compact Tool Strip (Diagram vs Network) */}
           <div className="toolbar">
+            {editorMode === "network" ? (
+              <>
+                <div className="tool-group">
+                  <button className="btn active" onClick={() => void runValidateNetwork(true)}>
+                    ✓ {lang === "fa" ? "بررسی شبکه (Validate)" : "Validate"}
+                  </button>
+                  <button
+                    className={`btn ${pingMode ? "active" : ""}`}
+                    onClick={() => {
+                      setPingMode((v) => !v);
+                      setPingSourceId(null);
+                      setStatusMsg(
+                        !pingMode
+                          ? lang === "fa"
+                            ? "دستگاه مبدأ پینگ را کلیک کنید"
+                            : "Click source device to Ping"
+                          : ""
+                      );
+                    }}
+                  >
+                    ⚡ {lang === "fa" ? "پینگ / تست مسیر" : "Ping / Test"}
+                  </button>
+                  <button className="btn" onClick={() => void runCamerasToNvrTest()}>
+                    📹 {lang === "fa" ? "تست دوربین‌ها → NVR" : "Test Cameras → NVR"}
+                  </button>
+                  {activePage.shapes.length === 0 && (
+                    <button className="btn" onClick={() => void handleLoadTemplate("building_cctv")}>
+                      {lang === "fa" ? "بارگذاری دموی CCTV" : "Load CCTV Demo"}
+                    </button>
+                  )}
+                </div>
+                {netReport && (
+                  <div className="tool-group" style={{ gap: 10, fontSize: 12 }}>
+                    <span className="badge-up">
+                      ● {formatDisplayDigits(String(netReport.healthy_links), persianDigits)} {lang === "fa" ? "سالم" : "OK"}
+                    </span>
+                    <span className={netReport.fault_links > 0 ? "badge-down" : "badge-up"}>
+                      ● {formatDisplayDigits(String(netReport.fault_links), persianDigits)} {lang === "fa" ? "خطا" : "Fault"}
+                    </span>
+                    <span style={{ color: "var(--muted)" }}>
+                      {formatDisplayDigits(String(netReport.issues.length), persianDigits)} {lang === "fa" ? "مشکل" : "issues"}
+                    </span>
+                  </div>
+                )}
+              </>
+            ) : (
+              <>
             <div className="tool-group">
               <button className={`btn ${tool === "select" ? "active" : ""}`} onClick={() => setTool("select")}>
                 {lang === "fa" ? "انتخاب" : "Select"}
@@ -1950,6 +2204,8 @@ export default function App() {
               </button>
             </div>
 
+              </>
+            )}
             <span style={{ color: "var(--muted)", fontSize: 11, marginInlineStart: "auto" }}>
               {statusMsg}
             </span>
@@ -2173,12 +2429,14 @@ export default function App() {
                     <line x1={-4000} y1={guideLines.y} x2={4000} y2={guideLines.y} stroke="#00E5E5" strokeDasharray="4 4" strokeWidth={1} />
                   )}
 
-                  {activePage.shapes.map((s) => {
+                  {editorMode === "diagram" && activePage.shapes.map((s) => {
                     if (!s.fov?.enabled) return null;
                     const layer = activePage.layers.find((l) => l.id === s.layer_id);
                     if (layer && !layer.visible) return null;
-                    const cx = s.rect.x + s.rect.w * 0.5;
-                    const cy = s.rect.y + s.rect.h * 0.5;
+                    const st = s.stencil_id ? stencilMap.get(s.stencil_id) : undefined;
+                    const lens = getCameraLensOrigin(s, st);
+                    const cx = lens.x;
+                    const cy = lens.y;
                     const r = Math.max(24, Math.min(500, s.fov.range_meters * 12));
                     const half = ((s.fov.angle_deg * 0.5) * Math.PI) / 180;
                     const hd = (s.fov.heading_deg * Math.PI) / 180;
@@ -2207,8 +2465,20 @@ export default function App() {
                     const pointsStr = pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
                     const mid = pts[Math.floor(pts.length / 2)];
                     const isSel = selectedConnId === conn.id;
-                    const strokeCol = isSel ? "#00E5E5" : rgbaToHex(conn.color);
-                    const lbl = formatConnectorLabel(conn);
+                    const ev = editorMode === "network" ? linkEvalMap.get(conn.id) : undefined;
+                    const netCol =
+                      ev?.status === "up"
+                        ? "#22C55E"
+                        : ev?.status === "warning"
+                        ? "#FACC15"
+                        : ev?.status === "down"
+                        ? "#EF4444"
+                        : rgbaToHex(conn.color);
+                    const strokeCol = isSel ? "#00E5E5" : editorMode === "network" ? netCol : rgbaToHex(conn.color);
+                    const lbl =
+                      editorMode === "network" && ev
+                        ? `${ev.speed_label}${ev.status === "down" ? " ✕" : ev.status === "warning" ? " ⚠" : ""}`
+                        : formatConnectorLabel(conn);
                     return (
                       <g
                         key={`conn-${conn.id}`}
@@ -2253,14 +2523,20 @@ export default function App() {
                     const rackSum = isRackCabinet(shape) ? summarizeRackLocal(shape, activePage.shapes) : null;
 
                     return (
-                      <g key={shape.id} onPointerDown={(e) => handleShapePointerDown(e, shape)}>
+                      <g
+                        key={shape.id}
+                        onPointerDown={(e) => handleShapePointerDown(e, shape)}
+                        onPointerEnter={() => editorMode === "network" && setHoveredDeviceId(shape.id)}
+                        onPointerLeave={() => setHoveredDeviceId((cur) => (cur === shape.id ? null : cur))}
+                      >
                         <StencilRenderer
                           shape={shape}
                           stencil={st}
                           zoom={activePage.camera.zoom}
                           isDark={themeMode === "dark"}
-                          isSelected={isSel}
+                          isSelected={isSel || pingSourceId === shape.id}
                           connectMode={tool === "connect"}
+                          networkMode={editorMode === "network"}
                           hoveredPortId={hoveredPort?.shapeId === shape.id ? hoveredPort.portId : null}
                           pendingFromPortId={pendingConnect?.shapeId === shape.id ? pendingConnect.portId : null}
                           rackSummary={rackSum}
@@ -2333,8 +2609,61 @@ export default function App() {
                       strokeWidth={1}
                     />
                   )}
+
+                  {/* Animated Packet Tracer-style Ping Packet */}
+                  {packetAnim && (
+                    <g pointerEvents="none">
+                      <circle
+                        cx={packetAnim.x}
+                        cy={packetAnim.y}
+                        r={10}
+                        fill={packetAnim.ok ? "#22C55E" : "#EF4444"}
+                        stroke="#FFFFFF"
+                        strokeWidth={2}
+                      />
+                      <text
+                        x={packetAnim.x}
+                        y={packetAnim.y - 15}
+                        textAnchor="middle"
+                        fill={packetAnim.ok ? "#22C55E" : "#EF4444"}
+                        stroke={themeMode === "dark" ? "#050609" : "#F4F7FB"}
+                        strokeWidth={3}
+                        style={{ paintOrder: "stroke" }}
+                        fontSize={11}
+                        fontWeight={600}
+                      >
+                        {packetAnim.label}
+                      </text>
+                    </g>
+                  )}
                 </g>
               </svg>
+
+              {/* Network mode hover mini-info card */}
+              {editorMode === "network" && hoveredDeviceId !== null && (() => {
+                const hd = activePage.shapes.find((s) => s.id === hoveredDeviceId);
+                if (!hd) return null;
+                const poe = netReport?.poe_usage.find((u) => u.shape_id === hd.id);
+                return (
+                  <div className="net-hover-card">
+                    <strong>{hd.text || `Device #${hd.id}`}</strong>
+                    <span style={{ color: "var(--muted)" }}>
+                      IP: <strong style={{ direction: "ltr" }}>{hd.meta.ip_address || "-"}</strong> • VLAN: {hd.meta.vlan || "-"}
+                    </span>
+                    <span style={{ color: "var(--muted)" }}>
+                      {poe
+                        ? `PoE: ${poe.used_watts}/${poe.budget_watts}W`
+                        : hd.meta.power_watts
+                        ? `Power: ${hd.meta.power_watts}W`
+                        : "Passive"}
+                      {" • "}
+                      <span className={hd.meta.active ? "badge-up" : "badge-down"}>
+                        {hd.meta.active ? "UP" : "OFFLINE"}
+                      </span>
+                    </span>
+                  </div>
+                );
+              })()}
             </main>
 
             {/* Right Inspector */}
@@ -2477,6 +2806,37 @@ export default function App() {
                       }}
                     />
                   </div>
+                  {editorMode === "network" && (
+                    <>
+                      <div className="prop-row">
+                        <span>{lang === "fa" ? "وضعیت لینک" : "Link State"}</span>
+                        <button
+                          className={`btn ${selectedConnector.enabled === false ? "danger" : "active"}`}
+                          onClick={() =>
+                            mutateActivePage((p) => ({
+                              ...p,
+                              connectors: p.connectors.map((c) =>
+                                c.id === selectedConnector.id ? { ...c, enabled: c.enabled === false } : c
+                              ),
+                            }))
+                          }
+                        >
+                          {selectedConnector.enabled === false
+                            ? lang === "fa"
+                              ? "قطع (وصل مجدد)"
+                              : "Cut (Restore)"
+                            : lang === "fa"
+                            ? "متصل (قطع لینک)"
+                            : "Connected (Cut)"}
+                        </button>
+                      </div>
+                      {linkEvalMap.get(selectedConnector.id)?.reason && (
+                        <div className="error-banner" style={{ borderRadius: 6 }}>
+                          {linkEvalMap.get(selectedConnector.id)?.reason}
+                        </div>
+                      )}
+                    </>
+                  )}
                   <button className="btn danger" onClick={handleDeleteSelection}>
                     {lang === "fa" ? "حذف کانکتور" : "Delete Connector"}
                   </button>
@@ -2643,6 +3003,135 @@ export default function App() {
                         }}
                       />
                     </div>
+                    {editorMode === "network" && (
+                      <>
+                        <div className="prop-row">
+                          <span>{lang === "fa" ? "نقش دستگاه" : "Role"}</span>
+                          <select
+                            className="select"
+                            value={singleSelectedShape.meta.device_role ?? ""}
+                            onChange={(e) => {
+                              const role = (e.target.value || null) as DeviceRole | null;
+                              mutateActivePage((p) => ({
+                                ...p,
+                                shapes: p.shapes.map((s) =>
+                                  s.id === singleSelectedShape.id
+                                    ? { ...s, meta: { ...s.meta, device_role: role } }
+                                    : s
+                                ),
+                              }));
+                            }}
+                          >
+                            <option value="">Auto</option>
+                            <option value="Router">Router</option>
+                            <option value="Firewall">Firewall</option>
+                            <option value="SwitchL2">L2 Switch</option>
+                            <option value="SwitchL3">L3 Switch</option>
+                            <option value="PoeSwitch">PoE Switch</option>
+                            <option value="Camera">Camera</option>
+                            <option value="NvrServer">NVR / Server</option>
+                            <option value="AccessPoint">Access Point</option>
+                            <option value="PcEndpoint">PC / Endpoint</option>
+                          </select>
+                        </div>
+                        <div className="prop-row">
+                          <span>{lang === "fa" ? "برق دستگاه" : "Power"}</span>
+                          <button
+                            className={`btn ${singleSelectedShape.meta.active ? "active" : "danger"}`}
+                            onClick={() =>
+                              mutateActivePage((p) => ({
+                                ...p,
+                                shapes: p.shapes.map((s) =>
+                                  s.id === singleSelectedShape.id
+                                    ? { ...s, meta: { ...s.meta, active: !s.meta.active } }
+                                    : s
+                                ),
+                              }))
+                            }
+                          >
+                            {singleSelectedShape.meta.active
+                              ? lang === "fa"
+                                ? "روشن (خاموش کن)"
+                                : "Online (Power Off)"
+                              : lang === "fa"
+                              ? "خاموش (روشن کن)"
+                              : "Offline (Power On)"}
+                          </button>
+                        </div>
+                        <div className="prop-row">
+                          <span>Subnet</span>
+                          <input
+                            className="input ltr"
+                            placeholder="255.255.255.0"
+                            value={singleSelectedShape.meta.subnet_mask ?? ""}
+                            onChange={(e) => {
+                              const subnet_mask = e.target.value;
+                              mutateActivePage((p) => ({
+                                ...p,
+                                shapes: p.shapes.map((s) =>
+                                  s.id === singleSelectedShape.id ? { ...s, meta: { ...s.meta, subnet_mask } } : s
+                                ),
+                              }));
+                            }}
+                          />
+                        </div>
+                        <div className="prop-row">
+                          <span>Gateway</span>
+                          <input
+                            className="input ltr"
+                            placeholder="192.168.20.1"
+                            value={singleSelectedShape.meta.gateway ?? ""}
+                            onChange={(e) => {
+                              const gateway = e.target.value;
+                              mutateActivePage((p) => ({
+                                ...p,
+                                shapes: p.shapes.map((s) =>
+                                  s.id === singleSelectedShape.id ? { ...s, meta: { ...s.meta, gateway } } : s
+                                ),
+                              }));
+                            }}
+                          />
+                        </div>
+                        <div className="prop-row">
+                          <span>PoE Budget</span>
+                          <input
+                            className="input ltr"
+                            type="number"
+                            placeholder="W"
+                            value={singleSelectedShape.meta.poe_budget_watts ?? ""}
+                            onChange={(e) => {
+                              const poe_budget_watts = e.target.value ? Number(e.target.value) : null;
+                              mutateActivePage((p) => ({
+                                ...p,
+                                shapes: p.shapes.map((s) =>
+                                  s.id === singleSelectedShape.id
+                                    ? { ...s, meta: { ...s.meta, poe_budget_watts } }
+                                    : s
+                                ),
+                              }));
+                            }}
+                          />
+                        </div>
+                        <div className="prop-row">
+                          <span>STP</span>
+                          <button
+                            className={`btn ${singleSelectedShape.meta.stp_enabled ? "active" : ""}`}
+                            onClick={() =>
+                              mutateActivePage((p) => ({
+                                ...p,
+                                shapes: p.shapes.map((s) =>
+                                  s.id === singleSelectedShape.id
+                                    ? { ...s, meta: { ...s.meta, stp_enabled: !s.meta.stp_enabled } }
+                                    : s
+                                ),
+                              }))
+                            }
+                          >
+                            {singleSelectedShape.meta.stp_enabled ? "STP On" : "STP Off"}
+                          </button>
+                        </div>
+                      </>
+                    )}
                     <button className="btn danger" onClick={handleDeleteSelection}>
                       {lang === "fa" ? "حذف شکل" : "Delete Shape"}
                     </button>
@@ -2669,6 +3158,116 @@ export default function App() {
               )}
             </aside>
           </div>
+
+          {/* Network Mode Bottom Panel (Validate Issues / Ping Trace / Cameras -> NVR Table) */}
+          {editorMode === "network" && netPanelTab && (
+            <section className="net-panel">
+              <div className="net-panel-header">
+                <div style={{ display: "flex", gap: 6 }}>
+                  <button
+                    className={`btn ${netPanelTab === "issues" ? "active" : ""}`}
+                    onClick={() => setNetPanelTab("issues")}
+                  >
+                    {lang === "fa" ? "مشکلات شبکه" : "Issues"} ({netReport?.issues.length ?? 0})
+                  </button>
+                  <button
+                    className={`btn ${netPanelTab === "ping" ? "active" : ""}`}
+                    onClick={() => setNetPanelTab("ping")}
+                  >
+                    {lang === "fa" ? "نتیجه پینگ" : "Ping Result"}
+                  </button>
+                  <button
+                    className={`btn ${netPanelTab === "cameras" ? "active" : ""}`}
+                    onClick={() => setNetPanelTab("cameras")}
+                  >
+                    {lang === "fa" ? "دوربین‌ها → NVR" : "Cameras → NVR"}
+                  </button>
+                </div>
+                <button className="win-btn" onClick={() => setNetPanelTab(null)}>
+                  ✕
+                </button>
+              </div>
+
+              <div className="net-panel-body">
+                {netPanelTab === "issues" &&
+                  (netReport && netReport.issues.length > 0 ? (
+                    netReport.issues.map((iss) => (
+                      <button key={iss.id} className="issue-row" onClick={() => focusIssue(iss)}>
+                        <span>
+                          <span className={iss.severity === "error" ? "badge-down" : "badge-warn"}>
+                            [{iss.code}]
+                          </span>{" "}
+                          {iss.message}
+                        </span>
+                        <span style={{ color: "var(--muted)", fontSize: 11 }}>
+                          {lang === "fa" ? "نمایش روی نقشه →" : "Focus →"}
+                        </span>
+                      </button>
+                    ))
+                  ) : (
+                    <div className="badge-up" style={{ padding: 8 }}>
+                      {lang === "fa" ? "✓ هیچ خطایی در شبکه پیدا نشد." : "✓ No network issues found."}
+                    </div>
+                  ))}
+
+                {netPanelTab === "ping" &&
+                  (pingResult ? (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                      <div className={pingResult.success ? "badge-up" : "badge-down"}>
+                        {pingResult.success ? "✓ PASS" : "✕ FAIL"} — {pingResult.reason} (Loss:{" "}
+                        {pingResult.packet_loss_pct}%)
+                      </div>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+                        {pingResult.hops.map((h, idx) => (
+                          <span key={idx} className="page-tab">
+                            <span className={h.ok ? "badge-up" : "badge-down"}>{h.ok ? "●" : "✕"}</span>
+                            {h.device_name} {h.ip ? `(${h.ip})` : ""}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <div style={{ color: "var(--muted)", padding: 6 }}>
+                      {lang === "fa"
+                        ? "روی دکمه «پینگ / تست مسیر» بزنید و سپس دستگاه مبدأ و مقصد را کلیک کنید."
+                        : "Click 'Ping / Test', then pick a source and destination device."}
+                    </div>
+                  ))}
+
+                {netPanelTab === "cameras" &&
+                  (camTestRows && camTestRows.length > 0 ? (
+                    <table className="bom-table">
+                      <thead>
+                        <tr>
+                          <th>{lang === "fa" ? "دوربین" : "Camera"}</th>
+                          <th>IP</th>
+                          <th>NVR</th>
+                          <th>{lang === "fa" ? "وضعیت" : "Status"}</th>
+                          <th>{lang === "fa" ? "توضیح" : "Reason"}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {camTestRows.map((row) => (
+                          <tr key={row.camera_id}>
+                            <td>{row.camera_name}</td>
+                            <td style={{ direction: "ltr" }}>{row.camera_ip || "-"}</td>
+                            <td>{row.nvr_name}</td>
+                            <td className={row.passed ? "badge-up" : "badge-down"}>
+                              {row.passed ? `PASS (${row.rtt_ms ?? 2}ms)` : "FAIL"}
+                            </td>
+                            <td>{row.reason}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  ) : (
+                    <div style={{ color: "var(--muted)", padding: 6 }}>
+                      {lang === "fa" ? "دوربینی روی صفحه یافت نشد." : "No cameras found on this page."}
+                    </div>
+                  ))}
+              </div>
+            </section>
+          )}
 
           {/* Statusbar */}
           <footer className="statusbar">

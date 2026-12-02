@@ -139,6 +139,46 @@ impl Default for FovConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DeviceRole {
+    Router,
+    SwitchL2,
+    SwitchL3,
+    PoeSwitch,
+    Camera,
+    NvrServer,
+    AccessPoint,
+    PcEndpoint,
+    Firewall,
+    Generic,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum PortMode {
+    #[default]
+    Access,
+    Trunk,
+}
+
+fn default_port_up() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PortNetConfig {
+    pub port_id: String,
+    #[serde(default)]
+    pub mode: PortMode,
+    #[serde(default)]
+    pub vlan: String,
+    #[serde(default)]
+    pub allowed_vlans: String,
+    #[serde(default)]
+    pub speed_mbps: Option<u32>,
+    #[serde(default = "default_port_up")]
+    pub admin_up: bool,
+}
+
 /// Editable engineering metadata attached to any equipment shape (used for BOM export).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct EquipmentMeta {
@@ -154,6 +194,18 @@ pub struct EquipmentMeta {
     pub rack_u_height: Option<u8>,
     pub power_watts: Option<u16>,
     pub notes: String,
+    #[serde(default)]
+    pub device_role: Option<DeviceRole>,
+    #[serde(default)]
+    pub subnet_mask: String,
+    #[serde(default)]
+    pub gateway: String,
+    #[serde(default)]
+    pub poe_budget_watts: Option<u16>,
+    #[serde(default)]
+    pub stp_enabled: bool,
+    #[serde(default)]
+    pub port_configs: Vec<PortNetConfig>,
 }
 
 /// Complete data-driven stencil definition.

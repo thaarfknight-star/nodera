@@ -115,6 +115,7 @@ fn link(
         length_meters: meters,
         color,
         width: 2.0,
+        enabled: true,
     });
 }
 
@@ -129,7 +130,7 @@ pub fn create_from_template(template_id: &str) -> Document {
                 0,
                 "nvr_16ch",
                 60.0,
-                90.0,
+                80.0,
                 "NVR مرکزی ۱۶ کانال",
                 "192.168.20.5",
                 "20",
@@ -140,7 +141,7 @@ pub fn create_from_template(template_id: &str) -> Document {
                 0,
                 "switch_24p_poe",
                 60.0,
-                210.0,
+                220.0,
                 "سوئیچ PoE دوربین‌ها",
                 "192.168.20.2",
                 "20",
@@ -150,8 +151,8 @@ pub fn create_from_template(template_id: &str) -> Document {
                 &mut doc,
                 0,
                 "cam_bullet",
-                440.0,
-                70.0,
+                460.0,
+                50.0,
                 "دوربین ورودی اصلی",
                 "192.168.20.11",
                 "20",
@@ -167,8 +168,8 @@ pub fn create_from_template(template_id: &str) -> Document {
                 &mut doc,
                 0,
                 "cam_dome",
-                440.0,
-                200.0,
+                460.0,
+                170.0,
                 "دوربین لابی",
                 "192.168.20.12",
                 "20",
@@ -184,8 +185,8 @@ pub fn create_from_template(template_id: &str) -> Document {
                 &mut doc,
                 0,
                 "cam_ptz",
-                440.0,
-                330.0,
+                460.0,
+                285.0,
                 "دوربین پارکینگ PTZ",
                 "192.168.20.13",
                 "20",
@@ -197,19 +198,36 @@ pub fn create_from_template(template_id: &str) -> Document {
                     color_rgba: [22, 139, 255, 48],
                 }),
             );
-            link(&mut doc, 0, nvr, sw, LinkMedia::Utp, "1G", "20", Some(2.0));
-            link(&mut doc, 0, sw, c1, LinkMedia::Utp, "PoE", "20", Some(28.0));
-            link(&mut doc, 0, sw, c2, LinkMedia::Utp, "PoE", "20", Some(16.0));
-            link(
+            // Deliberate fault camera (VLAN 30 mismatch + 125m UTP > 100m) for Network mode demo
+            let c4 = place_stencil(
                 &mut doc,
                 0,
-                sw,
-                c3,
-                LinkMedia::Utp,
-                "PoE+",
-                "20",
-                Some(42.0),
+                "cam_lpr",
+                460.0,
+                430.0,
+                "دوربین گیت LPR (خطای VLAN/کابل)",
+                "192.168.20.14",
+                "30",
+                Some(FovConfig {
+                    enabled: true,
+                    angle_deg: 45.0,
+                    range_meters: 25.0,
+                    heading_deg: 0.0,
+                    color_rgba: [250, 204, 21, 52],
+                }),
             );
+            for s in &mut doc.pages[0].shapes {
+                s.meta.subnet_mask = "255.255.255.0".into();
+                s.meta.gateway = "192.168.20.1".into();
+                if s.id == sw {
+                    s.meta.poe_budget_watts = Some(120);
+                }
+            }
+            link(&mut doc, 0, nvr, sw, LinkMedia::Utp, "1G", "20", Some(2.0));
+            link(&mut doc, 0, sw, c1, LinkMedia::Utp, "1G", "20", Some(28.0));
+            link(&mut doc, 0, sw, c2, LinkMedia::Utp, "1G", "20", Some(16.0));
+            link(&mut doc, 0, sw, c3, LinkMedia::Utp, "1G", "20", Some(42.0));
+            link(&mut doc, 0, sw, c4, LinkMedia::Utp, "1G", "30", Some(125.0));
         }
         "office_lan_vlan" => {
             doc.title = "شبکه LAN اداری با VLAN".into();

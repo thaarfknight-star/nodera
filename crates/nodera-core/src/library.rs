@@ -243,53 +243,635 @@ fn make_rack(id: &str, u: u8, wall: bool) -> StencilDef {
     }
 }
 
-fn make_camera(id: &str, name_en: &str, name_fa: &str, is_dome: bool) -> StencilDef {
-    let prims = if is_dome {
-        vec![
-            VectorPrimitive::Circle {
-                ncx: 0.5,
-                ncy: 0.5,
-                nr: 0.46,
-                fill_token: Some("chassis".into()),
-                stroke_token: Some("cyan".into()),
-                min_zoom: 0.0,
-            },
-            VectorPrimitive::CameraLens {
-                ncx: 0.5,
-                ncy: 0.5,
-                nr: 0.22,
-                min_zoom: 0.5,
-            },
-            VectorPrimitive::LedDot {
-                ncx: 0.74,
-                ncy: 0.28,
-                min_zoom: 0.65,
-            },
-        ]
-    } else {
-        vec![
-            VectorPrimitive::Rect {
-                nx: 0.08,
-                ny: 0.22,
-                nw: 0.76,
-                nh: 0.56,
-                radius: 6.0,
-                fill_token: Some("chassis".into()),
-                stroke_token: Some("cyan".into()),
-                min_zoom: 0.0,
-            },
-            VectorPrimitive::CameraLens {
-                ncx: 0.84,
-                ncy: 0.5,
-                nr: 0.16,
-                min_zoom: 0.45,
-            },
-            VectorPrimitive::LedDot {
-                ncx: 0.22,
-                ncy: 0.36,
-                min_zoom: 0.65,
-            },
-        ]
+fn make_camera(id: &str, name_en: &str, name_fa: &str, _is_dome: bool) -> StencilDef {
+    let (default_size, default_watts, prims) = match id {
+        // Bullet Camera (ref: A2Z Security, FieldMarkup, ArcSite CAD):
+        // 1. Elongated cylindrical horizontal housing
+        // 2. Overhanging top sun-shield / rain visor
+        // 3. Rear wall-mount backplate + articulated arm
+        // 4. Front-mounted varifocal lens at the right tip + status LED
+        "cam_bullet" => (
+            Size::new(96.0, 48.0),
+            Some(12),
+            vec![
+                // Wall-mount backplate & articulated arm
+                VectorPrimitive::Rect {
+                    nx: 0.03,
+                    ny: 0.22,
+                    nw: 0.09,
+                    nh: 0.56,
+                    radius: 2.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("muted".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Line {
+                    nx1: 0.12,
+                    ny1: 0.50,
+                    nx2: 0.24,
+                    ny2: 0.50,
+                    stroke_token: "muted".into(),
+                    width: 2.4,
+                    min_zoom: 0.0,
+                },
+                // Main cylindrical bullet body
+                VectorPrimitive::Rect {
+                    nx: 0.24,
+                    ny: 0.24,
+                    nw: 0.58,
+                    nh: 0.52,
+                    radius: 6.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("cyan".into()),
+                    min_zoom: 0.0,
+                },
+                // Overhanging top sun-shield visor
+                VectorPrimitive::Rect {
+                    nx: 0.21,
+                    ny: 0.12,
+                    nw: 0.72,
+                    nh: 0.13,
+                    radius: 3.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("cyan".into()),
+                    min_zoom: 0.0,
+                },
+                // Front lens bezel
+                VectorPrimitive::CameraLens {
+                    ncx: 0.85,
+                    ncy: 0.50,
+                    nr: 0.24,
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::LedDot {
+                    ncx: 0.34,
+                    ncy: 0.38,
+                    min_zoom: 0.55,
+                },
+            ],
+        ),
+
+        // Box / Cube Camera (ref: A2Z Security, SourceSecurity C/CS-mount, ArcSite):
+        // 1. Sharp-cornered rectangular chassis housing
+        // 2. Stepped protruding C/CS-mount lens barrel on the front
+        // 3. Bottom pedestal stem + flat mounting base plate
+        // 4. Side ventilation/status markings
+        "cam_box" => (
+            Size::new(92.0, 56.0),
+            Some(10),
+            vec![
+                // Rectangular box chassis
+                VectorPrimitive::Rect {
+                    nx: 0.08,
+                    ny: 0.14,
+                    nw: 0.54,
+                    nh: 0.54,
+                    radius: 2.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("accent".into()),
+                    min_zoom: 0.0,
+                },
+                // Stepped C/CS-mount lens barrel
+                VectorPrimitive::Rect {
+                    nx: 0.62,
+                    ny: 0.22,
+                    nw: 0.17,
+                    nh: 0.38,
+                    radius: 2.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("accent".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Rect {
+                    nx: 0.79,
+                    ny: 0.28,
+                    nw: 0.10,
+                    nh: 0.26,
+                    radius: 1.5,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("cyan".into()),
+                    min_zoom: 0.0,
+                },
+                // Bottom tripod/pedestal mount
+                VectorPrimitive::Rect {
+                    nx: 0.28,
+                    ny: 0.68,
+                    nw: 0.14,
+                    nh: 0.15,
+                    radius: 1.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("muted".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Rect {
+                    nx: 0.16,
+                    ny: 0.83,
+                    nw: 0.38,
+                    nh: 0.11,
+                    radius: 2.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("muted".into()),
+                    min_zoom: 0.0,
+                },
+                // Front lens glass
+                VectorPrimitive::CameraLens {
+                    ncx: 0.90,
+                    ncy: 0.41,
+                    nr: 0.16,
+                    min_zoom: 0.0,
+                },
+                // Side vent slots (LOD)
+                VectorPrimitive::Line {
+                    nx1: 0.18,
+                    ny1: 0.30,
+                    nx2: 0.48,
+                    ny2: 0.30,
+                    stroke_token: "muted".into(),
+                    width: 1.2,
+                    min_zoom: 0.55,
+                },
+                VectorPrimitive::Line {
+                    nx1: 0.18,
+                    ny1: 0.42,
+                    nx2: 0.48,
+                    ny2: 0.42,
+                    stroke_token: "muted".into(),
+                    width: 1.2,
+                    min_zoom: 0.55,
+                },
+                VectorPrimitive::LedDot {
+                    ncx: 0.20,
+                    ncy: 0.55,
+                    min_zoom: 0.55,
+                },
+            ],
+        ),
+
+        // LPR / ANPR License Plate Camera (ref: ENS Security, Milesight, i-PRO ANPR):
+        // 1. Heavy cast-aluminum extended bullet body with protective top hood
+        // 2. High-power 4-LED IR illuminator array flanking the telephoto lens
+        // 3. Distinct amber/warning LPR accent stripe & plate-capture badge bar
+        // 4. Sturdy rear 3-axis wall bracket
+        "cam_lpr" => (
+            Size::new(108.0, 56.0),
+            Some(18),
+            vec![
+                // Heavy rear wall bracket
+                VectorPrimitive::Rect {
+                    nx: 0.02,
+                    ny: 0.22,
+                    nw: 0.09,
+                    nh: 0.56,
+                    radius: 2.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("warning".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Line {
+                    nx1: 0.11,
+                    ny1: 0.50,
+                    nx2: 0.19,
+                    ny2: 0.50,
+                    stroke_token: "warning".into(),
+                    width: 2.6,
+                    min_zoom: 0.0,
+                },
+                // Main heavy ANPR housing
+                VectorPrimitive::Rect {
+                    nx: 0.19,
+                    ny: 0.18,
+                    nw: 0.65,
+                    nh: 0.64,
+                    radius: 5.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("warning".into()),
+                    min_zoom: 0.0,
+                },
+                // Protective top sun/rain hood
+                VectorPrimitive::Rect {
+                    nx: 0.16,
+                    ny: 0.08,
+                    nw: 0.74,
+                    nh: 0.11,
+                    radius: 2.5,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("warning".into()),
+                    min_zoom: 0.0,
+                },
+                // Distinct LPR accent stripe / plate badge
+                VectorPrimitive::Rect {
+                    nx: 0.25,
+                    ny: 0.36,
+                    nw: 0.34,
+                    nh: 0.28,
+                    radius: 2.0,
+                    fill_token: Some("warning".into()),
+                    stroke_token: None,
+                    min_zoom: 0.35,
+                },
+                // Telephoto front lens
+                VectorPrimitive::CameraLens {
+                    ncx: 0.84,
+                    ncy: 0.50,
+                    nr: 0.21,
+                    min_zoom: 0.0,
+                },
+                // Prominent 4-LED IR illuminator array around lens
+                VectorPrimitive::Circle {
+                    ncx: 0.72,
+                    ncy: 0.29,
+                    nr: 0.06,
+                    fill_token: Some("danger".into()),
+                    stroke_token: None,
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::Circle {
+                    ncx: 0.72,
+                    ncy: 0.71,
+                    nr: 0.06,
+                    fill_token: Some("danger".into()),
+                    stroke_token: None,
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::Circle {
+                    ncx: 0.93,
+                    ncy: 0.29,
+                    nr: 0.06,
+                    fill_token: Some("danger".into()),
+                    stroke_token: None,
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::Circle {
+                    ncx: 0.93,
+                    ncy: 0.71,
+                    nr: 0.06,
+                    fill_token: Some("danger".into()),
+                    stroke_token: None,
+                    min_zoom: 0.35,
+                },
+            ],
+        ),
+
+        // Dome Camera (ref: Avigilon, TrueHomeProtection, FieldMarkup):
+        // 1. Wide ceiling-mount base flange across the top
+        // 2. Stepped protective collar ring
+        // 3. Tinted half-sphere vandal-resistant bubble
+        // 4. Enclosed directional lens visible inside bubble + specular highlight
+        "cam_dome" => (
+            Size::new(72.0, 66.0),
+            Some(10),
+            vec![
+                // Ceiling-mount flange
+                VectorPrimitive::Rect {
+                    nx: 0.06,
+                    ny: 0.08,
+                    nw: 0.88,
+                    nh: 0.16,
+                    radius: 4.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("cyan".into()),
+                    min_zoom: 0.0,
+                },
+                // Protective IK10 collar
+                VectorPrimitive::Rect {
+                    nx: 0.15,
+                    ny: 0.24,
+                    nw: 0.70,
+                    nh: 0.11,
+                    radius: 2.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("muted".into()),
+                    min_zoom: 0.0,
+                },
+                // Tinted glass bubble
+                VectorPrimitive::Circle {
+                    ncx: 0.50,
+                    ncy: 0.56,
+                    nr: 0.34,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("cyan".into()),
+                    min_zoom: 0.0,
+                },
+                // Inner enclosed lens
+                VectorPrimitive::CameraLens {
+                    ncx: 0.55,
+                    ncy: 0.60,
+                    nr: 0.16,
+                    min_zoom: 0.0,
+                },
+                // Specular highlight bar on bubble (LOD)
+                VectorPrimitive::Line {
+                    nx1: 0.28,
+                    ny1: 0.44,
+                    nx2: 0.38,
+                    ny2: 0.38,
+                    stroke_token: "cyan".into(),
+                    width: 1.5,
+                    min_zoom: 0.5,
+                },
+                VectorPrimitive::LedDot {
+                    ncx: 0.78,
+                    ncy: 0.16,
+                    min_zoom: 0.55,
+                },
+            ],
+        ),
+
+        // Fisheye 360° Camera (ref: CCTV Camera World, ENS Security, FieldMarkup 360°):
+        // 1. Low-profile flat circular ceiling disc (violet ring accent)
+        // 2. Recessed inner concentric optic bezel
+        // 3. Prominent bulging central 360° wide-angle lens
+        // 4. 8 radial orientation tick marks around perimeter (360° panoramic cue)
+        "cam_fisheye" => (
+            Size::new(72.0, 72.0),
+            Some(12),
+            vec![
+                // Outer flat circular ceiling disc
+                VectorPrimitive::Circle {
+                    ncx: 0.50,
+                    ncy: 0.50,
+                    nr: 0.46,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("violet".into()),
+                    min_zoom: 0.0,
+                },
+                // Inner bezel ring
+                VectorPrimitive::Circle {
+                    ncx: 0.50,
+                    ncy: 0.50,
+                    nr: 0.33,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("cyan".into()),
+                    min_zoom: 0.0,
+                },
+                // Bulging central 360 lens
+                VectorPrimitive::CameraLens {
+                    ncx: 0.50,
+                    ncy: 0.50,
+                    nr: 0.21,
+                    min_zoom: 0.0,
+                },
+                // 4 cardinal + 4 diagonal 360° marks
+                VectorPrimitive::Line {
+                    nx1: 0.50,
+                    ny1: 0.06,
+                    nx2: 0.50,
+                    ny2: 0.15,
+                    stroke_token: "violet".into(),
+                    width: 1.8,
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::Line {
+                    nx1: 0.50,
+                    ny1: 0.85,
+                    nx2: 0.50,
+                    ny2: 0.94,
+                    stroke_token: "violet".into(),
+                    width: 1.8,
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::Line {
+                    nx1: 0.06,
+                    ny1: 0.50,
+                    nx2: 0.15,
+                    ny2: 0.50,
+                    stroke_token: "violet".into(),
+                    width: 1.8,
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::Line {
+                    nx1: 0.85,
+                    ny1: 0.50,
+                    nx2: 0.94,
+                    ny2: 0.50,
+                    stroke_token: "violet".into(),
+                    width: 1.8,
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::Line {
+                    nx1: 0.19,
+                    ny1: 0.19,
+                    nx2: 0.25,
+                    ny2: 0.25,
+                    stroke_token: "cyan".into(),
+                    width: 1.4,
+                    min_zoom: 0.55,
+                },
+                VectorPrimitive::Line {
+                    nx1: 0.81,
+                    ny1: 0.19,
+                    nx2: 0.75,
+                    ny2: 0.25,
+                    stroke_token: "cyan".into(),
+                    width: 1.4,
+                    min_zoom: 0.55,
+                },
+                VectorPrimitive::Line {
+                    nx1: 0.19,
+                    ny1: 0.81,
+                    nx2: 0.25,
+                    ny2: 0.75,
+                    stroke_token: "cyan".into(),
+                    width: 1.4,
+                    min_zoom: 0.55,
+                },
+                VectorPrimitive::Line {
+                    nx1: 0.81,
+                    ny1: 0.81,
+                    nx2: 0.75,
+                    ny2: 0.75,
+                    stroke_token: "cyan".into(),
+                    width: 1.4,
+                    min_zoom: 0.55,
+                },
+            ],
+        ),
+
+        // Turret / Eyeball Camera (ref: Avigilon, GSGI Corp, A2Z Security):
+        // 1. Thick circular socket ring base (open, no glass dome cover)
+        // 2. Offset ball-and-socket eyeball sphere seated inside the collar
+        // 3. Flat-face exposed lens + dedicated IR LED ring around lens
+        "cam_turret" => (
+            Size::new(70.0, 68.0),
+            Some(10),
+            vec![
+                // Outer mounting ring collar
+                VectorPrimitive::Circle {
+                    ncx: 0.50,
+                    ncy: 0.50,
+                    nr: 0.45,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("accent".into()),
+                    min_zoom: 0.0,
+                },
+                // Seated ball-and-socket eyeball
+                VectorPrimitive::Circle {
+                    ncx: 0.53,
+                    ncy: 0.50,
+                    nr: 0.31,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("cyan".into()),
+                    min_zoom: 0.0,
+                },
+                // Exposed eyeball lens
+                VectorPrimitive::CameraLens {
+                    ncx: 0.58,
+                    ncy: 0.50,
+                    nr: 0.15,
+                    min_zoom: 0.0,
+                },
+                // Small IR LED ring around eyeball lens
+                VectorPrimitive::Circle {
+                    ncx: 0.58,
+                    ncy: 0.27,
+                    nr: 0.045,
+                    fill_token: Some("danger".into()),
+                    stroke_token: None,
+                    min_zoom: 0.45,
+                },
+                VectorPrimitive::Circle {
+                    ncx: 0.58,
+                    ncy: 0.73,
+                    nr: 0.045,
+                    fill_token: Some("danger".into()),
+                    stroke_token: None,
+                    min_zoom: 0.45,
+                },
+                VectorPrimitive::Circle {
+                    ncx: 0.35,
+                    ncy: 0.50,
+                    nr: 0.045,
+                    fill_token: Some("danger".into()),
+                    stroke_token: None,
+                    min_zoom: 0.45,
+                },
+                VectorPrimitive::LedDot {
+                    ncx: 0.20,
+                    ncy: 0.24,
+                    min_zoom: 0.55,
+                },
+            ],
+        ),
+
+        // PTZ Speed Dome Camera (ref: Honeywell HDZ PTZ, EnviroCams, B&H PTZ mounts):
+        // 1. Visibly larger overall footprint than fixed cameras (84x98)
+        // 2. Wall-mount backplate + gooseneck/yoke arm + pendant drop stem
+        // 3. Tall cylindrical pan-tilt motor housing above a spherical speed-dome head
+        // 4. Magenta PTZ accent ring + directional pan/tilt indicator ticks
+        "cam_ptz" => (
+            Size::new(84.0, 98.0),
+            Some(28),
+            vec![
+                // Wall backplate
+                VectorPrimitive::Rect {
+                    nx: 0.04,
+                    ny: 0.06,
+                    nw: 0.12,
+                    nh: 0.28,
+                    radius: 2.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("muted".into()),
+                    min_zoom: 0.0,
+                },
+                // Gooseneck / yoke arm
+                VectorPrimitive::Rect {
+                    nx: 0.16,
+                    ny: 0.13,
+                    nw: 0.44,
+                    nh: 0.10,
+                    radius: 3.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("muted".into()),
+                    min_zoom: 0.0,
+                },
+                // Pendant stem
+                VectorPrimitive::Rect {
+                    nx: 0.48,
+                    ny: 0.22,
+                    nw: 0.14,
+                    nh: 0.13,
+                    radius: 2.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("muted".into()),
+                    min_zoom: 0.0,
+                },
+                // Tall pan-tilt motor upper housing
+                VectorPrimitive::Rect {
+                    nx: 0.26,
+                    ny: 0.34,
+                    nw: 0.58,
+                    nh: 0.25,
+                    radius: 6.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("magenta".into()),
+                    min_zoom: 0.0,
+                },
+                // Large spherical speed-dome head
+                VectorPrimitive::Circle {
+                    ncx: 0.55,
+                    ncy: 0.70,
+                    nr: 0.28,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("magenta".into()),
+                    min_zoom: 0.0,
+                },
+                // Pan-tilt optical zoom lens
+                VectorPrimitive::CameraLens {
+                    ncx: 0.61,
+                    ncy: 0.72,
+                    nr: 0.14,
+                    min_zoom: 0.0,
+                },
+                // Pan/tilt motion indicator ticks (LOD)
+                VectorPrimitive::Line {
+                    nx1: 0.16,
+                    ny1: 0.70,
+                    nx2: 0.24,
+                    ny2: 0.70,
+                    stroke_token: "cyan".into(),
+                    width: 1.8,
+                    min_zoom: 0.45,
+                },
+                VectorPrimitive::Line {
+                    nx1: 0.86,
+                    ny1: 0.70,
+                    nx2: 0.94,
+                    ny2: 0.70,
+                    stroke_token: "cyan".into(),
+                    width: 1.8,
+                    min_zoom: 0.45,
+                },
+                VectorPrimitive::LedDot {
+                    ncx: 0.36,
+                    ncy: 0.45,
+                    min_zoom: 0.55,
+                },
+            ],
+        ),
+
+        // Fallback for any custom camera stencil
+        _ => (
+            Size::new(76.0, 48.0),
+            Some(12),
+            vec![
+                VectorPrimitive::Rect {
+                    nx: 0.10,
+                    ny: 0.20,
+                    nw: 0.72,
+                    nh: 0.60,
+                    radius: 6.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("cyan".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::CameraLens {
+                    ncx: 0.82,
+                    ncy: 0.50,
+                    nr: 0.20,
+                    min_zoom: 0.0,
+                },
+            ],
+        ),
     };
 
     StencilDef {
@@ -304,13 +886,9 @@ fn make_camera(id: &str, name_en: &str, name_fa: &str, is_dome: bool) -> Stencil
             "مداربسته".into(),
             id.into(),
         ],
-        default_size: if is_dome {
-            Size::new(56.0, 56.0)
-        } else {
-            Size::new(72.0, 44.0)
-        },
+        default_size,
         rack_units: None,
-        default_watts: Some(12),
+        default_watts,
         supports_fov: true,
         primitives: prims,
         ports: vec![
@@ -334,7 +912,6 @@ fn make_camera(id: &str, name_en: &str, name_fa: &str, is_dome: bool) -> Stencil
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn make_simple_stencil(
     id: &str,
     name_en: &str,
@@ -1202,6 +1779,31 @@ mod tests {
                 all.iter().any(|s| s.category == cat),
                 "missing category {cat:?}"
             );
+        }
+    }
+
+    #[test]
+    fn every_camera_stencil_has_unique_primitives_and_lens() {
+        let cams: Vec<&StencilDef> = builtin_stencils()
+            .iter()
+            .filter(|s| s.id.starts_with("cam_"))
+            .collect();
+        assert!(cams.len() >= 7, "expected at least 7 cam_* stencils");
+        for (i, a) in cams.iter().enumerate() {
+            assert!(
+                a.primitives
+                    .iter()
+                    .any(|p| matches!(p, VectorPrimitive::CameraLens { .. })),
+                "camera {} must include a CameraLens primitive for FOV alignment",
+                a.id
+            );
+            for b in &cams[i + 1..] {
+                assert_ne!(
+                    a.primitives, b.primitives,
+                    "camera stencils {} and {} must have distinct silhouettes",
+                    a.id, b.id
+                );
+            }
         }
     }
 }

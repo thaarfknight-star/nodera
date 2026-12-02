@@ -193,6 +193,7 @@ mod tests {
             length_meters: Some(12.0),
             color: [22, 139, 255, 255],
             width: 2.0,
+            enabled: true,
         };
 
         let pts_a = route_connector(&conn, &page, |_| None);
