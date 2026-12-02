@@ -752,7 +752,7 @@ mod tests {
     #[test]
     fn all_four_templates_build_valid_documents() {
         let infos = list_templates();
-        assert_eq!(infos.len(), 4);
+        assert_eq!(infos.len(), 5);
         for info in infos {
             let doc = create_from_template(info.id);
             assert!(!doc.pages.is_empty());
