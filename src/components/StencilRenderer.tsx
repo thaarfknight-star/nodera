@@ -380,8 +380,10 @@ export const StencilRenderer: React.FC<StencilRendererProps> = React.memo(
                   ? "#FACC15"
                   : "#EF4444";
 
+              const isSharedWireless = port.kind === "Wireless";
+              const blockedInConnect = isOccupied && !isSharedWireless;
               const r = connectMode
-                ? isOccupied
+                ? blockedInConnect
                   ? 3.2
                   : isHot
                   ? 5.8
@@ -423,7 +425,7 @@ export const StencilRenderer: React.FC<StencilRendererProps> = React.memo(
                     cx={px}
                     cy={py}
                     r={r}
-                    opacity={connectMode && isOccupied ? 0.35 : 1}
+                    opacity={connectMode && blockedInConnect ? 0.35 : 1}
                     fill={
                       isHot
                         ? "#00E5E5"
@@ -433,7 +435,7 @@ export const StencilRenderer: React.FC<StencilRendererProps> = React.memo(
                     }
                     stroke="#050609"
                     strokeWidth={isHot ? 1.5 : 0.8}
-                    style={{ cursor: connectMode ? (isOccupied ? "not-allowed" : "crosshair") : "pointer" }}
+                    style={{ cursor: connectMode ? (blockedInConnect ? "not-allowed" : "crosshair") : "pointer" }}
                     onPointerEnter={() => onPortHover?.(shape.id, port)}
                     onPointerLeave={() => onPortHover?.(shape.id, null)}
                     onPointerDown={(e) => {

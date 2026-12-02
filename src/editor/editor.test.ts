@@ -7,6 +7,10 @@ import {
   distributeShapes,
   formatConnectorLabel,
   formatDisplayDigits,
+  getWirelessCoverageRadiusPx,
+  isWirelessCapableShape,
+  WIRELESS_BANDS,
+  WIRELESS_SECURITIES,
   formatZoomPercent,
   MAX_ZOOM,
   MIN_ZOOM,
@@ -274,5 +278,55 @@ describe("Align, Distribute & Display-Only Persian Digits", () => {
   it("formats display digits when enabled and leaves raw strings untouched when disabled", () => {
     expect(formatDisplayDigits("12U • 450W", true)).toBe("۱۲U • ۴۵۰W");
     expect(formatDisplayDigits("192.168.1.1", false)).toBe("192.168.1.1");
+  });
+});
+
+describe("Wireless equipment helpers & coverage ring", () => {
+  it("computes clamped coverage radius when enabled and null when disabled", () => {
+    const ap = makeShape(10, 100, 100, 76, 76, "ap_ceiling");
+    expect(getWirelessCoverageRadiusPx(ap)).toBeNull();
+
+    ap.meta.show_coverage = true;
+    expect(getWirelessCoverageRadiusPx(ap)).toBe(160); // default 20m * 8
+
+    ap.meta.coverage_radius_meters = 30;
+    expect(getWirelessCoverageRadiusPx(ap)).toBe(240);
+
+    ap.meta.coverage_radius_meters = 2;
+    expect(getWirelessCoverageRadiusPx(ap)).toBe(40); // clamped min
+
+    ap.meta.coverage_radius_meters = 200;
+    expect(getWirelessCoverageRadiusPx(ap)).toBe(480); // clamped max
+  });
+
+  it("identifies wireless-capable shapes by category, radio port, or metadata", () => {
+    const ap = makeShape(11, 0, 0, 76, 76, "ap_ceiling");
+    const wirelessStencil: StencilDef = {
+      id: "ap_ceiling",
+      name_en: "Wi-Fi 6/6E Ceiling Access Point",
+      name_fa: "اکسس‌پوینت سقفی Wi-Fi 6/6E",
+      category: "Wireless",
+      keywords: ["wifi"],
+      default_size: { w: 76, h: 76 },
+      rack_units: null,
+      default_watts: 12,
+      supports_fov: false,
+      primitives: [],
+      ports: [
+        { id: "eth_poe", label: "PoE", nx: 0.04, ny: 0.5, direction: "Left", kind: "Rj45Poe" },
+        { id: "wifi", label: "Wi-Fi", nx: 0.96, ny: 0.5, direction: "Right", kind: "Wireless" },
+      ],
+    };
+    expect(isWirelessCapableShape(ap, wirelessStencil)).toBe(true);
+
+    const plainRect = makeShape(12, 0, 0, 100, 60, null);
+    expect(isWirelessCapableShape(plainRect)).toBe(false);
+    plainRect.meta.ssid = "Office-5G";
+    expect(isWirelessCapableShape(plainRect)).toBe(true);
+
+    expect(WIRELESS_BANDS).toContain("Dual-Band");
+    expect(WIRELESS_BANDS).toContain("5G/LTE");
+    expect(WIRELESS_SECURITIES).toEqual(["WPA3", "WPA2", "Open"]);
+    expect(formatDisplayDigits("Corp-WiFi • 5 GHz • 20m", true)).toBe("Corp-WiFi • ۵ GHz • ۲۰m");
   });
 });

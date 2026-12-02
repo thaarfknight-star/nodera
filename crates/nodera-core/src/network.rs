@@ -129,18 +129,29 @@ pub fn infer_device_role(shape: &Shape) -> DeviceRole {
         DeviceRole::SwitchL3
     } else if st_id.contains("switch") {
         DeviceRole::SwitchL2
-    } else if st_id.contains("router") || st_id.contains("gateway") {
+    } else if st_id.contains("router")
+        || st_id.contains("gateway")
+        || st_id.contains("cellular_cpe")
+    {
         DeviceRole::Router
     } else if st_id.contains("firewall") || st_id.contains("ngfw") {
         DeviceRole::Firewall
-    } else if st_id.contains("ap_") || st_id.contains("wifi") || st_id.contains("wireless") {
-        DeviceRole::AccessPoint
     } else if st_id.contains("pc")
         || st_id.contains("laptop")
         || st_id.contains("phone")
+        || st_id.contains("mobile")
+        || st_id.contains("tablet")
+        || st_id.contains("iot")
         || st_id.contains("printer")
     {
         DeviceRole::PcEndpoint
+    } else if st_id.contains("ap_")
+        || st_id.contains("wifi")
+        || st_id.contains("wireless")
+        || st_id.contains("radio_ptp")
+        || st_id.contains("mesh")
+    {
+        DeviceRole::AccessPoint
     } else {
         DeviceRole::Generic
     }
@@ -279,6 +290,48 @@ fn shape_name(s: &Shape) -> String {
         s.meta.display_name.trim().to_string()
     } else {
         format!("Device #{}", s.id)
+    }
+}
+
+fn wireless_bands_compatible(a: &str, b: &str) -> bool {
+    let na = a.trim().to_ascii_lowercase();
+    let nb = b.trim().to_ascii_lowercase();
+    if na.is_empty() || nb.is_empty() || na == nb {
+        return true;
+    }
+    let matches_pair = |x: &str, y: &str| -> bool {
+        match x {
+            "dual-band" | "dual band" => {
+                matches!(
+                    y,
+                    "2.4 ghz" | "5 ghz" | "dual-band" | "dual band" | "tri-band" | "tri band"
+                )
+            }
+            "tri-band" | "tri band" => matches!(
+                y,
+                "2.4 ghz" | "5 ghz" | "6 ghz" | "dual-band" | "dual band" | "tri-band" | "tri band"
+            ),
+            _ => false,
+        }
+    };
+    matches_pair(&na, &nb) || matches_pair(&nb, &na)
+}
+
+fn wireless_issue_code(reason: &str, is_error: bool) -> &'static str {
+    if reason.starts_with("Wireless SSID mismatch") {
+        "WIRELESS_SSID_MISMATCH"
+    } else if reason.starts_with("Wireless band mismatch") {
+        "WIRELESS_BAND_MISMATCH"
+    } else if reason.starts_with("Wireless security mismatch") {
+        "WIRELESS_SECURITY_MISMATCH"
+    } else if reason.starts_with("Wireless channel mismatch") {
+        "WIRELESS_CHANNEL_MISMATCH"
+    } else if reason.starts_with("Wireless security is Open") {
+        "WIRELESS_OPEN_SECURITY"
+    } else if is_error {
+        "LINK_FAULT"
+    } else {
+        "LINK_WARN"
     }
 }
 
@@ -468,15 +521,17 @@ fn evaluate_single_link(
         };
     };
 
-    // Duplicate port usage check (only for explicit hardware port IDs, not generic sides)
-    if !matches!(
-        conn.from.port_id.as_str(),
-        "top" | "bottom" | "left" | "right" | ""
-    ) && port_use_counts
-        .get(&(from_s.id, conn.from.port_id.clone()))
-        .copied()
-        .unwrap_or(0)
-        > 1
+    // Duplicate port usage check (only for explicit wired hardware port IDs; wireless RF ports are shared)
+    if from_kind != PortKind::Wireless
+        && !matches!(
+            conn.from.port_id.as_str(),
+            "top" | "bottom" | "left" | "right" | ""
+        )
+        && port_use_counts
+            .get(&(from_s.id, conn.from.port_id.clone()))
+            .copied()
+            .unwrap_or(0)
+            > 1
     {
         return LinkEvaluation {
             connector_id: conn.id,
@@ -489,14 +544,16 @@ fn evaluate_single_link(
             )),
         };
     }
-    if !matches!(
-        conn.to.port_id.as_str(),
-        "top" | "bottom" | "left" | "right" | ""
-    ) && port_use_counts
-        .get(&(to_s.id, conn.to.port_id.clone()))
-        .copied()
-        .unwrap_or(0)
-        > 1
+    if to_kind != PortKind::Wireless
+        && !matches!(
+            conn.to.port_id.as_str(),
+            "top" | "bottom" | "left" | "right" | ""
+        )
+        && port_use_counts
+            .get(&(to_s.id, conn.to.port_id.clone()))
+            .copied()
+            .unwrap_or(0)
+            > 1
     {
         return LinkEvaluation {
             connector_id: conn.id,
@@ -545,6 +602,60 @@ fn evaluate_single_link(
         };
     }
 
+    // Wireless radio parameter validation (SSID, frequency band, security, channel)
+    let is_wireless_link = conn.media == LinkMedia::Wireless
+        || from_kind == PortKind::Wireless
+        || to_kind == PortKind::Wireless;
+    let mut wireless_warning: Option<String> = None;
+    if is_wireless_link {
+        let f_ssid = from_s.meta.ssid.trim();
+        let t_ssid = to_s.meta.ssid.trim();
+        if !f_ssid.is_empty() && !t_ssid.is_empty() && f_ssid != t_ssid {
+            return LinkEvaluation {
+                connector_id: conn.id,
+                status: LinkHealthStatus::Down,
+                speed_label: speed_display,
+                reason: Some(format!("Wireless SSID mismatch ('{f_ssid}' ≠ '{t_ssid}')")),
+            };
+        }
+
+        let f_band = from_s.meta.wireless_band.trim();
+        let t_band = to_s.meta.wireless_band.trim();
+        if !wireless_bands_compatible(f_band, t_band) {
+            return LinkEvaluation {
+                connector_id: conn.id,
+                status: LinkHealthStatus::Down,
+                speed_label: speed_display,
+                reason: Some(format!("Wireless band mismatch ({f_band} ≠ {t_band})")),
+            };
+        }
+
+        let f_sec = from_s.meta.wireless_security.trim();
+        let t_sec = to_s.meta.wireless_security.trim();
+        if !f_sec.is_empty() && !t_sec.is_empty() && !f_sec.eq_ignore_ascii_case(t_sec) {
+            return LinkEvaluation {
+                connector_id: conn.id,
+                status: LinkHealthStatus::Down,
+                speed_label: speed_display,
+                reason: Some(format!("Wireless security mismatch ({f_sec} ≠ {t_sec})")),
+            };
+        }
+
+        let f_ch = from_s.meta.wireless_channel.trim();
+        let t_ch = to_s.meta.wireless_channel.trim();
+        if !f_ch.is_empty()
+            && !t_ch.is_empty()
+            && !f_ch.eq_ignore_ascii_case("auto")
+            && !t_ch.eq_ignore_ascii_case("auto")
+            && f_ch != t_ch
+        {
+            wireless_warning = Some(format!("Wireless channel mismatch (Ch {f_ch} ≠ Ch {t_ch})"));
+        } else if f_sec.eq_ignore_ascii_case("open") || t_sec.eq_ignore_ascii_case("open") {
+            wireless_warning =
+                Some("Wireless security is Open (unencrypted — consider WPA2/WPA3)".to_string());
+        }
+    }
+
     // VLAN check
     if let Err(vlan_err) = vlans_compatible(
         from_s,
@@ -589,6 +700,15 @@ fn evaluate_single_link(
                 };
             }
         }
+    }
+
+    if let Some(warn) = wireless_warning {
+        return LinkEvaluation {
+            connector_id: conn.id,
+            status: LinkHealthStatus::Warning,
+            speed_label: speed_display,
+            reason: Some(warn),
+        };
     }
 
     LinkEvaluation {
@@ -646,7 +766,7 @@ pub fn validate_network(page: &Page) -> NetworkValidationReport {
                 if let Some(ref reason) = ev.reason {
                     push_issue(
                         IssueSeverity::Warning,
-                        "LINK_WARN",
+                        wireless_issue_code(reason, false),
                         reason.clone(),
                         None,
                         Some(c.id),
@@ -658,7 +778,7 @@ pub fn validate_network(page: &Page) -> NetworkValidationReport {
                 if let Some(ref reason) = ev.reason {
                     push_issue(
                         IssueSeverity::Error,
-                        "LINK_FAULT",
+                        wireless_issue_code(reason, true),
                         reason.clone(),
                         None,
                         Some(c.id),
@@ -723,16 +843,27 @@ pub fn validate_network(page: &Page) -> NetworkValidationReport {
             }
         }
 
-        // Port count exceeded
+        // Port count exceeded (count only non-wireless links against wired physical ports; RF ports are shared)
         if let Some(st) = s.stencil_id.as_deref().and_then(find_stencil) {
-            let max_ports = st.ports.len();
-            let used_ports = links_per_shape.get(&s.id).copied().unwrap_or(0);
-            if max_ports > 0 && used_ports > max_ports {
+            let wired_port_capacity = st
+                .ports
+                .iter()
+                .filter(|p| p.kind != PortKind::Wireless)
+                .count();
+            let used_wired_links = page
+                .connectors
+                .iter()
+                .filter(|c| {
+                    c.media != LinkMedia::Wireless
+                        && (c.from.shape_id == s.id || c.to.shape_id == s.id)
+                })
+                .count();
+            if wired_port_capacity > 0 && used_wired_links > wired_port_capacity {
                 push_issue(
                     IssueSeverity::Error,
                     "PORT_COUNT_EXCEEDED",
                     format!(
-                        "{name}: {used_ports} links exceed physical port capacity ({max_ports})"
+                        "{name}: {used_wired_links} wired links exceed physical port capacity ({wired_port_capacity})"
                     ),
                     Some(s.id),
                     None,
@@ -937,6 +1068,54 @@ pub fn validate_network(page: &Page) -> NetworkValidationReport {
         }
     }
 
+    // 7. Access Point wired uplink check (mesh nodes may also uplink wirelessly to another AP/Router)
+    for ap in &net_devices {
+        if !ap.meta.active || infer_device_role(ap) != DeviceRole::AccessPoint {
+            continue;
+        }
+        let st_id = ap.stencil_id.as_deref().unwrap_or("");
+        if st_id == "wireless_controller" {
+            continue;
+        }
+        let is_mesh = st_id == "wifi_mesh_node";
+        let has_wired_uplink = page.connectors.iter().any(|c| {
+            link_up_set.contains(&c.id)
+                && c.media != LinkMedia::Wireless
+                && (c.from.shape_id == ap.id || c.to.shape_id == ap.id)
+        });
+        let has_mesh_backhaul = is_mesh
+            && page.connectors.iter().any(|c| {
+                if !link_up_set.contains(&c.id) || c.media != LinkMedia::Wireless {
+                    return false;
+                }
+                let peer_id = if c.from.shape_id == ap.id {
+                    c.to.shape_id
+                } else if c.to.shape_id == ap.id {
+                    c.from.shape_id
+                } else {
+                    return false;
+                };
+                page.shape(peer_id).is_some_and(|peer| {
+                    matches!(
+                        infer_device_role(peer),
+                        DeviceRole::AccessPoint | DeviceRole::Router | DeviceRole::Firewall
+                    )
+                })
+            });
+        if !has_wired_uplink && !has_mesh_backhaul {
+            push_issue(
+                IssueSeverity::Error,
+                "AP_NO_WIRED_UPLINK",
+                format!(
+                    "{}: Access Point has no active wired uplink",
+                    shape_name(ap)
+                ),
+                Some(ap.id),
+                None,
+            );
+        }
+    }
+
     NetworkValidationReport {
         issues,
         link_states,
@@ -1123,13 +1302,27 @@ pub fn trace_path(page: &Page, from_id: ShapeId, to_id: ShapeId) -> PathTraceRes
                 reason,
             };
         }
+        let hop_note = maybe_cid
+            .and_then(|cid| page.connectors.iter().find(|c| c.id == cid))
+            .filter(|c| c.media == LinkMedia::Wireless)
+            .map(|_| {
+                let band = dev.meta.wireless_band.trim();
+                let ssid = dev.meta.ssid.trim();
+                match (band.is_empty(), ssid.is_empty()) {
+                    (false, false) => format!("Wi-Fi ({band} • {ssid})"),
+                    (false, true) => format!("Wi-Fi ({band})"),
+                    (true, false) => format!("Wi-Fi ({ssid})"),
+                    (true, true) => "Wireless OK".to_string(),
+                }
+            })
+            .unwrap_or_else(|| "OK".to_string());
         hops.push(PathHop {
             shape_id: dev.id,
             connector_id: *maybe_cid,
             device_name: shape_name(dev),
             ip: dev.meta.ip_address.clone(),
             ok: true,
-            note: "OK".to_string(),
+            note: hop_note,
         });
     }
 
@@ -1180,16 +1373,28 @@ pub fn ping(page: &Page, from_id: ShapeId, to_id: ShapeId) -> PingResult {
     let trace = trace_path(page, from_id, to_id);
     if trace.success {
         let hop_count = trace.hops.len().saturating_sub(1).max(1) as u32;
+        let mut rtt_ms = 0u32;
+        for hop in &trace.hops {
+            if let Some(cid) = hop.connector_id {
+                let is_wl = page
+                    .connectors
+                    .iter()
+                    .find(|c| c.id == cid)
+                    .is_some_and(|c| c.media == LinkMedia::Wireless);
+                rtt_ms += if is_wl { 5 } else { 2 };
+            }
+        }
+        let rtt_ms = rtt_ms.max(2);
         PingResult {
             from_id,
             to_id,
             success: true,
-            rtt_ms: Some(hop_count * 2),
+            rtt_ms: Some(rtt_ms),
             packet_loss_pct: 0,
             hops: trace.hops,
             failed_hop_shape_id: None,
             failed_connector_id: None,
-            reason: format!("Reply received in {} ms ({hop_count} hops)", hop_count * 2),
+            reason: format!("Reply received in {rtt_ms} ms ({hop_count} hops)"),
         }
     } else {
         PingResult {
@@ -1297,5 +1502,203 @@ mod tests {
             .issues
             .iter()
             .any(|i| i.code == "POE_BUDGET_EXCEEDED"));
+    }
+
+    fn make_wireless_test_page() -> Page {
+        use crate::geometry::Rect;
+        use crate::model::{ConnectorEndpoint, ConnectorKind, ShapeKind};
+        let mut page = Page::new(1, "Wireless Test");
+
+        let mut sw = Shape::new_basic(1, ShapeKind::Stencil, Rect::new(40.0, 40.0, 260.0, 44.0), 1);
+        sw.stencil_id = Some("switch_8p_poe".into());
+        sw.text = "Core PoE Switch".into();
+        sw.meta.ip_address = "192.168.10.2".into();
+
+        let mut ap = Shape::new_basic(2, ShapeKind::Stencil, Rect::new(360.0, 40.0, 76.0, 76.0), 1);
+        ap.stencil_id = Some("ap_ceiling".into());
+        ap.text = "Lobby AP-1".into();
+        ap.meta.ip_address = "192.168.10.10".into();
+        ap.meta.ssid = "Corp-WiFi".into();
+        ap.meta.wireless_band = "Dual-Band".into();
+        ap.meta.wireless_channel = "36".into();
+        ap.meta.wireless_security = "WPA3".into();
+
+        let mut laptop = Shape::new_basic(
+            3,
+            ShapeKind::Stencil,
+            Rect::new(520.0, 20.0, 102.0, 66.0),
+            1,
+        );
+        laptop.stencil_id = Some("wireless_laptop".into());
+        laptop.text = "Engineer Laptop".into();
+        laptop.meta.ip_address = "192.168.10.50".into();
+        laptop.meta.ssid = "Corp-WiFi".into();
+        laptop.meta.wireless_band = "5 GHz".into();
+        laptop.meta.wireless_security = "WPA3".into();
+
+        let mut phone = Shape::new_basic(
+            4,
+            ShapeKind::Stencil,
+            Rect::new(520.0, 120.0, 46.0, 78.0),
+            1,
+        );
+        phone.stencil_id = Some("wireless_smartphone".into());
+        phone.text = "Ops Smartphone".into();
+        phone.meta.ip_address = "192.168.10.51".into();
+        phone.meta.ssid = "Corp-WiFi".into();
+        phone.meta.wireless_band = "2.4 GHz".into();
+        phone.meta.wireless_security = "WPA3".into();
+
+        page.shapes = vec![sw, ap, laptop, phone];
+        page.connectors = vec![
+            Connector {
+                id: 101,
+                kind: ConnectorKind::Orthogonal,
+                media: LinkMedia::Utp,
+                from: ConnectorEndpoint {
+                    shape_id: 1,
+                    port_id: "Gi1/0/1".into(),
+                },
+                to: ConnectorEndpoint {
+                    shape_id: 2,
+                    port_id: "eth_poe".into(),
+                },
+                label: "".into(),
+                speed_label: "1G".into(),
+                vlan: "".into(),
+                length_meters: Some(15.0),
+                color: [22, 139, 255, 255],
+                width: 2.0,
+                enabled: true,
+            },
+            Connector {
+                id: 102,
+                kind: ConnectorKind::Straight,
+                media: LinkMedia::Wireless,
+                from: ConnectorEndpoint {
+                    shape_id: 2,
+                    port_id: "wifi".into(),
+                },
+                to: ConnectorEndpoint {
+                    shape_id: 3,
+                    port_id: "wifi".into(),
+                },
+                label: "".into(),
+                speed_label: "Wi-Fi 6".into(),
+                vlan: "".into(),
+                length_meters: Some(8.0),
+                color: [139, 92, 246, 255],
+                width: 2.0,
+                enabled: true,
+            },
+            Connector {
+                id: 103,
+                kind: ConnectorKind::Straight,
+                media: LinkMedia::Wireless,
+                from: ConnectorEndpoint {
+                    shape_id: 2,
+                    port_id: "wifi".into(),
+                },
+                to: ConnectorEndpoint {
+                    shape_id: 4,
+                    port_id: "wifi".into(),
+                },
+                label: "".into(),
+                speed_label: "Wi-Fi 6".into(),
+                vlan: "".into(),
+                length_meters: Some(6.0),
+                color: [139, 92, 246, 255],
+                width: 2.0,
+                enabled: true,
+            },
+        ];
+        page
+    }
+
+    #[test]
+    fn wireless_multi_client_trace_and_ping_succeed_through_ap() {
+        let page = make_wireless_test_page();
+        let report = validate_network(&page);
+        assert_eq!(report.healthy_links, 3);
+        assert_eq!(report.fault_links, 0);
+        assert!(
+            report.issues.is_empty(),
+            "expected no issues, got: {:?}",
+            report.issues
+        );
+
+        let res = ping(&page, 3, 1);
+        assert!(res.success, "laptop -> AP -> switch ping should succeed");
+        assert_eq!(
+            res.rtt_ms,
+            Some(7),
+            "1 wireless hop (5ms) + 1 wired hop (2ms) = 7ms"
+        );
+        assert!(res.hops.iter().any(|h| h.note.contains("Wi-Fi")));
+    }
+
+    #[test]
+    fn wireless_validation_detects_ssid_band_security_and_ap_uplink_faults() {
+        let mut page = make_wireless_test_page();
+
+        // 1. SSID mismatch on laptop
+        page.shape_mut(3).unwrap().meta.ssid = "Guest-WiFi".into();
+        let report = validate_network(&page);
+        assert!(report
+            .issues
+            .iter()
+            .any(|i| i.code == "WIRELESS_SSID_MISMATCH"));
+        assert!(!ping(&page, 3, 1).success);
+
+        // 2. Band mismatch (AP forced to 6 GHz vs phone on 2.4 GHz)
+        page.shape_mut(3).unwrap().meta.ssid = "Corp-WiFi".into();
+        page.shape_mut(2).unwrap().meta.wireless_band = "6 GHz".into();
+        let report = validate_network(&page);
+        assert!(report
+            .issues
+            .iter()
+            .any(|i| i.code == "WIRELESS_BAND_MISMATCH"));
+
+        // 3. Security mismatch (WPA3 vs WPA2)
+        page.shape_mut(2).unwrap().meta.wireless_band = "Dual-Band".into();
+        page.shape_mut(4).unwrap().meta.wireless_security = "WPA2".into();
+        let report = validate_network(&page);
+        assert!(report
+            .issues
+            .iter()
+            .any(|i| i.code == "WIRELESS_SECURITY_MISMATCH"));
+
+        // 4. Cut AP wired uplink -> AP_NO_WIRED_UPLINK
+        page.shape_mut(4).unwrap().meta.wireless_security = "WPA3".into();
+        page.connectors[0].enabled = false;
+        let report = validate_network(&page);
+        assert!(report.issues.iter().any(|i| i.code == "AP_NO_WIRED_UPLINK"));
+    }
+
+    #[test]
+    fn legacy_equipment_meta_json_deserializes_with_wireless_defaults() {
+        use crate::stencil::EquipmentMeta;
+        let legacy_json = r#"{
+            "display_name": "Old AP",
+            "ip_address": "192.168.1.5",
+            "mac_address": "",
+            "model": "U6-Pro",
+            "brand": "Ubiquiti",
+            "serial_number": "",
+            "location": "",
+            "vlan": "10",
+            "active": true,
+            "rack_u_height": null,
+            "power_watts": 12,
+            "notes": ""
+        }"#;
+        let meta: EquipmentMeta = serde_json::from_str(legacy_json).expect("legacy json");
+        assert_eq!(meta.display_name, "Old AP");
+        assert!(meta.ssid.is_empty());
+        assert!(meta.wireless_band.is_empty());
+        assert!(meta.wireless_channel.is_empty());
+        assert!(meta.wireless_security.is_empty());
+        assert!(!meta.show_coverage);
+        assert_eq!(meta.coverage_radius_meters, None);
     }
 }

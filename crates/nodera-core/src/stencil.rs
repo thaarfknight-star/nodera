@@ -13,6 +13,7 @@ use crate::geometry::Size;
 pub enum StencilCategory {
     RackInfrastructure,
     ActiveNetwork,
+    Wireless,
     CctvSecurity,
     AccessControl,
     ServerStorage,
@@ -206,6 +207,18 @@ pub struct EquipmentMeta {
     pub stp_enabled: bool,
     #[serde(default)]
     pub port_configs: Vec<PortNetConfig>,
+    #[serde(default)]
+    pub ssid: String,
+    #[serde(default)]
+    pub wireless_band: String,
+    #[serde(default)]
+    pub wireless_channel: String,
+    #[serde(default)]
+    pub wireless_security: String,
+    #[serde(default)]
+    pub show_coverage: bool,
+    #[serde(default)]
+    pub coverage_radius_meters: Option<u16>,
 }
 
 /// Complete data-driven stencil definition.

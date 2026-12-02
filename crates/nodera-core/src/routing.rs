@@ -125,32 +125,49 @@ pub fn validate_port_connection(
         .shape(to_shape_id)
         .ok_or_else(|| "Destination device not found".to_string())?;
 
-    // Check occupied ports
+    let from_st = from_shape.stencil_id.as_deref().and_then(find_stencil);
+    let to_st = to_shape.stencil_id.as_deref().and_then(find_stencil);
+
+    let from_port = from_st.and_then(|st| st.ports.iter().find(|p| p.id == from_port_id));
+    let to_port = to_st.and_then(|st| st.ports.iter().find(|p| p.id == to_port_id));
+
+    let from_is_wireless = from_port.is_some_and(|p| p.kind == PortKind::Wireless);
+    let to_is_wireless = to_port.is_some_and(|p| p.kind == PortKind::Wireless);
+
+    // Check occupied ports (shared RF wireless radio ports allow multiple simultaneous links,
+    // except duplicate links between the exact same pair of endpoints)
     for c in &page.connectors {
         if Some(c.id) == ignore_connector_id {
             continue;
         }
-        if (c.from.shape_id == from_shape_id && c.from.port_id == from_port_id)
-            || (c.to.shape_id == from_shape_id && c.to.port_id == from_port_id)
+        let same_pair = (c.from.shape_id == from_shape_id
+            && c.from.port_id == from_port_id
+            && c.to.shape_id == to_shape_id
+            && c.to.port_id == to_port_id)
+            || (c.from.shape_id == to_shape_id
+                && c.from.port_id == to_port_id
+                && c.to.shape_id == from_shape_id
+                && c.to.port_id == from_port_id);
+        if same_pair {
+            return Err("These two ports are already connected".into());
+        }
+        if !from_is_wireless
+            && ((c.from.shape_id == from_shape_id && c.from.port_id == from_port_id)
+                || (c.to.shape_id == from_shape_id && c.to.port_id == from_port_id))
         {
             return Err(format!(
                 "Port '{from_port_id}' on source device is already occupied"
             ));
         }
-        if (c.from.shape_id == to_shape_id && c.from.port_id == to_port_id)
-            || (c.to.shape_id == to_shape_id && c.to.port_id == to_port_id)
+        if !to_is_wireless
+            && ((c.from.shape_id == to_shape_id && c.from.port_id == to_port_id)
+                || (c.to.shape_id == to_shape_id && c.to.port_id == to_port_id))
         {
             return Err(format!(
                 "Port '{to_port_id}' on destination device is already occupied"
             ));
         }
     }
-
-    let from_st = from_shape.stencil_id.as_deref().and_then(find_stencil);
-    let to_st = to_shape.stencil_id.as_deref().and_then(find_stencil);
-
-    let from_port = from_st.and_then(|st| st.ports.iter().find(|p| p.id == from_port_id));
-    let to_port = to_st.and_then(|st| st.ports.iter().find(|p| p.id == to_port_id));
 
     if from_st.is_some() && from_port.is_none() {
         return Err(format!(

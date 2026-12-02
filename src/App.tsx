@@ -14,6 +14,10 @@ import {
   findOrthogonalCrossings,
   formatConnectorLabel,
   formatDisplayDigits,
+  getWirelessCoverageRadiusPx,
+  isWirelessCapableShape,
+  WIRELESS_BANDS,
+  WIRELESS_SECURITIES,
   formatZoomPercent,
   isRackCabinet,
   MAX_ZOOM,
@@ -192,6 +196,7 @@ const CATEGORIES: { key: StencilCategory | "All"; labelFa: string; labelEn: stri
   { key: "All", labelFa: "همه", labelEn: "All" },
   { key: "RackInfrastructure", labelFa: "رک و زیرساخت", labelEn: "Rack" },
   { key: "ActiveNetwork", labelFa: "شبکه اکتیو", labelEn: "Network" },
+  { key: "Wireless", labelFa: "وایرلس و بی‌سیم", labelEn: "Wireless" },
   { key: "CctvSecurity", labelFa: "دوربین و امنیت", labelEn: "CCTV" },
   { key: "AccessControl", labelFa: "کنترل تردد", labelEn: "Access" },
   { key: "ServerStorage", labelFa: "سرور و استوریج", labelEn: "Server" },
@@ -1378,10 +1383,16 @@ export default function App() {
       return;
     }
 
+    const findPortKind = (shapeId: number, portId: string) => {
+      const sh = activePage.shapes.find((s) => s.id === shapeId);
+      const st = sh?.stencil_id ? stencilMap.get(sh.stencil_id) : undefined;
+      return st?.ports.find((p) => p.id === portId)?.kind;
+    };
+
     if (!pendingConnect) {
-      // Prevent starting from an already occupied port
+      // Prevent starting from an already occupied wired port (wireless RF ports support multiple clients)
       const occ = connectedPortsByShape.get(toShapeId)?.get(toPortId);
-      if (occ) {
+      if (occ && findPortKind(toShapeId, toPortId) !== "Wireless") {
         setErrorBanner(
           lang === "fa"
             ? `پورت ${toPortId} قبلاً به ${occ.peerLabel} متصل است.`
@@ -1411,14 +1422,18 @@ export default function App() {
       setPendingConnect(null);
       return;
     }
-    const { color } = mediaStyle(connectMedia);
+    const isWirelessPorts =
+      findPortKind(pendingConnect.shapeId, pendingConnect.portId) === "Wireless" ||
+      findPortKind(toShapeId, toPortId) === "Wireless";
+    const effectiveMedia: LinkMedia = isWirelessPorts ? "Wireless" : connectMedia;
+    const { color } = mediaStyle(effectiveMedia);
     let newConnId = 0;
     mutateDoc((prev) => {
       newConnId = prev.next_id;
       const conn: Connector = {
         id: newConnId,
         kind: connectKind,
-        media: connectMedia,
+        media: effectiveMedia,
         from: { shape_id: pendingConnect.shapeId, port_id: pendingConnect.portId },
         to: { shape_id: toShapeId, port_id: toPortId },
         label: "",
@@ -2691,6 +2706,73 @@ export default function App() {
                     <line x1={-4000} y1={guideLines.y} x2={4000} y2={guideLines.y} stroke="#00E5E5" strokeDasharray="4 4" strokeWidth={1} />
                   )}
 
+                  {activePage.shapes.map((s) => {
+                    const r = getWirelessCoverageRadiusPx(s);
+                    if (r === null) return null;
+                    const layer = activePage.layers.find((l) => l.id === s.layer_id);
+                    if (layer && !layer.visible) return null;
+                    const cx = s.rect.x + s.rect.w * 0.5;
+                    const cy = s.rect.y + s.rect.h * 0.5;
+                    const badgeParts = [
+                      s.meta.ssid?.trim(),
+                      s.meta.wireless_band?.trim(),
+                      `${s.meta.coverage_radius_meters ?? 20}m`,
+                    ].filter(Boolean);
+                    const badgeText = formatDisplayDigits(badgeParts.join(" • "), persianDigits);
+                    const fillCol =
+                      themeMode === "dark" ? "rgba(139,92,246,0.09)" : "rgba(139,92,246,0.11)";
+                    const outerStroke =
+                      themeMode === "dark" ? "rgba(139,92,246,0.62)" : "rgba(124,58,237,0.58)";
+                    const innerStroke =
+                      themeMode === "dark" ? "rgba(0,229,229,0.32)" : "rgba(2,132,199,0.30)";
+                    return (
+                      <g key={`cov-${s.id}`} pointerEvents="none">
+                        <circle
+                          cx={cx}
+                          cy={cy}
+                          r={r}
+                          fill={fillCol}
+                          stroke={outerStroke}
+                          strokeWidth={1.3}
+                          strokeDasharray="6 4"
+                        />
+                        <circle
+                          cx={cx}
+                          cy={cy}
+                          r={r * 0.66}
+                          fill="none"
+                          stroke={innerStroke}
+                          strokeWidth={0.9}
+                          strokeDasharray="4 4"
+                        />
+                        <circle
+                          cx={cx}
+                          cy={cy}
+                          r={r * 0.33}
+                          fill="none"
+                          stroke={innerStroke}
+                          strokeWidth={0.8}
+                          strokeDasharray="3 4"
+                        />
+                        {badgeText && (
+                          <text
+                            x={cx}
+                            y={cy - r + 14}
+                            textAnchor="middle"
+                            fill={themeMode === "dark" ? "#C4B5FD" : "#6D28D9"}
+                            stroke={themeMode === "dark" ? "#050609" : "#F4F7FB"}
+                            strokeWidth={2.6}
+                            style={{ paintOrder: "stroke" }}
+                            fontSize={10}
+                            fontFamily="Vazirmatn, Exo 2, sans-serif"
+                          >
+                            {badgeText}
+                          </text>
+                        )}
+                      </g>
+                    );
+                  })}
+
                   {editorMode === "diagram" && activePage.shapes.map((s) => {
                     if (!s.fov?.enabled) return null;
                     const layer = activePage.layers.find((l) => l.id === s.layer_id);
@@ -3476,6 +3558,164 @@ export default function App() {
                         </div>
                       </>
                     )}
+                  </div>
+
+                  {isWirelessCapableShape(
+                    singleSelectedShape,
+                    singleSelectedShape.stencil_id
+                      ? stencilMap.get(singleSelectedShape.stencil_id)
+                      : undefined
+                  ) && (
+                    <div className="prop-section">
+                      <div className="prop-title">
+                        {lang === "fa" ? "تنظیمات وایرلس (Wi-Fi / RF)" : "Wireless Settings"}
+                      </div>
+                      <div className="prop-row">
+                        <span>{lang === "fa" ? "نام شبکه (SSID)" : "SSID"}</span>
+                        <input
+                          className="input ltr"
+                          placeholder="Corp-WiFi"
+                          value={singleSelectedShape.meta.ssid ?? ""}
+                          onChange={(e) => {
+                            const ssid = e.target.value;
+                            mutateActivePage((p) => ({
+                              ...p,
+                              shapes: p.shapes.map((s) =>
+                                s.id === singleSelectedShape.id
+                                  ? { ...s, meta: { ...s.meta, ssid } }
+                                  : s
+                              ),
+                            }));
+                          }}
+                        />
+                      </div>
+                      <div className="prop-row">
+                        <span>{lang === "fa" ? "باند فرکانسی" : "Band"}</span>
+                        <select
+                          className="select ltr"
+                          value={singleSelectedShape.meta.wireless_band ?? ""}
+                          onChange={(e) => {
+                            const wireless_band = e.target.value;
+                            mutateActivePage((p) => ({
+                              ...p,
+                              shapes: p.shapes.map((s) =>
+                                s.id === singleSelectedShape.id
+                                  ? { ...s, meta: { ...s.meta, wireless_band } }
+                                  : s
+                              ),
+                            }));
+                          }}
+                        >
+                          <option value="">{lang === "fa" ? "خودکار" : "Auto"}</option>
+                          {WIRELESS_BANDS.map((band) => (
+                            <option key={band} value={band}>
+                              {band}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="prop-row">
+                        <span>{lang === "fa" ? "کانال" : "Channel"}</span>
+                        <input
+                          className="input ltr"
+                          placeholder={lang === "fa" ? "خودکار / 36" : "Auto / 36"}
+                          value={singleSelectedShape.meta.wireless_channel ?? ""}
+                          onChange={(e) => {
+                            const wireless_channel = e.target.value;
+                            mutateActivePage((p) => ({
+                              ...p,
+                              shapes: p.shapes.map((s) =>
+                                s.id === singleSelectedShape.id
+                                  ? { ...s, meta: { ...s.meta, wireless_channel } }
+                                  : s
+                              ),
+                            }));
+                          }}
+                        />
+                      </div>
+                      <div className="prop-row">
+                        <span>{lang === "fa" ? "امنیت" : "Security"}</span>
+                        <select
+                          className="select ltr"
+                          value={singleSelectedShape.meta.wireless_security ?? ""}
+                          onChange={(e) => {
+                            const wireless_security = e.target.value;
+                            mutateActivePage((p) => ({
+                              ...p,
+                              shapes: p.shapes.map((s) =>
+                                s.id === singleSelectedShape.id
+                                  ? { ...s, meta: { ...s.meta, wireless_security } }
+                                  : s
+                              ),
+                            }));
+                          }}
+                        >
+                          <option value="">{lang === "fa" ? "خودکار" : "Auto"}</option>
+                          {WIRELESS_SECURITIES.map((sec) => (
+                            <option key={sec} value={sec}>
+                              {sec}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="prop-row">
+                        <span>{lang === "fa" ? "حلقه پوشش" : "Coverage Ring"}</span>
+                        <button
+                          className={`btn ${singleSelectedShape.meta.show_coverage ? "active" : ""}`}
+                          onClick={() =>
+                            mutateActivePage((p) => ({
+                              ...p,
+                              shapes: p.shapes.map((s) =>
+                                s.id === singleSelectedShape.id
+                                  ? {
+                                      ...s,
+                                      meta: {
+                                        ...s.meta,
+                                        show_coverage: !s.meta.show_coverage,
+                                        coverage_radius_meters: s.meta.coverage_radius_meters ?? 20,
+                                      },
+                                    }
+                                  : s
+                              ),
+                            }))
+                          }
+                        >
+                          {singleSelectedShape.meta.show_coverage
+                            ? lang === "fa"
+                              ? "روشن"
+                              : "On"
+                            : lang === "fa"
+                            ? "خاموش"
+                            : "Off"}
+                        </button>
+                      </div>
+                      {singleSelectedShape.meta.show_coverage && (
+                        <div className="prop-row">
+                          <span>{lang === "fa" ? "شعاع پوشش (متر)" : "Radius (m)"}</span>
+                          <input
+                            className="input ltr"
+                            type="number"
+                            min={5}
+                            max={60}
+                            value={singleSelectedShape.meta.coverage_radius_meters ?? 20}
+                            onChange={(e) => {
+                              const radius = Math.max(5, Math.min(60, Number(e.target.value) || 20));
+                              mutateActivePage((p) => ({
+                                ...p,
+                                shapes: p.shapes.map((s) =>
+                                  s.id === singleSelectedShape.id
+                                    ? { ...s, meta: { ...s.meta, coverage_radius_meters: radius } }
+                                    : s
+                                ),
+                              }));
+                            }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="prop-section">
                     <button className="btn danger" onClick={handleDeleteSelection}>
                       {lang === "fa" ? "حذف شکل" : "Delete Shape"}
                     </button>
