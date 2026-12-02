@@ -813,6 +813,191 @@ body,
   gap: 3px;
 }
 
+/* Nexora-Style Bilingual What's New / Update Changelog */
+.whats-new-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 520;
+  background: rgba(5, 6, 14, 0.68);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.whats-new-modal {
+  width: min(540px, 92vw);
+  max-height: 84vh;
+  overflow-y: auto;
+  border-radius: 16px;
+  padding: 20px 22px;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.48);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  position: relative;
+}
+
+.app-shell[data-style="gradient"] .whats-new-modal {
+  box-shadow:
+    0 0 0 1px rgba(139, 92, 246, 0.28),
+    0 22px 60px rgba(0, 0, 0, 0.52),
+    0 8px 28px rgba(22, 139, 255, 0.16);
+}
+
+.whats-new-modal::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  border-radius: 16px 16px 0 0;
+  background: var(--accent);
+}
+
+.app-shell[data-style="gradient"] .whats-new-modal::before {
+  background: var(--brand-gradient);
+}
+
+.whats-new-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.whats-new-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.whats-new-kicker {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.app-shell[data-style="gradient"] .whats-new-kicker {
+  color: var(--cyan);
+}
+
+[data-theme="light"] .app-shell[data-style="gradient"] .whats-new-kicker {
+  color: var(--accent);
+}
+
+.whats-new-title {
+  margin-top: 4px;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.35;
+}
+
+.whats-new-badge {
+  padding: 4px 11px;
+  border-radius: 999px;
+  font-family: "Exo 2", sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  color: #ffffff;
+  background: var(--accent);
+  flex: none;
+}
+
+.app-shell[data-style="gradient"] .whats-new-badge {
+  background: var(--brand-gradient);
+}
+
+.whats-new-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.whats-new-body.compact {
+  max-height: 220px;
+  overflow-y: auto;
+  gap: 10px;
+}
+
+.whats-new-group {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.whats-new-body.compact .whats-new-group {
+  padding: 10px 12px;
+  border-radius: 10px;
+}
+
+.whats-new-group-title {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.whats-new-group-title.features {
+  color: var(--accent);
+}
+
+.whats-new-group-title.fixes {
+  color: var(--success);
+}
+
+.whats-new-list {
+  margin: 0;
+  padding-inline-start: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text);
+  user-select: text;
+}
+
+.whats-new-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.whats-new-footer-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.whats-new-date {
+  font-family: "Exo 2", "Vazirmatn", sans-serif;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.whats-new-version-select {
+  width: auto;
+  min-width: 140px;
+  font-family: "Exo 2", sans-serif;
+  font-size: 11.5px;
+}
+
 /* Floating Canvas Zoom Controls HUD */
 .zoom-hud {
   position: absolute;
