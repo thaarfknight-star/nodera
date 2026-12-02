@@ -1,10 +1,8 @@
-//! Lazy-loaded built-in vector Stencil Library (Milestone 2 hardware set:
-//! 19" Racks, Switches with real numbered ports, Routers/Firewalls, Patch Panels,
-//! UPS/PDU, and CCTV Bullet/Dome/PTZ/Fisheye/NVR with vector FOV cones).
-//!
-//! Zero raster images; every stencil is pure data composed from shared hardware
-//! primitives (`PortRow`, `LedDot`, `RackScrew`, `CameraLens`, `Rect`, `Circle`).
+//! Lazy-loaded built-in vector Stencil Library (v1.4.0 Hardware-Accurate Edition):
+//! Every device has a distinct, researched hardware silhouette and real physical ports
+//! aligned to its drawn front/rear panel geometry. Zero raster images in binary.
 
+use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use crate::geometry::Size;
@@ -14,17 +12,14 @@ use crate::stencil::{
 
 static BUILTIN_LIBRARY: OnceLock<Vec<StencilDef>> = OnceLock::new();
 
-/// Return the lazy-initialized built-in stencil library.
 pub fn builtin_stencils() -> &'static [StencilDef] {
     BUILTIN_LIBRARY.get_or_init(build_builtin_stencils)
 }
 
-/// Look up a stencil by its canonical ID (e.g. `"switch_24p_poe"`).
 pub fn find_stencil(id: &str) -> Option<&'static StencilDef> {
     builtin_stencils().iter().find(|s| s.id == id)
 }
 
-/// Fast bilingual search across English/Persian names and keywords.
 pub fn search_stencils(query: &str, category: Option<StencilCategory>) -> Vec<&'static StencilDef> {
     let q = query.trim().to_lowercase();
     builtin_stencils()
@@ -41,26 +36,11 @@ pub fn search_stencils(query: &str, category: Option<StencilCategory>) -> Vec<&'
         .collect()
 }
 
-fn make_port_row_defs(count: u16, kind: PortKind, prefix: &str, ny: f32) -> Vec<PortDef> {
-    let mut ports = Vec::with_capacity(count as usize);
-    for i in 0..count {
-        let nx = 0.12 + (i as f32 + 0.5) / (count as f32) * 0.72;
-        ports.push(PortDef {
-            id: format!("{prefix}{}", i + 1),
-            label: format!("{prefix}{}", i + 1),
-            nx,
-            ny,
-            direction: if ny < 0.5 {
-                PortDirection::Top
-            } else {
-                PortDirection::Bottom
-            },
-            kind,
-        });
-    }
-    ports
-}
-
+/// Managed & PoE Rackmount Switches (ref: Cisco Catalyst 1000/2960, FS S3400, SonicWall, Lysora):
+/// 1. Authentic 19" 1U front-panel aspect ratio with rack ears & mounting screws
+/// 2. Left status LED column (SYS/PWR/PoE/STAT) + dedicated RJ45 Console port
+/// 3. Sequential single-row for 8/16-port; authentic 2-row odd-top / even-bottom grouped in blocks of 12 for 24/48-port
+/// 4. Dedicated SFP/SFP+ uplink cages on the right end
 fn make_switch(
     id: &str,
     name_en: &str,
@@ -74,24 +54,223 @@ fn make_switch(
     } else {
         PortKind::Rj45
     };
-    let mut ports = make_port_row_defs(port_count, kind, "P", 0.78);
-    // Add 2 SFP uplink ports on the right
-    ports.push(PortDef {
-        id: "SFP1".into(),
-        label: "SFP1".into(),
-        nx: 0.89,
-        ny: 0.5,
-        direction: PortDirection::Right,
+    let two_row = port_count >= 24;
+    let sfp_count: u16 = if port_count >= 24 { 4 } else { 2 };
+    let default_size = match port_count {
+        8 => Size::new(260.0, 44.0),
+        16 => Size::new(340.0, 46.0),
+        24 => Size::new(400.0, 54.0),
+        _ => Size::new(560.0, 58.0),
+    };
+
+    let mut prims = vec![
+        // Rack ears left & right
+        VectorPrimitive::Rect {
+            nx: 0.0,
+            ny: 0.08,
+            nw: 0.035,
+            nh: 0.84,
+            radius: 1.5,
+            fill_token: Some("surface_alt".into()),
+            stroke_token: Some("muted".into()),
+            min_zoom: 0.0,
+        },
+        VectorPrimitive::Rect {
+            nx: 0.965,
+            ny: 0.08,
+            nw: 0.035,
+            nh: 0.84,
+            radius: 1.5,
+            fill_token: Some("surface_alt".into()),
+            stroke_token: Some("muted".into()),
+            min_zoom: 0.0,
+        },
+        VectorPrimitive::RackScrew {
+            ncx: 0.018,
+            ncy: 0.25,
+            min_zoom: 0.55,
+        },
+        VectorPrimitive::RackScrew {
+            ncx: 0.018,
+            ncy: 0.75,
+            min_zoom: 0.55,
+        },
+        VectorPrimitive::RackScrew {
+            ncx: 0.982,
+            ncy: 0.25,
+            min_zoom: 0.55,
+        },
+        VectorPrimitive::RackScrew {
+            ncx: 0.982,
+            ncy: 0.75,
+            min_zoom: 0.55,
+        },
+        // Main 1U chassis faceplate
+        VectorPrimitive::Rect {
+            nx: 0.035,
+            ny: 0.0,
+            nw: 0.93,
+            nh: 1.0,
+            radius: 3.0,
+            fill_token: Some("surface".into()),
+            stroke_token: Some(if poe { "cyan" } else { "accent" }.into()),
+            min_zoom: 0.0,
+        },
+        // Status LED strip (left)
+        VectorPrimitive::LedDot {
+            ncx: 0.06,
+            ncy: 0.28,
+            min_zoom: 0.45,
+        },
+        VectorPrimitive::LedDot {
+            ncx: 0.06,
+            ncy: 0.50,
+            min_zoom: 0.45,
+        },
+        VectorPrimitive::LedDot {
+            ncx: 0.06,
+            ncy: 0.72,
+            min_zoom: 0.45,
+        },
+        // Console port bezel
+        VectorPrimitive::Rect {
+            nx: 0.08,
+            ny: 0.34,
+            nw: 0.032,
+            nh: 0.32,
+            radius: 1.0,
+            fill_token: Some("surface_alt".into()),
+            stroke_token: Some("cyan".into()),
+            min_zoom: 0.45,
+        },
+    ];
+
+    let mut ports = vec![PortDef {
+        id: "CON".into(),
+        label: "CON".into(),
+        nx: 0.096,
+        ny: 0.50,
+        direction: PortDirection::Top,
+        kind: PortKind::Serial,
+    }];
+
+    // Port block region: nx in [0.135 .. 0.805]
+    let region_x = 0.135_f32;
+    let region_w = if port_count >= 24 { 0.675 } else { 0.695 };
+
+    if !two_row {
+        // 8-port or 16-port: sequential left-to-right in groups of 8
+        let groups = (port_count / 8).max(1);
+        let gap = 0.025_f32;
+        let group_w = (region_w - gap * (groups - 1) as f32) / groups as f32;
+        for g in 0..groups {
+            let gx = region_x + g as f32 * (group_w + gap);
+            prims.push(VectorPrimitive::PortRow {
+                nx: gx,
+                ny: 0.30,
+                nw: group_w,
+                nh: 0.42,
+                count: 8,
+                kind,
+                min_zoom: 0.35,
+            });
+            for i in 0..8u16 {
+                let pnum = g * 8 + i + 1;
+                let nx = gx + (i as f32 + 0.5) / 8.0 * group_w;
+                ports.push(PortDef {
+                    id: format!("Gi1/0/{pnum}"),
+                    label: format!("{pnum}"),
+                    nx,
+                    ny: 0.52,
+                    direction: PortDirection::Bottom,
+                    kind,
+                });
+            }
+        }
+    } else {
+        // 24-port (2 groups of 12) or 48-port (4 groups of 12): odd ports TOP row, even ports BOTTOM row
+        let groups = (port_count / 12).max(2);
+        let gap = 0.018_f32;
+        let group_w = (region_w - gap * (groups - 1) as f32) / groups as f32;
+        let cols_per_group = 6u16; // 6 columns x 2 rows = 12 ports per group
+        for g in 0..groups {
+            let gx = region_x + g as f32 * (group_w + gap);
+            // Group bezel backdrop
+            prims.push(VectorPrimitive::Rect {
+                nx: gx - 0.004,
+                ny: 0.12,
+                nw: group_w + 0.008,
+                nh: 0.76,
+                radius: 2.0,
+                fill_token: Some("surface_alt".into()),
+                stroke_token: None,
+                min_zoom: 0.4,
+            });
+            prims.push(VectorPrimitive::PortRow {
+                nx: gx,
+                ny: 0.16,
+                nw: group_w,
+                nh: 0.28,
+                count: cols_per_group,
+                kind,
+                min_zoom: 0.35,
+            });
+            prims.push(VectorPrimitive::PortRow {
+                nx: gx,
+                ny: 0.56,
+                nw: group_w,
+                nh: 0.28,
+                count: cols_per_group,
+                kind,
+                min_zoom: 0.35,
+            });
+            for c in 0..cols_per_group {
+                let odd_num = g * 12 + c * 2 + 1;
+                let even_num = odd_num + 1;
+                let nx = gx + (c as f32 + 0.5) / cols_per_group as f32 * group_w;
+                ports.push(PortDef {
+                    id: format!("Gi1/0/{odd_num}"),
+                    label: format!("{odd_num}"),
+                    nx,
+                    ny: 0.30,
+                    direction: PortDirection::Top,
+                    kind,
+                });
+                ports.push(PortDef {
+                    id: format!("Gi1/0/{even_num}"),
+                    label: format!("{even_num}"),
+                    nx,
+                    ny: 0.70,
+                    direction: PortDirection::Bottom,
+                    kind,
+                });
+            }
+        }
+    }
+
+    // SFP / SFP+ uplink cages on the right end
+    let sfp_x = 0.83_f32;
+    let sfp_w = 0.12_f32;
+    prims.push(VectorPrimitive::PortRow {
+        nx: sfp_x,
+        ny: 0.28,
+        nw: sfp_w,
+        nh: 0.44,
+        count: sfp_count,
         kind: PortKind::Sfp,
+        min_zoom: 0.35,
     });
-    ports.push(PortDef {
-        id: "SFP2".into(),
-        label: "SFP2".into(),
-        nx: 0.94,
-        ny: 0.5,
-        direction: PortDirection::Right,
-        kind: PortKind::Sfp,
-    });
+    for i in 0..sfp_count {
+        let nx = sfp_x + (i as f32 + 0.5) / sfp_count as f32 * sfp_w;
+        ports.push(PortDef {
+            id: format!("SFP{}", i + 1),
+            label: format!("SFP{}", i + 1),
+            nx,
+            ny: 0.50,
+            direction: PortDirection::Right,
+            kind: PortKind::Sfp,
+        });
+    }
 
     StencilDef {
         id: id.into(),
@@ -105,65 +284,11 @@ fn make_switch(
             format!("{port_count}"),
             if poe { "poe".into() } else { "l2".into() },
         ],
-        default_size: Size::new(220.0, 42.0),
+        default_size,
         rack_units: Some(1),
         default_watts: Some(watts),
         supports_fov: false,
-        primitives: vec![
-            VectorPrimitive::Rect {
-                nx: 0.0,
-                ny: 0.0,
-                nw: 1.0,
-                nh: 1.0,
-                radius: 4.0,
-                fill_token: Some("chassis".into()),
-                stroke_token: Some("accent".into()),
-                min_zoom: 0.0,
-            },
-            VectorPrimitive::RackScrew {
-                ncx: 0.03,
-                ncy: 0.28,
-                min_zoom: 0.7,
-            },
-            VectorPrimitive::RackScrew {
-                ncx: 0.03,
-                ncy: 0.72,
-                min_zoom: 0.7,
-            },
-            VectorPrimitive::RackScrew {
-                ncx: 0.97,
-                ncy: 0.28,
-                min_zoom: 0.7,
-            },
-            VectorPrimitive::RackScrew {
-                ncx: 0.97,
-                ncy: 0.72,
-                min_zoom: 0.7,
-            },
-            VectorPrimitive::LedDot {
-                ncx: 0.08,
-                ncy: 0.35,
-                min_zoom: 0.5,
-            },
-            VectorPrimitive::PortRow {
-                nx: 0.12,
-                ny: 0.42,
-                nw: 0.72,
-                nh: 0.44,
-                count: port_count,
-                kind,
-                min_zoom: 0.65,
-            },
-            VectorPrimitive::PortRow {
-                nx: 0.86,
-                ny: 0.32,
-                nw: 0.09,
-                nh: 0.46,
-                count: 2,
-                kind: PortKind::Sfp,
-                min_zoom: 0.65,
-            },
-        ],
+        primitives: prims,
         ports,
     }
 }
@@ -192,36 +317,52 @@ fn make_rack(id: &str, u: u8, wall: bool) -> StencilDef {
         rack_units: Some(u),
         default_watts: Some(0),
         supports_fov: false,
-        primitives: vec![
-            VectorPrimitive::Rect {
-                nx: 0.0,
-                ny: 0.0,
-                nw: 1.0,
-                nh: 1.0,
-                radius: 6.0,
-                fill_token: Some("rack_bg".into()),
-                stroke_token: Some("border".into()),
-                min_zoom: 0.0,
-            },
-            VectorPrimitive::Line {
-                nx1: 0.06,
-                ny1: 0.06,
-                nx2: 0.06,
-                ny2: 0.97,
-                stroke_token: "border".into(),
-                width: 1.2,
-                min_zoom: 0.4,
-            },
-            VectorPrimitive::Line {
-                nx1: 0.94,
-                ny1: 0.06,
-                nx2: 0.94,
-                ny2: 0.97,
-                stroke_token: "border".into(),
-                width: 1.2,
-                min_zoom: 0.4,
-            },
-        ],
+        primitives: {
+            let mut p = vec![
+                VectorPrimitive::Rect {
+                    nx: 0.0,
+                    ny: 0.0,
+                    nw: 1.0,
+                    nh: 1.0,
+                    radius: 6.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("muted".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Line {
+                    nx1: 0.06,
+                    ny1: 0.06,
+                    nx2: 0.06,
+                    ny2: 0.97,
+                    stroke_token: "muted".into(),
+                    width: 1.4,
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::Line {
+                    nx1: 0.94,
+                    ny1: 0.06,
+                    nx2: 0.94,
+                    ny2: 0.97,
+                    stroke_token: "muted".into(),
+                    width: 1.4,
+                    min_zoom: 0.35,
+                },
+            ];
+            let shown_u = (u.min(14)) as usize;
+            for i in 1..shown_u {
+                let ny = 0.08 + (i as f32 / shown_u as f32) * 0.87;
+                p.push(VectorPrimitive::Line {
+                    nx1: 0.06,
+                    ny1: ny,
+                    nx2: 0.94,
+                    ny2: ny,
+                    stroke_token: "muted".into(),
+                    width: 0.6,
+                    min_zoom: 0.55,
+                });
+            }
+            p
+        },
         ports: vec![
             PortDef {
                 id: "uplink_top".into(),
@@ -913,7 +1054,7 @@ fn make_camera(id: &str, name_en: &str, name_fa: &str, _is_dome: bool) -> Stenci
 }
 
 #[allow(clippy::too_many_arguments)]
-fn make_simple_stencil(
+fn make_custom_device(
     id: &str,
     name_en: &str,
     name_fa: &str,
@@ -923,144 +1064,572 @@ fn make_simple_stencil(
     h: f32,
     rack_u: Option<u8>,
     watts: Option<u16>,
-    stroke_token: &str,
-    port_kind: PortKind,
+    primitives: Vec<VectorPrimitive>,
+    ports: Vec<PortDef>,
 ) -> StencilDef {
     StencilDef {
         id: id.into(),
         name_en: name_en.into(),
         name_fa: name_fa.into(),
         category,
-        keywords: keywords.iter().map(|s| (*s).to_string()).collect(),
+        keywords: keywords.iter().map(|s| (*s).into()).collect(),
         default_size: Size::new(w, h),
         rack_units: rack_u,
         default_watts: watts,
         supports_fov: false,
-        primitives: vec![
-            VectorPrimitive::Rect {
-                nx: 0.0,
-                ny: 0.0,
-                nw: 1.0,
-                nh: 1.0,
-                radius: 6.0,
-                fill_token: Some("chassis".into()),
-                stroke_token: Some(stroke_token.into()),
-                min_zoom: 0.0,
-            },
-            VectorPrimitive::LedDot {
-                ncx: 0.12,
-                ncy: 0.3,
-                min_zoom: 0.5,
-            },
-        ],
-        ports: vec![
-            PortDef {
-                id: "left".into(),
-                label: "IN".into(),
-                nx: 0.0,
-                ny: 0.5,
-                direction: PortDirection::Left,
-                kind: port_kind,
-            },
-            PortDef {
-                id: "right".into(),
-                label: "OUT".into(),
-                nx: 1.0,
-                ny: 0.5,
-                direction: PortDirection::Right,
-                kind: port_kind,
-            },
-        ],
+        primitives,
+        ports,
+    }
+}
+
+fn port(
+    id: &str,
+    label: &str,
+    nx: f32,
+    ny: f32,
+    direction: PortDirection,
+    kind: PortKind,
+) -> PortDef {
+    PortDef {
+        id: id.into(),
+        label: label.into(),
+        nx,
+        ny,
+        direction,
+        kind,
     }
 }
 
 fn build_builtin_stencils() -> Vec<StencilDef> {
-    let mut list = vec![
-        // A. Rack & Infrastructure
-        make_rack("rack_6u", 6, true),
-        make_rack("rack_9u", 9, true),
-        make_rack("rack_12u", 12, true),
-        make_rack("rack_42u", 42, false),
-        StencilDef {
-            id: "patch_panel_24".into(),
-            name_en: "Patch Panel 24P".into(),
-            name_fa: "پچ پنل ۲۴ پورت".into(),
-            category: StencilCategory::RackInfrastructure,
-            keywords: vec!["patch".into(), "پچ پنل".into(), "24".into()],
-            default_size: Size::new(220.0, 36.0),
-            rack_units: Some(1),
-            default_watts: Some(0),
-            supports_fov: false,
-            primitives: vec![
-                VectorPrimitive::Rect {
-                    nx: 0.0,
-                    ny: 0.0,
-                    nw: 1.0,
-                    nh: 1.0,
-                    radius: 3.0,
-                    fill_token: Some("chassis".into()),
-                    stroke_token: Some("border".into()),
-                    min_zoom: 0.0,
-                },
-                VectorPrimitive::PortRow {
-                    nx: 0.08,
-                    ny: 0.25,
-                    nw: 0.84,
-                    nh: 0.52,
-                    count: 24,
-                    kind: PortKind::Rj45,
-                    min_zoom: 0.65,
-                },
-            ],
-            ports: make_port_row_defs(24, PortKind::Rj45, "PP", 0.5),
+    let mut patch_ports = Vec::with_capacity(24);
+    let mut patch_prims = vec![
+        VectorPrimitive::Rect {
+            nx: 0.0,
+            ny: 0.0,
+            nw: 1.0,
+            nh: 1.0,
+            radius: 3.0,
+            fill_token: Some("surface".into()),
+            stroke_token: Some("muted".into()),
+            min_zoom: 0.0,
         },
-        StencilDef {
-            id: "ups_2u".into(),
-            name_en: "Rack UPS 2U".into(),
-            name_fa: "یوپی‌اس رک ۲U".into(),
-            category: StencilCategory::RackInfrastructure,
-            keywords: vec!["ups".into(), "برق".into(), "یوپی‌اس".into()],
-            default_size: Size::new(220.0, 62.0),
-            rack_units: Some(2),
-            default_watts: Some(45),
-            supports_fov: false,
-            primitives: vec![
+        VectorPrimitive::RackScrew {
+            ncx: 0.025,
+            ncy: 0.5,
+            min_zoom: 0.5,
+        },
+        VectorPrimitive::RackScrew {
+            ncx: 0.975,
+            ncy: 0.5,
+            min_zoom: 0.5,
+        },
+        VectorPrimitive::Rect {
+            nx: 0.06,
+            ny: 0.14,
+            nw: 0.88,
+            nh: 0.16,
+            radius: 1.0,
+            fill_token: Some("surface_alt".into()),
+            stroke_token: None,
+            min_zoom: 0.45,
+        },
+    ];
+    for g in 0..4u16 {
+        let gx = 0.065 + g as f32 * 0.222;
+        patch_prims.push(VectorPrimitive::PortRow {
+            nx: gx,
+            ny: 0.40,
+            nw: 0.205,
+            nh: 0.44,
+            count: 6,
+            kind: PortKind::Rj45,
+            min_zoom: 0.35,
+        });
+        for i in 0..6u16 {
+            let num = g * 6 + i + 1;
+            patch_ports.push(port(
+                &format!("PP{num}"),
+                &format!("{num}"),
+                gx + (i as f32 + 0.5) / 6.0 * 0.205,
+                0.62,
+                PortDirection::Bottom,
+                PortKind::Rj45,
+            ));
+        }
+    }
+
+    vec![
+        // A. Rack & Infrastructure
+        make_rack(
+            "rack_6u_wall",
+            "19\" Rack 6U (Wall)",
+            "رک ۱۹ اینچ 6U (دیواری)",
+            6,
+            true,
+        ),
+        make_rack(
+            "rack_9u_wall",
+            "19\" Rack 9U (Wall)",
+            "رک ۱۹ اینچ 9U (دیواری)",
+            9,
+            true,
+        ),
+        make_rack(
+            "rack_12u_wall",
+            "19\" Rack 12U (Wall)",
+            "رک ۱۹ اینچ 12U (دیواری)",
+            12,
+            true,
+        ),
+        make_rack(
+            "rack_42u_floor",
+            "19\" Rack 42U (Floor)",
+            "رک ۱۹ اینچ 42U (ایستاده)",
+            42,
+            false,
+        ),
+        // Patch Panel 24P (ref: V7 Cat6 1U 24-Port Patch Panel, Rackmount Solutions):
+        // 4 groups of 6 RJ45 keystones, top writable label strip, rack ears
+        make_custom_device(
+            "patch_panel_24",
+            "Patch Panel 24P",
+            "پچ پنل ۲۴ پورت",
+            StencilCategory::RackInfrastructure,
+            &["patch", "panel", "24", "پچ پنل"],
+            380.0,
+            42.0,
+            Some(1),
+            None,
+            patch_prims,
+            patch_ports,
+        ),
+        // Rack UPS 2U (ref: APC Smart-UPS 2U rackmount): LCD display, battery bar, power switch, dual outputs
+        make_custom_device(
+            "ups_2u",
+            "Rack UPS 2U",
+            "یوپی‌اس رک 2U",
+            StencilCategory::RackInfrastructure,
+            &["ups", "battery", "power", "یوپی‌اس"],
+            260.0,
+            74.0,
+            Some(2),
+            Some(0),
+            vec![
                 VectorPrimitive::Rect {
                     nx: 0.0,
                     ny: 0.0,
                     nw: 1.0,
                     nh: 1.0,
                     radius: 4.0,
-                    fill_token: Some("chassis".into()),
-                    stroke_token: Some("violet".into()),
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("danger".into()),
                     min_zoom: 0.0,
                 },
+                VectorPrimitive::RackScrew {
+                    ncx: 0.03,
+                    ncy: 0.22,
+                    min_zoom: 0.5,
+                },
+                VectorPrimitive::RackScrew {
+                    ncx: 0.03,
+                    ncy: 0.78,
+                    min_zoom: 0.5,
+                },
+                VectorPrimitive::RackScrew {
+                    ncx: 0.97,
+                    ncy: 0.22,
+                    min_zoom: 0.5,
+                },
+                VectorPrimitive::RackScrew {
+                    ncx: 0.97,
+                    ncy: 0.78,
+                    min_zoom: 0.5,
+                },
+                VectorPrimitive::Rect {
+                    nx: 0.10,
+                    ny: 0.20,
+                    nw: 0.26,
+                    nh: 0.60,
+                    radius: 3.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("cyan".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Line {
+                    nx1: 0.44,
+                    ny1: 0.30,
+                    nx2: 0.88,
+                    ny2: 0.30,
+                    stroke_token: "muted".into(),
+                    width: 1.8,
+                    min_zoom: 0.45,
+                },
+                VectorPrimitive::Line {
+                    nx1: 0.44,
+                    ny1: 0.50,
+                    nx2: 0.88,
+                    ny2: 0.50,
+                    stroke_token: "muted".into(),
+                    width: 1.8,
+                    min_zoom: 0.45,
+                },
+                VectorPrimitive::Line {
+                    nx1: 0.44,
+                    ny1: 0.70,
+                    nx2: 0.88,
+                    ny2: 0.70,
+                    stroke_token: "muted".into(),
+                    width: 1.8,
+                    min_zoom: 0.45,
+                },
                 VectorPrimitive::LedDot {
-                    ncx: 0.12,
-                    ncy: 0.5,
+                    ncx: 0.16,
+                    ncy: 0.50,
+                    min_zoom: 0.45,
+                },
+            ],
+            vec![
+                port(
+                    "pwr_in",
+                    "AC IN",
+                    0.0,
+                    0.50,
+                    PortDirection::Left,
+                    PortKind::Power,
+                ),
+                port(
+                    "pwr_out1",
+                    "OUT 1",
+                    1.0,
+                    0.32,
+                    PortDirection::Right,
+                    PortKind::Power,
+                ),
+                port(
+                    "pwr_out2",
+                    "OUT 2",
+                    1.0,
+                    0.68,
+                    PortDirection::Right,
+                    PortKind::Power,
+                ),
+                port(
+                    "mgmt",
+                    "MGMT",
+                    0.50,
+                    1.0,
+                    PortDirection::Bottom,
+                    PortKind::Rj45,
+                ),
+            ],
+        ),
+        // Cable Manager 1U: horizontal finger-duct comb slots
+        make_custom_device(
+            "cable_manager_1u",
+            "Cable Manager 1U",
+            "کابل منیجر 1U",
+            StencilCategory::RackInfrastructure,
+            &["cable", "manager", "کابل منیجر"],
+            260.0,
+            32.0,
+            Some(1),
+            None,
+            vec![
+                VectorPrimitive::Rect {
+                    nx: 0.0,
+                    ny: 0.0,
+                    nw: 1.0,
+                    nh: 1.0,
+                    radius: 2.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("muted".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::PortRow {
+                    nx: 0.08,
+                    ny: 0.22,
+                    nw: 0.84,
+                    nh: 0.56,
+                    count: 12,
+                    kind: PortKind::Generic,
+                    min_zoom: 0.4,
+                },
+            ],
+            vec![],
+        ),
+        // Blank Panel 1U: solid matte filler plate with rack screws
+        make_custom_device(
+            "blank_panel_1u",
+            "Blank Panel 1U",
+            "پنل خالی 1U",
+            StencilCategory::RackInfrastructure,
+            &["blank", "filler", "پنل خالی"],
+            260.0,
+            30.0,
+            Some(1),
+            None,
+            vec![
+                VectorPrimitive::Rect {
+                    nx: 0.0,
+                    ny: 0.0,
+                    nw: 1.0,
+                    nh: 1.0,
+                    radius: 2.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("muted".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::RackScrew {
+                    ncx: 0.03,
+                    ncy: 0.50,
+                    min_zoom: 0.5,
+                },
+                VectorPrimitive::RackScrew {
+                    ncx: 0.97,
+                    ncy: 0.50,
                     min_zoom: 0.5,
                 },
             ],
-            ports: vec![
-                PortDef {
-                    id: "pwr_out".into(),
-                    label: "AC Out".into(),
-                    nx: 1.0,
-                    ny: 0.5,
-                    direction: PortDirection::Right,
-                    kind: PortKind::Power,
-                },
-                PortDef {
-                    id: "pwr_in".into(),
-                    label: "AC In".into(),
+            vec![],
+        ),
+        // PDU 1U: 8 red/power outlet sockets + master breaker
+        make_custom_device(
+            "pdu_1u",
+            "Rack PDU 1U",
+            "پاور ماژول PDU 1U",
+            StencilCategory::RackInfrastructure,
+            &["pdu", "power", "پاور"],
+            260.0,
+            34.0,
+            Some(1),
+            Some(0),
+            vec![
+                VectorPrimitive::Rect {
                     nx: 0.0,
-                    ny: 0.5,
-                    direction: PortDirection::Left,
+                    ny: 0.0,
+                    nw: 1.0,
+                    nh: 1.0,
+                    radius: 3.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("danger".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Rect {
+                    nx: 0.06,
+                    ny: 0.24,
+                    nw: 0.07,
+                    nh: 0.52,
+                    radius: 1.5,
+                    fill_token: Some("danger".into()),
+                    stroke_token: None,
+                    min_zoom: 0.4,
+                },
+                VectorPrimitive::PortRow {
+                    nx: 0.18,
+                    ny: 0.24,
+                    nw: 0.74,
+                    nh: 0.52,
+                    count: 8,
                     kind: PortKind::Power,
+                    min_zoom: 0.35,
                 },
             ],
-        },
-        // B. Active Network
+            vec![
+                port(
+                    "pwr_in",
+                    "IN",
+                    0.0,
+                    0.50,
+                    PortDirection::Left,
+                    PortKind::Power,
+                ),
+                port(
+                    "pwr_out",
+                    "OUT",
+                    1.0,
+                    0.50,
+                    PortDirection::Right,
+                    PortKind::Power,
+                ),
+            ],
+        ),
+        // Fan Tray 1U: 3 circular cooling fans
+        make_custom_device(
+            "fan_tray_1u",
+            "Fan Tray 1U",
+            "فن‌ترای 1U",
+            StencilCategory::RackInfrastructure,
+            &["fan", "cooling", "فن"],
+            260.0,
+            34.0,
+            Some(1),
+            Some(25),
+            vec![
+                VectorPrimitive::Rect {
+                    nx: 0.0,
+                    ny: 0.0,
+                    nw: 1.0,
+                    nh: 1.0,
+                    radius: 3.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("cyan".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Circle {
+                    ncx: 0.25,
+                    ncy: 0.50,
+                    nr: 0.36,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("cyan".into()),
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::Circle {
+                    ncx: 0.50,
+                    ncy: 0.50,
+                    nr: 0.36,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("cyan".into()),
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::Circle {
+                    ncx: 0.75,
+                    ncy: 0.50,
+                    nr: 0.36,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("cyan".into()),
+                    min_zoom: 0.35,
+                },
+            ],
+            vec![port(
+                "pwr_in",
+                "AC",
+                0.0,
+                0.50,
+                PortDirection::Left,
+                PortKind::Power,
+            )],
+        ),
+        // Rack Shelf 1U: cantilevered tray silhouette
+        make_custom_device(
+            "rack_shelf_1u",
+            "Rack Shelf 1U",
+            "سینی رک 1U",
+            StencilCategory::RackInfrastructure,
+            &["shelf", "tray", "سینی رک"],
+            260.0,
+            30.0,
+            Some(1),
+            None,
+            vec![
+                VectorPrimitive::Rect {
+                    nx: 0.0,
+                    ny: 0.65,
+                    nw: 1.0,
+                    nh: 0.35,
+                    radius: 2.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("muted".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Line {
+                    nx1: 0.06,
+                    ny1: 0.65,
+                    nx2: 0.06,
+                    ny2: 0.15,
+                    stroke_token: "muted".into(),
+                    width: 2.0,
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::Line {
+                    nx1: 0.94,
+                    ny1: 0.65,
+                    nx2: 0.94,
+                    ny2: 0.15,
+                    stroke_token: "muted".into(),
+                    width: 2.0,
+                    min_zoom: 0.35,
+                },
+            ],
+            vec![],
+        ),
+        // Fiber ODF 1U (ref: AddOn 1U LC Duplex Fiber Patch Panel): 12 yellow LC/SC fiber couplers
+        make_custom_device(
+            "fiber_odf",
+            "Fiber ODF 1U",
+            "پچ پنل فیبر ODF",
+            StencilCategory::RackInfrastructure,
+            &["odf", "fiber", "lc", "فیبر"],
+            300.0,
+            38.0,
+            Some(1),
+            None,
+            vec![
+                VectorPrimitive::Rect {
+                    nx: 0.0,
+                    ny: 0.0,
+                    nw: 1.0,
+                    nh: 1.0,
+                    radius: 3.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("warning".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::RackScrew {
+                    ncx: 0.025,
+                    ncy: 0.5,
+                    min_zoom: 0.5,
+                },
+                VectorPrimitive::RackScrew {
+                    ncx: 0.975,
+                    ncy: 0.5,
+                    min_zoom: 0.5,
+                },
+                VectorPrimitive::PortRow {
+                    nx: 0.08,
+                    ny: 0.28,
+                    nw: 0.84,
+                    nh: 0.44,
+                    count: 12,
+                    kind: PortKind::Fiber,
+                    min_zoom: 0.35,
+                },
+            ],
+            vec![
+                port(
+                    "F1",
+                    "LC1",
+                    0.20,
+                    0.50,
+                    PortDirection::Bottom,
+                    PortKind::Fiber,
+                ),
+                port(
+                    "F2",
+                    "LC2",
+                    0.40,
+                    0.50,
+                    PortDirection::Bottom,
+                    PortKind::Fiber,
+                ),
+                port(
+                    "F3",
+                    "LC3",
+                    0.60,
+                    0.50,
+                    PortDirection::Bottom,
+                    PortKind::Fiber,
+                ),
+                port(
+                    "F4",
+                    "LC4",
+                    0.80,
+                    0.50,
+                    PortDirection::Bottom,
+                    PortKind::Fiber,
+                ),
+            ],
+        ),
+        // B. Active Network (Switches, Router, Firewall, Modem, APs, Radio, Media Converter)
         make_switch(
             "switch_8p_poe",
             "Switch 8P PoE",
@@ -1068,6 +1637,14 @@ fn build_builtin_stencils() -> Vec<StencilDef> {
             8,
             true,
             120,
+        ),
+        make_switch(
+            "switch_16p",
+            "Switch 16P L2",
+            "سوئیچ ۱۶ پورت L2",
+            16,
+            false,
+            45,
         ),
         make_switch(
             "switch_24p_poe",
@@ -1082,667 +1659,2288 @@ fn build_builtin_stencils() -> Vec<StencilDef> {
             "Core Switch 48P L3",
             "سوئیچ مرکزی ۴۸ پورت لایه ۳",
             48,
-            false,
-            180,
+            true,
+            740,
         ),
-        StencilDef {
-            id: "router_enterprise".into(),
-            name_en: "Router / Gateway".into(),
-            name_fa: "روتر / گیت‌وی".into(),
-            category: StencilCategory::ActiveNetwork,
-            keywords: vec![
-                "router".into(),
-                "روتر".into(),
-                "mikrotik".into(),
-                "cisco".into(),
-            ],
-            default_size: Size::new(180.0, 44.0),
-            rack_units: Some(1),
-            default_watts: Some(35),
-            supports_fov: false,
-            primitives: vec![
+        // Enterprise / Home Router (ref: TP-Link / Cisco ISR front panel):
+        // Dual rear antennas, WAN port (accent), 4 LAN ports, SFP uplink, status LEDs
+        make_custom_device(
+            "router_enterprise",
+            "Router / Gateway",
+            "روتر / گیت‌وی",
+            StencilCategory::ActiveNetwork,
+            &["router", "gateway", "روتر", "گیت‌وی"],
+            180.0,
+            56.0,
+            Some(1),
+            Some(28),
+            vec![
+                VectorPrimitive::Line {
+                    nx1: 0.16,
+                    ny1: 0.26,
+                    nx2: 0.10,
+                    ny2: 0.02,
+                    stroke_token: "cyan".into(),
+                    width: 2.2,
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Line {
+                    nx1: 0.84,
+                    ny1: 0.26,
+                    nx2: 0.90,
+                    ny2: 0.02,
+                    stroke_token: "cyan".into(),
+                    width: 2.2,
+                    min_zoom: 0.0,
+                },
                 VectorPrimitive::Rect {
-                    nx: 0.0,
-                    ny: 0.0,
-                    nw: 1.0,
-                    nh: 1.0,
+                    nx: 0.04,
+                    ny: 0.24,
+                    nw: 0.92,
+                    nh: 0.74,
                     radius: 6.0,
-                    fill_token: Some("chassis".into()),
+                    fill_token: Some("surface".into()),
                     stroke_token: Some("accent".into()),
                     min_zoom: 0.0,
                 },
                 VectorPrimitive::LedDot {
-                    ncx: 0.1,
-                    ncy: 0.5,
-                    min_zoom: 0.5,
-                },
-                VectorPrimitive::PortRow {
-                    nx: 0.22,
-                    ny: 0.35,
-                    nw: 0.66,
-                    nh: 0.4,
-                    count: 8,
-                    kind: PortKind::Rj45,
-                    min_zoom: 0.65,
-                },
-            ],
-            ports: make_port_row_defs(8, PortKind::Rj45, "ETH", 0.78),
-        },
-        StencilDef {
-            id: "firewall_ngfw".into(),
-            name_en: "Firewall (NGFW)".into(),
-            name_fa: "فایروال شبکه".into(),
-            category: StencilCategory::ActiveNetwork,
-            keywords: vec![
-                "firewall".into(),
-                "فایروال".into(),
-                "fortigate".into(),
-                "security".into(),
-            ],
-            default_size: Size::new(180.0, 44.0),
-            rack_units: Some(1),
-            default_watts: Some(55),
-            supports_fov: false,
-            primitives: vec![
-                VectorPrimitive::Rect {
-                    nx: 0.0,
-                    ny: 0.0,
-                    nw: 1.0,
-                    nh: 1.0,
-                    radius: 6.0,
-                    fill_token: Some("chassis".into()),
-                    stroke_token: Some("magenta".into()),
-                    min_zoom: 0.0,
+                    ncx: 0.11,
+                    ncy: 0.45,
+                    min_zoom: 0.45,
                 },
                 VectorPrimitive::LedDot {
-                    ncx: 0.1,
-                    ncy: 0.5,
-                    min_zoom: 0.5,
+                    ncx: 0.17,
+                    ncy: 0.45,
+                    min_zoom: 0.45,
                 },
-            ],
-            ports: vec![
-                PortDef {
-                    id: "wan".into(),
-                    label: "WAN".into(),
-                    nx: 0.0,
-                    ny: 0.5,
-                    direction: PortDirection::Left,
+                VectorPrimitive::PortRow {
+                    nx: 0.24,
+                    ny: 0.50,
+                    nw: 0.12,
+                    nh: 0.34,
+                    count: 1,
+                    kind: PortKind::Rj45Poe,
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::PortRow {
+                    nx: 0.40,
+                    ny: 0.50,
+                    nw: 0.38,
+                    nh: 0.34,
+                    count: 4,
                     kind: PortKind::Rj45,
+                    min_zoom: 0.35,
                 },
-                PortDef {
-                    id: "lan".into(),
-                    label: "LAN".into(),
-                    nx: 1.0,
-                    ny: 0.5,
-                    direction: PortDirection::Right,
-                    kind: PortKind::Rj45,
-                },
-                PortDef {
-                    id: "dmz".into(),
-                    label: "DMZ".into(),
-                    nx: 0.5,
-                    ny: 1.0,
-                    direction: PortDirection::Bottom,
+                VectorPrimitive::PortRow {
+                    nx: 0.82,
+                    ny: 0.50,
+                    nw: 0.10,
+                    nh: 0.34,
+                    count: 1,
                     kind: PortKind::Sfp,
+                    min_zoom: 0.35,
                 },
             ],
-        },
-        // C. CCTV & Security
-        make_camera("cam_bullet", "Bullet Camera", "دوربین بولت (Bullet)", false),
-        make_camera("cam_dome", "Dome Camera", "دوربین دام (Dome)", true),
-        make_camera("cam_ptz", "PTZ Speed Dome", "دوربین گردان PTZ", true),
-        make_camera("cam_fisheye", "Fisheye 360°", "دوربین فیش‌آی ۳۶۰ درجه", true),
-        StencilDef {
-            id: "nvr_16ch".into(),
-            name_en: "NVR 16-Channel".into(),
-            name_fa: "دستگاه NVR ۱۶ کانال".into(),
-            category: StencilCategory::CctvSecurity,
-            keywords: vec![
-                "nvr".into(),
-                "dvr".into(),
-                "ضبط".into(),
-                "دوربین".into(),
-                "16".into(),
+            vec![
+                port(
+                    "wan",
+                    "WAN",
+                    0.30,
+                    0.84,
+                    PortDirection::Bottom,
+                    PortKind::Rj45,
+                ),
+                port(
+                    "lan1",
+                    "LAN1",
+                    0.45,
+                    0.84,
+                    PortDirection::Bottom,
+                    PortKind::Rj45,
+                ),
+                port(
+                    "lan2",
+                    "LAN2",
+                    0.54,
+                    0.84,
+                    PortDirection::Bottom,
+                    PortKind::Rj45,
+                ),
+                port(
+                    "lan3",
+                    "LAN3",
+                    0.64,
+                    0.84,
+                    PortDirection::Bottom,
+                    PortKind::Rj45,
+                ),
+                port(
+                    "lan4",
+                    "LAN4",
+                    0.73,
+                    0.84,
+                    PortDirection::Bottom,
+                    PortKind::Rj45,
+                ),
+                port(
+                    "sfp1",
+                    "SFP",
+                    0.87,
+                    0.84,
+                    PortDirection::Right,
+                    PortKind::Sfp,
+                ),
             ],
-            default_size: Size::new(220.0, 48.0),
-            rack_units: Some(1),
-            default_watts: Some(65),
-            supports_fov: false,
-            primitives: vec![
+        ),
+        // Firewall NGFW (ref: Forcepoint 330 / Fortinet front panel):
+        // Red/magenta security accent strip, power LED, console + WAN/LAN/DMZ/HA port blocks
+        make_custom_device(
+            "firewall_ngfw",
+            "Firewall (NGFW)",
+            "فایروال شبکه",
+            StencilCategory::ActiveNetwork,
+            &["firewall", "ngfw", "security", "فایروال"],
+            210.0,
+            48.0,
+            Some(1),
+            Some(45),
+            vec![
                 VectorPrimitive::Rect {
                     nx: 0.0,
                     ny: 0.0,
                     nw: 1.0,
                     nh: 1.0,
                     radius: 4.0,
-                    fill_token: Some("chassis".into()),
-                    stroke_token: Some("cyan".into()),
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("magenta".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Rect {
+                    nx: 0.03,
+                    ny: 0.12,
+                    nw: 0.05,
+                    nh: 0.76,
+                    radius: 2.0,
+                    fill_token: Some("danger".into()),
+                    stroke_token: None,
                     min_zoom: 0.0,
                 },
                 VectorPrimitive::LedDot {
-                    ncx: 0.08,
-                    ncy: 0.5,
-                    min_zoom: 0.5,
+                    ncx: 0.13,
+                    ncy: 0.35,
+                    min_zoom: 0.45,
+                },
+                VectorPrimitive::LedDot {
+                    ncx: 0.13,
+                    ncy: 0.65,
+                    min_zoom: 0.45,
                 },
                 VectorPrimitive::PortRow {
-                    nx: 0.18,
-                    ny: 0.42,
-                    nw: 0.72,
-                    nh: 0.4,
-                    count: 16,
-                    kind: PortKind::Rj45Poe,
-                    min_zoom: 0.65,
+                    nx: 0.22,
+                    ny: 0.30,
+                    nw: 0.56,
+                    nh: 0.42,
+                    count: 6,
+                    kind: PortKind::Rj45,
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::PortRow {
+                    nx: 0.82,
+                    ny: 0.30,
+                    nw: 0.14,
+                    nh: 0.42,
+                    count: 2,
+                    kind: PortKind::Sfp,
+                    min_zoom: 0.35,
                 },
             ],
-            ports: make_port_row_defs(16, PortKind::Rj45Poe, "CH", 0.8),
-        },
-        // Additional Rack & Infrastructure
-        make_simple_stencil(
-            "cable_manager_1u",
-            "Cable Manager 1U",
-            "کابل منیجر ۱U",
-            StencilCategory::RackInfrastructure,
-            &["cable", "کابل منیجر", "rack"],
-            220.0,
-            26.0,
-            Some(1),
-            Some(0),
-            "border",
-            PortKind::Generic,
+            vec![
+                port(
+                    "wan",
+                    "WAN",
+                    0.27,
+                    0.72,
+                    PortDirection::Left,
+                    PortKind::Rj45,
+                ),
+                port(
+                    "lan1",
+                    "LAN1",
+                    0.41,
+                    0.72,
+                    PortDirection::Bottom,
+                    PortKind::Rj45,
+                ),
+                port(
+                    "lan2",
+                    "LAN2",
+                    0.55,
+                    0.72,
+                    PortDirection::Bottom,
+                    PortKind::Rj45,
+                ),
+                port(
+                    "dmz",
+                    "DMZ",
+                    0.69,
+                    0.72,
+                    PortDirection::Bottom,
+                    PortKind::Rj45,
+                ),
+                port(
+                    "sfp1",
+                    "SFP1",
+                    0.89,
+                    0.50,
+                    PortDirection::Right,
+                    PortKind::Sfp,
+                ),
+            ],
         ),
-        make_simple_stencil(
-            "blank_panel_1u",
-            "Blank Panel 1U",
-            "پنل خالی ۱U",
-            StencilCategory::RackInfrastructure,
-            &["blank", "پنل خالی"],
-            220.0,
-            24.0,
-            Some(1),
-            Some(0),
-            "border",
-            PortKind::Generic,
+        // FTTH / ONT / GPON Modem (ref: Fiber-Mart FM2210K, Hosecom ONT):
+        // Compact desktop slab, 4 top status LEDs (PWR/PON/LOS/LAN), green GPON fiber port + 2 LAN ports
+        make_custom_device(
+            "modem_isp",
+            "Modem / ONT (ISP)",
+            "مودم اینترنت / فیبر",
+            StencilCategory::ActiveNetwork,
+            &["modem", "isp", "ont", "ftth", "gpon", "مودم"],
+            148.0,
+            50.0,
+            None,
+            Some(12),
+            vec![
+                VectorPrimitive::Rect {
+                    nx: 0.04,
+                    ny: 0.14,
+                    nw: 0.92,
+                    nh: 0.74,
+                    radius: 8.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("success".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Rect {
+                    nx: 0.10,
+                    ny: 0.22,
+                    nw: 0.80,
+                    nh: 0.18,
+                    radius: 2.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: None,
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::LedDot {
+                    ncx: 0.18,
+                    ncy: 0.31,
+                    min_zoom: 0.45,
+                },
+                VectorPrimitive::LedDot {
+                    ncx: 0.28,
+                    ncy: 0.31,
+                    min_zoom: 0.45,
+                },
+                VectorPrimitive::LedDot {
+                    ncx: 0.38,
+                    ncy: 0.31,
+                    min_zoom: 0.45,
+                },
+                VectorPrimitive::PortRow {
+                    nx: 0.14,
+                    ny: 0.52,
+                    nw: 0.18,
+                    nh: 0.26,
+                    count: 1,
+                    kind: PortKind::Fiber,
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::PortRow {
+                    nx: 0.44,
+                    ny: 0.52,
+                    nw: 0.42,
+                    nh: 0.26,
+                    count: 2,
+                    kind: PortKind::Rj45,
+                    min_zoom: 0.35,
+                },
+            ],
+            vec![
+                port(
+                    "gpon",
+                    "GPON",
+                    0.23,
+                    0.88,
+                    PortDirection::Left,
+                    PortKind::Fiber,
+                ),
+                port(
+                    "lan1",
+                    "LAN1",
+                    0.54,
+                    0.88,
+                    PortDirection::Right,
+                    PortKind::Rj45,
+                ),
+                port(
+                    "lan2",
+                    "LAN2",
+                    0.76,
+                    0.88,
+                    PortDirection::Bottom,
+                    PortKind::Rj45,
+                ),
+            ],
         ),
-        make_simple_stencil(
-            "pdu_1u",
-            "Rack PDU 1U",
-            "پاور ماژول PDU",
-            StencilCategory::RackInfrastructure,
-            &["pdu", "برق", "power"],
-            220.0,
-            32.0,
-            Some(1),
-            Some(15),
-            "magenta",
-            PortKind::Power,
-        ),
-        make_simple_stencil(
-            "fan_tray_1u",
-            "Fan Tray 1U",
-            "فن‌ترای رک",
-            StencilCategory::RackInfrastructure,
-            &["fan", "فن"],
-            220.0,
-            28.0,
-            Some(1),
-            Some(30),
-            "border",
-            PortKind::Power,
-        ),
-        make_simple_stencil(
-            "rack_shelf_1u",
-            "Rack Shelf 1U",
-            "سینی رک",
-            StencilCategory::RackInfrastructure,
-            &["shelf", "سینی"],
-            220.0,
-            28.0,
-            Some(1),
-            Some(0),
-            "border",
-            PortKind::Generic,
-        ),
-        make_simple_stencil(
-            "fiber_odf",
-            "Fiber ODF 1U",
-            "پچ پنل فیبر ODF",
-            StencilCategory::RackInfrastructure,
-            &["odf", "fiber", "فیبر"],
-            220.0,
-            34.0,
-            Some(1),
-            Some(0),
-            "cyan",
-            PortKind::Fiber,
-        ),
-        // Additional Active Network
-        make_switch("switch_16p", "Switch 16P", "سوئیچ ۱۶ پورت", 16, false, 45),
-        make_simple_stencil(
+        // Load Balancer 1U
+        make_custom_device(
             "load_balancer",
             "Load Balancer",
             "لود بالانسر",
             StencilCategory::ActiveNetwork,
-            &["lb", "balancer", "لود بالانسر"],
-            180.0,
+            &["lb", "load balancer", "لود بالانسر"],
+            200.0,
             44.0,
             Some(1),
-            Some(65),
-            "violet",
-            PortKind::Rj45,
+            Some(40),
+            vec![
+                VectorPrimitive::Rect {
+                    nx: 0.0,
+                    ny: 0.0,
+                    nw: 1.0,
+                    nh: 1.0,
+                    radius: 4.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("violet".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Line {
+                    nx1: 0.12,
+                    ny1: 0.50,
+                    nx2: 0.30,
+                    ny2: 0.28,
+                    stroke_token: "cyan".into(),
+                    width: 1.6,
+                    min_zoom: 0.4,
+                },
+                VectorPrimitive::Line {
+                    nx1: 0.12,
+                    ny1: 0.50,
+                    nx2: 0.30,
+                    ny2: 0.72,
+                    stroke_token: "cyan".into(),
+                    width: 1.6,
+                    min_zoom: 0.4,
+                },
+                VectorPrimitive::PortRow {
+                    nx: 0.42,
+                    ny: 0.30,
+                    nw: 0.50,
+                    nh: 0.40,
+                    count: 4,
+                    kind: PortKind::Rj45,
+                    min_zoom: 0.35,
+                },
+            ],
+            vec![
+                port(
+                    "wan1",
+                    "WAN1",
+                    0.48,
+                    0.70,
+                    PortDirection::Left,
+                    PortKind::Rj45,
+                ),
+                port(
+                    "wan2",
+                    "WAN2",
+                    0.60,
+                    0.70,
+                    PortDirection::Top,
+                    PortKind::Rj45,
+                ),
+                port(
+                    "lan1",
+                    "LAN1",
+                    0.73,
+                    0.70,
+                    PortDirection::Bottom,
+                    PortKind::Rj45,
+                ),
+                port(
+                    "lan2",
+                    "LAN2",
+                    0.86,
+                    0.70,
+                    PortDirection::Right,
+                    PortKind::Rj45,
+                ),
+            ],
         ),
-        make_simple_stencil(
-            "modem_isp",
-            "Modem / ONT",
-            "مودم / ONT",
-            StencilCategory::ActiveNetwork,
-            &["modem", "ont", "مودم"],
-            110.0,
-            44.0,
-            None,
-            Some(12),
-            "accent",
-            PortKind::Rj45,
-        ),
-        make_simple_stencil(
+        // Wireless Controller 1U
+        make_custom_device(
             "wireless_controller",
             "Wireless Controller",
             "کنترلر وایرلس",
             StencilCategory::ActiveNetwork,
-            &["wlc", "wifi", "وایرلس"],
-            180.0,
+            &["wlc", "wireless", "کنترلر وایرلس"],
+            200.0,
             44.0,
             Some(1),
-            Some(40),
-            "cyan",
-            PortKind::Rj45,
+            Some(35),
+            vec![
+                VectorPrimitive::Rect {
+                    nx: 0.0,
+                    ny: 0.0,
+                    nw: 1.0,
+                    nh: 1.0,
+                    radius: 4.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("cyan".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Circle {
+                    ncx: 0.16,
+                    ncy: 0.50,
+                    nr: 0.24,
+                    fill_token: None,
+                    stroke_token: Some("cyan".into()),
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::Circle {
+                    ncx: 0.16,
+                    ncy: 0.50,
+                    nr: 0.12,
+                    fill_token: Some("cyan".into()),
+                    stroke_token: None,
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::PortRow {
+                    nx: 0.36,
+                    ny: 0.30,
+                    nw: 0.54,
+                    nh: 0.40,
+                    count: 4,
+                    kind: PortKind::Rj45,
+                    min_zoom: 0.35,
+                },
+            ],
+            vec![
+                port(
+                    "eth1",
+                    "ETH1",
+                    0.43,
+                    0.70,
+                    PortDirection::Bottom,
+                    PortKind::Rj45,
+                ),
+                port(
+                    "eth2",
+                    "ETH2",
+                    0.57,
+                    0.70,
+                    PortDirection::Bottom,
+                    PortKind::Rj45,
+                ),
+                port(
+                    "sfp1",
+                    "SFP1",
+                    0.83,
+                    0.50,
+                    PortDirection::Right,
+                    PortKind::Sfp,
+                ),
+            ],
         ),
-        make_simple_stencil(
+        // Wi-Fi 6 Ceiling Access Point (ref: Ubiquiti UniFi / Cisco Aironet saucer):
+        // Flat circular disc, glowing inner LED ring, PoE uplink + Wireless radio port
+        make_custom_device(
             "ap_ceiling",
             "Access Point (Ceiling)",
             "اکسس‌پوینت سقفی",
             StencilCategory::ActiveNetwork,
-            &["ap", "wifi", "اکسس پوینت"],
-            64.0,
-            64.0,
+            &["ap", "wifi", "wireless", "اکسس پوینت", "وای فای"],
+            76.0,
+            76.0,
             None,
-            Some(15),
-            "cyan",
-            PortKind::Wireless,
+            Some(12),
+            vec![
+                VectorPrimitive::Circle {
+                    ncx: 0.50,
+                    ncy: 0.50,
+                    nr: 0.46,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("cyan".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Circle {
+                    ncx: 0.50,
+                    ncy: 0.50,
+                    nr: 0.26,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("accent".into()),
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::Circle {
+                    ncx: 0.50,
+                    ncy: 0.50,
+                    nr: 0.10,
+                    fill_token: Some("cyan".into()),
+                    stroke_token: None,
+                    min_zoom: 0.45,
+                },
+            ],
+            vec![
+                port(
+                    "eth_poe",
+                    "PoE",
+                    0.04,
+                    0.50,
+                    PortDirection::Left,
+                    PortKind::Rj45Poe,
+                ),
+                port(
+                    "wifi",
+                    "Wi-Fi",
+                    0.96,
+                    0.50,
+                    PortDirection::Right,
+                    PortKind::Wireless,
+                ),
+            ],
         ),
-        make_simple_stencil(
+        // Wall-Plate AP: sleek vertical wall housing with status bar & pass-through LAN
+        make_custom_device(
             "ap_wall",
             "Access Point (Wall)",
             "اکسس‌پوینت دیواری",
             StencilCategory::ActiveNetwork,
-            &["ap", "wall", "اکسس پوینت"],
+            &["ap", "wifi", "wall", "اکسس پوینت"],
             64.0,
-            52.0,
+            82.0,
             None,
-            Some(12),
-            "cyan",
-            PortKind::Wireless,
+            Some(10),
+            vec![
+                VectorPrimitive::Rect {
+                    nx: 0.10,
+                    ny: 0.06,
+                    nw: 0.80,
+                    nh: 0.88,
+                    radius: 8.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("cyan".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Line {
+                    nx1: 0.50,
+                    ny1: 0.22,
+                    nx2: 0.50,
+                    ny2: 0.58,
+                    stroke_token: "cyan".into(),
+                    width: 2.4,
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::PortRow {
+                    nx: 0.24,
+                    ny: 0.72,
+                    nw: 0.52,
+                    nh: 0.16,
+                    count: 2,
+                    kind: PortKind::Rj45,
+                    min_zoom: 0.45,
+                },
+            ],
+            vec![
+                port(
+                    "eth_poe",
+                    "PoE",
+                    0.35,
+                    0.94,
+                    PortDirection::Bottom,
+                    PortKind::Rj45Poe,
+                ),
+                port(
+                    "lan_out",
+                    "LAN",
+                    0.65,
+                    0.94,
+                    PortDirection::Bottom,
+                    PortKind::Rj45,
+                ),
+                port(
+                    "wifi",
+                    "Wi-Fi",
+                    0.90,
+                    0.50,
+                    PortDirection::Right,
+                    PortKind::Wireless,
+                ),
+            ],
         ),
-        make_simple_stencil(
+        // Radio PtP Dish (ref: Ubiquiti airFiber / MikroTik LHG): dish + feed horn + mast clamp
+        make_custom_device(
             "radio_ptp",
-            "PTP / PTMP Radio Link",
-            "لینک رادیویی PTP",
+            "Radio PtP / Wireless Bridge",
+            "رادیو وایرلس PtP",
             StencilCategory::ActiveNetwork,
-            &["radio", "ptp", "رادیو", "آنتن"],
-            76.0,
-            56.0,
+            &["radio", "ptp", "bridge", "رادیو"],
+            80.0,
+            68.0,
             None,
-            Some(18),
-            "cyan",
-            PortKind::Wireless,
+            Some(14),
+            vec![
+                VectorPrimitive::Rect {
+                    nx: 0.06,
+                    ny: 0.20,
+                    nw: 0.10,
+                    nh: 0.60,
+                    radius: 2.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("muted".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Circle {
+                    ncx: 0.46,
+                    ncy: 0.50,
+                    nr: 0.38,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("violet".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Line {
+                    nx1: 0.46,
+                    ny1: 0.50,
+                    nx2: 0.90,
+                    ny2: 0.50,
+                    stroke_token: "cyan".into(),
+                    width: 2.2,
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::Circle {
+                    ncx: 0.90,
+                    ncy: 0.50,
+                    nr: 0.09,
+                    fill_token: Some("cyan".into()),
+                    stroke_token: None,
+                    min_zoom: 0.35,
+                },
+            ],
+            vec![
+                port(
+                    "eth_poe",
+                    "PoE",
+                    0.06,
+                    0.50,
+                    PortDirection::Left,
+                    PortKind::Rj45Poe,
+                ),
+                port(
+                    "rf",
+                    "RF",
+                    0.96,
+                    0.50,
+                    PortDirection::Right,
+                    PortKind::Wireless,
+                ),
+            ],
         ),
-        make_simple_stencil(
+        // Media Converter (RJ45 <-> SFP Fiber): explicitly allowed to bridge copper and fiber
+        make_custom_device(
             "media_converter",
-            "Media Converter / SFP",
-            "مدیا کانورتر فیبر",
+            "Fiber Media Converter",
+            "مبدل فیبر نوری",
             StencilCategory::ActiveNetwork,
-            &["sfp", "fiber", "مدیا کانورتر"],
-            88.0,
-            40.0,
+            &["media converter", "fiber", "مبدل فیبر"],
+            106.0,
+            46.0,
             None,
-            Some(6),
-            "cyan",
-            PortKind::Fiber,
+            Some(5),
+            vec![
+                VectorPrimitive::Rect {
+                    nx: 0.04,
+                    ny: 0.10,
+                    nw: 0.92,
+                    nh: 0.80,
+                    radius: 5.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("warning".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::PortRow {
+                    nx: 0.10,
+                    ny: 0.30,
+                    nw: 0.24,
+                    nh: 0.40,
+                    count: 1,
+                    kind: PortKind::Rj45,
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::PortRow {
+                    nx: 0.66,
+                    ny: 0.30,
+                    nw: 0.24,
+                    nh: 0.40,
+                    count: 1,
+                    kind: PortKind::Sfp,
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::LedDot {
+                    ncx: 0.50,
+                    ncy: 0.36,
+                    min_zoom: 0.45,
+                },
+                VectorPrimitive::LedDot {
+                    ncx: 0.50,
+                    ncy: 0.64,
+                    min_zoom: 0.45,
+                },
+            ],
+            vec![
+                port(
+                    "rj45",
+                    "RJ45",
+                    0.04,
+                    0.50,
+                    PortDirection::Left,
+                    PortKind::Rj45,
+                ),
+                port(
+                    "sfp",
+                    "SFP",
+                    0.96,
+                    0.50,
+                    PortDirection::Right,
+                    PortKind::Sfp,
+                ),
+            ],
         ),
-        // Additional CCTV
+        // C. CCTV & Security (All 7 distinct cameras + NVR + Video Wall)
+        make_camera("cam_bullet", "Bullet Camera", "دوربین بولت (Bullet)", false),
+        make_camera("cam_dome", "Dome Camera", "دوربین دام (Dome)", true),
+        make_camera("cam_ptz", "PTZ Speed Dome", "دوربین گردان PTZ", true),
+        make_camera("cam_fisheye", "Fisheye 360°", "دوربین فیش‌آی ۳۶۰ درجه", true),
         make_camera("cam_turret", "Turret Camera", "دوربین تورت (Turret)", true),
         make_camera("cam_lpr", "LPR License Plate", "دوربین پلاک‌خوان LPR", false),
         make_camera("cam_box", "Box / Cube Camera", "دوربین باکس / مکعبی", false),
-        make_simple_stencil(
+        // 1U Rack NVR 16-Channel (ref: Hikvision/Dahua 1U NVR front panel):
+        // Front status LEDs (PWR/HDD/NET), twin HDD bay bezel lines, front USB, rear LAN + HDMI
+        make_custom_device(
+            "nvr_16ch",
+            "NVR 16-Channel",
+            "دستگاه NVR ۱۶ کانال",
+            StencilCategory::CctvSecurity,
+            &["nvr", "dvr", "ضبط", "دوربین", "16"],
+            220.0,
+            50.0,
+            Some(1),
+            Some(65),
+            vec![
+                VectorPrimitive::Rect {
+                    nx: 0.0,
+                    ny: 0.0,
+                    nw: 1.0,
+                    nh: 1.0,
+                    radius: 4.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("violet".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Rect {
+                    nx: 0.04,
+                    ny: 0.18,
+                    nw: 0.44,
+                    nh: 0.64,
+                    radius: 2.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("muted".into()),
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::Rect {
+                    nx: 0.52,
+                    ny: 0.18,
+                    nw: 0.24,
+                    nh: 0.64,
+                    radius: 2.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("muted".into()),
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::LedDot {
+                    ncx: 0.84,
+                    ncy: 0.35,
+                    min_zoom: 0.45,
+                },
+                VectorPrimitive::LedDot {
+                    ncx: 0.90,
+                    ncy: 0.35,
+                    min_zoom: 0.45,
+                },
+                VectorPrimitive::PortRow {
+                    nx: 0.80,
+                    ny: 0.54,
+                    nw: 0.15,
+                    nh: 0.28,
+                    count: 2,
+                    kind: PortKind::Rj45,
+                    min_zoom: 0.4,
+                },
+            ],
+            vec![
+                port(
+                    "eth1",
+                    "LAN1",
+                    0.84,
+                    0.88,
+                    PortDirection::Right,
+                    PortKind::Rj45,
+                ),
+                port(
+                    "eth2",
+                    "LAN2",
+                    0.92,
+                    0.88,
+                    PortDirection::Bottom,
+                    PortKind::Rj45,
+                ),
+                port(
+                    "hdmi",
+                    "HDMI",
+                    0.0,
+                    0.50,
+                    PortDirection::Left,
+                    PortKind::Generic,
+                ),
+            ],
+        ),
+        // Video Wall 2x2 monitor grid
+        make_custom_device(
             "cctv_videowall",
             "Monitor / Video Wall",
             "مانیتور / ویدئووال",
             StencilCategory::CctvSecurity,
             &["monitor", "videowall", "مانیتور"],
             150.0,
-            88.0,
+            92.0,
             None,
             Some(85),
-            "cyan",
-            PortKind::Generic,
+            vec![
+                VectorPrimitive::Rect {
+                    nx: 0.04,
+                    ny: 0.06,
+                    nw: 0.44,
+                    nh: 0.40,
+                    radius: 2.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("cyan".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Rect {
+                    nx: 0.52,
+                    ny: 0.06,
+                    nw: 0.44,
+                    nh: 0.40,
+                    radius: 2.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("cyan".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Rect {
+                    nx: 0.04,
+                    ny: 0.50,
+                    nw: 0.44,
+                    nh: 0.40,
+                    radius: 2.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("cyan".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Rect {
+                    nx: 0.52,
+                    ny: 0.50,
+                    nw: 0.44,
+                    nh: 0.40,
+                    radius: 2.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("cyan".into()),
+                    min_zoom: 0.0,
+                },
+            ],
+            vec![port(
+                "hdmi",
+                "HDMI",
+                0.50,
+                0.94,
+                PortDirection::Bottom,
+                PortKind::Generic,
+            )],
         ),
-        // D. Access Control & Security
-        make_simple_stencil(
+        // D. Access Control & Security (distinct hardware silhouettes)
+        make_custom_device(
             "ac_card_reader",
             "RFID Card Reader",
             "کارت‌خوان RFID",
             StencilCategory::AccessControl,
-            &["rfid", "card", "کارت خوان", "تردد"],
-            58.0,
+            &["rfid", "reader", "کارت خوان"],
+            54.0,
             74.0,
             None,
             Some(4),
-            "violet",
-            PortKind::Serial,
+            vec![
+                VectorPrimitive::Rect {
+                    nx: 0.14,
+                    ny: 0.06,
+                    nw: 0.72,
+                    nh: 0.88,
+                    radius: 7.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("accent".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Circle {
+                    ncx: 0.50,
+                    ncy: 0.46,
+                    nr: 0.22,
+                    fill_token: None,
+                    stroke_token: Some("cyan".into()),
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::LedDot {
+                    ncx: 0.50,
+                    ncy: 0.18,
+                    min_zoom: 0.45,
+                },
+            ],
+            vec![port(
+                "wiegand",
+                "WG",
+                0.50,
+                0.94,
+                PortDirection::Bottom,
+                PortKind::Serial,
+            )],
         ),
-        make_simple_stencil(
+        make_custom_device(
             "ac_fingerprint",
             "Fingerprint Terminal",
-            "اثرانگشت و تردد",
+            "دستگاه اثرانگشت",
             StencilCategory::AccessControl,
-            &["fingerprint", "اثرانگشت", "تردد"],
-            68.0,
+            &["fingerprint", "biometric", "اثرانگشت"],
+            66.0,
             82.0,
             None,
-            Some(8),
-            "violet",
-            PortKind::Rj45,
+            Some(6),
+            vec![
+                VectorPrimitive::Rect {
+                    nx: 0.08,
+                    ny: 0.06,
+                    nw: 0.84,
+                    nh: 0.88,
+                    radius: 6.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("cyan".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Rect {
+                    nx: 0.18,
+                    ny: 0.14,
+                    nw: 0.64,
+                    nh: 0.30,
+                    radius: 2.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("accent".into()),
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::Circle {
+                    ncx: 0.50,
+                    ncy: 0.68,
+                    nr: 0.18,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("cyan".into()),
+                    min_zoom: 0.35,
+                },
+            ],
+            vec![port(
+                "eth",
+                "LAN",
+                0.50,
+                0.94,
+                PortDirection::Bottom,
+                PortKind::Rj45,
+            )],
         ),
-        make_simple_stencil(
+        make_custom_device(
             "ac_face",
-            "Face Recognition",
+            "Face Recognition Terminal",
             "تشخیص چهره",
             StencilCategory::AccessControl,
-            &["face", "چهره", "تردد"],
-            70.0,
-            86.0,
+            &["face", "biometric", "تشخیص چهره"],
+            68.0,
+            88.0,
             None,
-            Some(12),
-            "violet",
-            PortKind::Rj45,
+            Some(10),
+            vec![
+                VectorPrimitive::Rect {
+                    nx: 0.08,
+                    ny: 0.04,
+                    nw: 0.84,
+                    nh: 0.92,
+                    radius: 8.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("violet".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::CameraLens {
+                    ncx: 0.50,
+                    ncy: 0.24,
+                    nr: 0.14,
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::Rect {
+                    nx: 0.16,
+                    ny: 0.42,
+                    nw: 0.68,
+                    nh: 0.46,
+                    radius: 3.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("violet".into()),
+                    min_zoom: 0.35,
+                },
+            ],
+            vec![port(
+                "eth_poe",
+                "PoE",
+                0.50,
+                0.96,
+                PortDirection::Bottom,
+                PortKind::Rj45Poe,
+            )],
         ),
-        make_simple_stencil(
+        make_custom_device(
             "ac_door_ctrl",
-            "Door Controller",
-            "کنترلر درب",
+            "Door Access Controller",
+            "کنترلر تردد درب",
             StencilCategory::AccessControl,
-            &["controller", "درب", "کنترلر"],
-            130.0,
-            54.0,
+            &["controller", "door", "کنترلر درب"],
+            116.0,
+            68.0,
             None,
             Some(15),
-            "violet",
-            PortKind::Rj45,
+            vec![
+                VectorPrimitive::Rect {
+                    nx: 0.04,
+                    ny: 0.08,
+                    nw: 0.92,
+                    nh: 0.84,
+                    radius: 4.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("accent".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::PortRow {
+                    nx: 0.12,
+                    ny: 0.64,
+                    nw: 0.76,
+                    nh: 0.20,
+                    count: 6,
+                    kind: PortKind::Serial,
+                    min_zoom: 0.4,
+                },
+                VectorPrimitive::LedDot {
+                    ncx: 0.18,
+                    ncy: 0.26,
+                    min_zoom: 0.45,
+                },
+                VectorPrimitive::LedDot {
+                    ncx: 0.30,
+                    ncy: 0.26,
+                    min_zoom: 0.45,
+                },
+            ],
+            vec![
+                port(
+                    "eth",
+                    "LAN",
+                    0.04,
+                    0.50,
+                    PortDirection::Left,
+                    PortKind::Rj45,
+                ),
+                port(
+                    "lock",
+                    "LOCK",
+                    0.96,
+                    0.50,
+                    PortDirection::Right,
+                    PortKind::Serial,
+                ),
+            ],
         ),
-        make_simple_stencil(
+        make_custom_device(
             "ac_maglock",
             "Magnetic Lock",
-            "قفل مغناطیسی",
+            "قفل مگنتی",
             StencilCategory::AccessControl,
-            &["lock", "قفل"],
-            86.0,
+            &["maglock", "lock", "قفل مگنت"],
+            110.0,
             34.0,
             None,
             Some(6),
-            "magenta",
-            PortKind::Power,
+            vec![
+                VectorPrimitive::Rect {
+                    nx: 0.04,
+                    ny: 0.14,
+                    nw: 0.92,
+                    nh: 0.72,
+                    radius: 3.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("danger".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Line {
+                    nx1: 0.08,
+                    ny1: 0.50,
+                    nx2: 0.92,
+                    ny2: 0.50,
+                    stroke_token: "danger".into(),
+                    width: 2.0,
+                    min_zoom: 0.35,
+                },
+            ],
+            vec![port(
+                "pwr",
+                "12V",
+                0.04,
+                0.50,
+                PortDirection::Left,
+                PortKind::Power,
+            )],
         ),
-        make_simple_stencil(
+        make_custom_device(
             "ac_exit_btn",
-            "Exit Button",
-            "دکمه خروج",
+            "Exit Push Button",
+            "شاسی خروج",
             StencilCategory::AccessControl,
-            &["exit", "خروج"],
+            &["exit", "button", "شاسی خروج"],
             52.0,
             52.0,
             None,
-            Some(1),
-            "border",
-            PortKind::Serial,
+            None,
+            vec![
+                VectorPrimitive::Rect {
+                    nx: 0.10,
+                    ny: 0.10,
+                    nw: 0.80,
+                    nh: 0.80,
+                    radius: 6.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("success".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Circle {
+                    ncx: 0.50,
+                    ncy: 0.50,
+                    nr: 0.24,
+                    fill_token: Some("success".into()),
+                    stroke_token: None,
+                    min_zoom: 0.35,
+                },
+            ],
+            vec![port(
+                "sw",
+                "NO/NC",
+                0.50,
+                0.90,
+                PortDirection::Bottom,
+                PortKind::Serial,
+            )],
         ),
-        make_simple_stencil(
+        make_custom_device(
             "ac_alarm_panel",
-            "Alarm Central Panel",
+            "Alarm Control Panel",
             "پنل مرکزی دزدگیر",
             StencilCategory::AccessControl,
-            &["alarm", "دزدگیر"],
-            130.0,
-            76.0,
+            &["alarm", "panel", "دزدگیر"],
+            110.0,
+            82.0,
             None,
             Some(20),
-            "magenta",
-            PortKind::Rj45,
+            vec![
+                VectorPrimitive::Rect {
+                    nx: 0.06,
+                    ny: 0.06,
+                    nw: 0.88,
+                    nh: 0.88,
+                    radius: 5.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("danger".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Rect {
+                    nx: 0.16,
+                    ny: 0.16,
+                    nw: 0.68,
+                    nh: 0.26,
+                    radius: 2.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("danger".into()),
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::PortRow {
+                    nx: 0.18,
+                    ny: 0.54,
+                    nw: 0.64,
+                    nh: 0.28,
+                    count: 4,
+                    kind: PortKind::Generic,
+                    min_zoom: 0.4,
+                },
+            ],
+            vec![
+                port(
+                    "eth",
+                    "LAN",
+                    0.06,
+                    0.50,
+                    PortDirection::Left,
+                    PortKind::Rj45,
+                ),
+                port(
+                    "zone",
+                    "ZONE",
+                    0.94,
+                    0.50,
+                    PortDirection::Right,
+                    PortKind::Serial,
+                ),
+            ],
         ),
-        make_simple_stencil(
+        make_custom_device(
             "ac_pir",
             "PIR Motion Sensor",
-            "سنسور چشمی PIR",
+            "سنسور حرکتی PIR",
             StencilCategory::AccessControl,
-            &["pir", "sensor", "سنسور"],
-            54.0,
-            62.0,
+            &["pir", "motion", "سنسور"],
+            52.0,
+            68.0,
             None,
-            Some(2),
-            "magenta",
-            PortKind::Serial,
+            Some(1),
+            vec![
+                VectorPrimitive::Rect {
+                    nx: 0.16,
+                    ny: 0.08,
+                    nw: 0.68,
+                    nh: 0.84,
+                    radius: 10.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("warning".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Rect {
+                    nx: 0.26,
+                    ny: 0.30,
+                    nw: 0.48,
+                    nh: 0.44,
+                    radius: 6.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("warning".into()),
+                    min_zoom: 0.35,
+                },
+            ],
+            vec![port(
+                "zone",
+                "ZN",
+                0.50,
+                0.92,
+                PortDirection::Bottom,
+                PortKind::Serial,
+            )],
         ),
-        make_simple_stencil(
+        make_custom_device(
             "ac_siren",
-            "Alarm Siren",
-            "آژیر دزدگیر",
+            "Alarm Siren / Strobe",
+            "آژیر و فلاشر",
             StencilCategory::AccessControl,
-            &["siren", "آژیر"],
+            &["siren", "strobe", "آژیر"],
             64.0,
             56.0,
             None,
-            Some(10),
-            "magenta",
-            PortKind::Power,
+            Some(5),
+            vec![
+                VectorPrimitive::Circle {
+                    ncx: 0.50,
+                    ncy: 0.50,
+                    nr: 0.42,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("danger".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Circle {
+                    ncx: 0.50,
+                    ncy: 0.50,
+                    nr: 0.22,
+                    fill_token: Some("danger".into()),
+                    stroke_token: None,
+                    min_zoom: 0.35,
+                },
+            ],
+            vec![port(
+                "pwr",
+                "12V",
+                0.50,
+                0.92,
+                PortDirection::Bottom,
+                PortKind::Power,
+            )],
         ),
-        make_simple_stencil(
+        make_custom_device(
             "ac_intercom",
-            "Video Intercom",
-            "آیفون تصویری / اینترکام",
+            "IP Video Intercom",
+            "آیفون تصویری IP",
             StencilCategory::AccessControl,
             &["intercom", "آیفون"],
-            72.0,
-            84.0,
+            64.0,
+            92.0,
             None,
-            Some(10),
-            "cyan",
-            PortKind::Rj45Poe,
+            Some(8),
+            vec![
+                VectorPrimitive::Rect {
+                    nx: 0.10,
+                    ny: 0.04,
+                    nw: 0.80,
+                    nh: 0.92,
+                    radius: 6.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("cyan".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::CameraLens {
+                    ncx: 0.50,
+                    ncy: 0.22,
+                    nr: 0.13,
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::Line {
+                    nx1: 0.26,
+                    ny1: 0.50,
+                    nx2: 0.74,
+                    ny2: 0.50,
+                    stroke_token: "muted".into(),
+                    width: 2.0,
+                    min_zoom: 0.4,
+                },
+                VectorPrimitive::Circle {
+                    ncx: 0.50,
+                    ncy: 0.76,
+                    nr: 0.11,
+                    fill_token: Some("accent".into()),
+                    stroke_token: None,
+                    min_zoom: 0.4,
+                },
+            ],
+            vec![port(
+                "eth_poe",
+                "PoE",
+                0.50,
+                0.96,
+                PortDirection::Bottom,
+                PortKind::Rj45Poe,
+            )],
         ),
-        // E. Server & Storage
-        make_simple_stencil(
+        // E. Server & Storage (Rack Server 2U, Tower Server, NAS, SAN, DB, VM, Cloud)
+        make_custom_device(
             "server_rack_2u",
             "Rack Server 2U",
-            "سرور رک ۲U",
+            "سرور رکمونت 2U",
             StencilCategory::ServerStorage,
-            &["server", "سرور", "esxi"],
-            220.0,
-            56.0,
+            &["server", "2u", "سرور"],
+            250.0,
+            66.0,
             Some(2),
-            Some(450),
-            "accent",
-            PortKind::Fiber,
+            Some(420),
+            vec![
+                VectorPrimitive::Rect {
+                    nx: 0.0,
+                    ny: 0.0,
+                    nw: 1.0,
+                    nh: 1.0,
+                    radius: 4.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("accent".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::RackScrew {
+                    ncx: 0.025,
+                    ncy: 0.25,
+                    min_zoom: 0.5,
+                },
+                VectorPrimitive::RackScrew {
+                    ncx: 0.025,
+                    ncy: 0.75,
+                    min_zoom: 0.5,
+                },
+                VectorPrimitive::RackScrew {
+                    ncx: 0.975,
+                    ncy: 0.25,
+                    min_zoom: 0.5,
+                },
+                VectorPrimitive::RackScrew {
+                    ncx: 0.975,
+                    ncy: 0.75,
+                    min_zoom: 0.5,
+                },
+                VectorPrimitive::PortRow {
+                    nx: 0.07,
+                    ny: 0.16,
+                    nw: 0.72,
+                    nh: 0.30,
+                    count: 4,
+                    kind: PortKind::Generic,
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::PortRow {
+                    nx: 0.07,
+                    ny: 0.54,
+                    nw: 0.72,
+                    nh: 0.30,
+                    count: 4,
+                    kind: PortKind::Generic,
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::LedDot {
+                    ncx: 0.87,
+                    ncy: 0.30,
+                    min_zoom: 0.45,
+                },
+                VectorPrimitive::LedDot {
+                    ncx: 0.87,
+                    ncy: 0.55,
+                    min_zoom: 0.45,
+                },
+            ],
+            vec![
+                port(
+                    "nic1",
+                    "NIC1",
+                    0.85,
+                    1.0,
+                    PortDirection::Bottom,
+                    PortKind::Rj45,
+                ),
+                port(
+                    "nic2",
+                    "NIC2",
+                    0.93,
+                    1.0,
+                    PortDirection::Right,
+                    PortKind::Rj45,
+                ),
+                port(
+                    "sfp1",
+                    "10G",
+                    0.96,
+                    0.50,
+                    PortDirection::Right,
+                    PortKind::Sfp,
+                ),
+            ],
         ),
-        make_simple_stencil(
+        make_custom_device(
             "server_tower",
             "Tower Server",
-            "سرور برجی",
+            "سرور ایستاده",
             StencilCategory::ServerStorage,
-            &["tower", "سرور"],
-            82.0,
-            124.0,
+            &["tower", "server", "سرور ایستاده"],
+            84.0,
+            114.0,
             None,
-            Some(320),
-            "accent",
-            PortKind::Rj45,
+            Some(350),
+            vec![
+                VectorPrimitive::Rect {
+                    nx: 0.12,
+                    ny: 0.04,
+                    nw: 0.76,
+                    nh: 0.92,
+                    radius: 5.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("accent".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Rect {
+                    nx: 0.22,
+                    ny: 0.14,
+                    nw: 0.56,
+                    nh: 0.14,
+                    radius: 2.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: None,
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::Rect {
+                    nx: 0.22,
+                    ny: 0.34,
+                    nw: 0.56,
+                    nh: 0.14,
+                    radius: 2.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: None,
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::Line {
+                    nx1: 0.24,
+                    ny1: 0.62,
+                    nx2: 0.76,
+                    ny2: 0.62,
+                    stroke_token: "muted".into(),
+                    width: 1.5,
+                    min_zoom: 0.45,
+                },
+                VectorPrimitive::Line {
+                    nx1: 0.24,
+                    ny1: 0.72,
+                    nx2: 0.76,
+                    ny2: 0.72,
+                    stroke_token: "muted".into(),
+                    width: 1.5,
+                    min_zoom: 0.45,
+                },
+                VectorPrimitive::LedDot {
+                    ncx: 0.72,
+                    ncy: 0.84,
+                    min_zoom: 0.45,
+                },
+            ],
+            vec![
+                port(
+                    "nic1",
+                    "NIC1",
+                    0.12,
+                    0.78,
+                    PortDirection::Left,
+                    PortKind::Rj45,
+                ),
+                port(
+                    "nic2",
+                    "NIC2",
+                    0.88,
+                    0.78,
+                    PortDirection::Right,
+                    PortKind::Rj45,
+                ),
+            ],
         ),
-        make_simple_stencil(
+        // Desktop 2/4-Bay NAS (ref: Synology DS224+/DS923+): vertical drive bay doors + status LEDs
+        make_custom_device(
             "storage_nas",
             "NAS Storage",
             "ذخیره‌ساز NAS",
             StencilCategory::ServerStorage,
             &["nas", "storage", "ذخیره ساز"],
-            150.0,
-            56.0,
-            Some(2),
-            Some(140),
-            "cyan",
-            PortKind::Fiber,
+            94.0,
+            82.0,
+            None,
+            Some(55),
+            vec![
+                VectorPrimitive::Rect {
+                    nx: 0.06,
+                    ny: 0.08,
+                    nw: 0.88,
+                    nh: 0.84,
+                    radius: 6.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("cyan".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Rect {
+                    nx: 0.14,
+                    ny: 0.18,
+                    nw: 0.18,
+                    nh: 0.64,
+                    radius: 2.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("muted".into()),
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::Rect {
+                    nx: 0.36,
+                    ny: 0.18,
+                    nw: 0.18,
+                    nh: 0.64,
+                    radius: 2.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("muted".into()),
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::Rect {
+                    nx: 0.58,
+                    ny: 0.18,
+                    nw: 0.18,
+                    nh: 0.64,
+                    radius: 2.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("muted".into()),
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::LedDot {
+                    ncx: 0.84,
+                    ncy: 0.26,
+                    min_zoom: 0.45,
+                },
+                VectorPrimitive::LedDot {
+                    ncx: 0.84,
+                    ncy: 0.42,
+                    min_zoom: 0.45,
+                },
+                VectorPrimitive::LedDot {
+                    ncx: 0.84,
+                    ncy: 0.58,
+                    min_zoom: 0.45,
+                },
+            ],
+            vec![
+                port(
+                    "lan1",
+                    "LAN1",
+                    0.35,
+                    0.92,
+                    PortDirection::Bottom,
+                    PortKind::Rj45,
+                ),
+                port(
+                    "lan2",
+                    "LAN2",
+                    0.65,
+                    0.92,
+                    PortDirection::Bottom,
+                    PortKind::Rj45,
+                ),
+            ],
         ),
-        make_simple_stencil(
+        make_custom_device(
             "storage_san",
-            "SAN Array",
-            "ذخیره‌ساز SAN",
+            "SAN Array 2U",
+            "استوریج SAN",
             StencilCategory::ServerStorage,
-            &["san", "storage"],
-            220.0,
+            &["san", "iscsi", "استوریج"],
+            240.0,
             62.0,
             Some(2),
             Some(380),
-            "cyan",
-            PortKind::Fiber,
+            vec![
+                VectorPrimitive::Rect {
+                    nx: 0.0,
+                    ny: 0.0,
+                    nw: 1.0,
+                    nh: 1.0,
+                    radius: 4.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("violet".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::PortRow {
+                    nx: 0.06,
+                    ny: 0.16,
+                    nw: 0.88,
+                    nh: 0.30,
+                    count: 6,
+                    kind: PortKind::Generic,
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::PortRow {
+                    nx: 0.06,
+                    ny: 0.54,
+                    nw: 0.88,
+                    nh: 0.30,
+                    count: 6,
+                    kind: PortKind::Generic,
+                    min_zoom: 0.35,
+                },
+            ],
+            vec![
+                port("sfp1", "FC1", 0.0, 0.50, PortDirection::Left, PortKind::Sfp),
+                port(
+                    "sfp2",
+                    "FC2",
+                    1.0,
+                    0.50,
+                    PortDirection::Right,
+                    PortKind::Sfp,
+                ),
+            ],
         ),
-        make_simple_stencil(
+        make_custom_device(
             "server_db",
             "Database Server",
-            "دیتابیس",
+            "سرور دیتابیس",
             StencilCategory::ServerStorage,
-            &["db", "database", "دیتابیس", "sql"],
-            96.0,
-            82.0,
+            &["database", "sql", "دیتابیس"],
+            84.0,
+            88.0,
             None,
-            Some(180),
-            "violet",
-            PortKind::Rj45,
+            Some(260),
+            vec![
+                VectorPrimitive::Rect {
+                    nx: 0.12,
+                    ny: 0.16,
+                    nw: 0.76,
+                    nh: 0.68,
+                    radius: 10.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("accent".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Line {
+                    nx1: 0.14,
+                    ny1: 0.38,
+                    nx2: 0.86,
+                    ny2: 0.38,
+                    stroke_token: "cyan".into(),
+                    width: 1.8,
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::Line {
+                    nx1: 0.14,
+                    ny1: 0.60,
+                    nx2: 0.86,
+                    ny2: 0.60,
+                    stroke_token: "cyan".into(),
+                    width: 1.8,
+                    min_zoom: 0.35,
+                },
+            ],
+            vec![port(
+                "eth1",
+                "ETH1",
+                0.50,
+                0.88,
+                PortDirection::Bottom,
+                PortKind::Rj45,
+            )],
         ),
-        make_simple_stencil(
+        make_custom_device(
             "server_vm",
-            "Virtual Machine / Container",
-            "ماشین مجازی / کانتینر",
+            "Virtual Machine / Hypervisor",
+            "ماشین مجازی VM",
             StencilCategory::ServerStorage,
-            &["vm", "docker", "container", "کانتینر"],
-            110.0,
-            64.0,
-            None,
-            Some(0),
-            "violet",
-            PortKind::Generic,
-        ),
-        make_simple_stencil(
-            "server_cloud",
-            "Cloud / Internet",
-            "ابر / اینترنت",
-            StencilCategory::ServerStorage,
-            &["cloud", "internet", "ابر", "اینترنت"],
-            136.0,
+            &["vm", "hypervisor", "مجازی"],
+            96.0,
             74.0,
             None,
-            Some(0),
-            "cyan",
-            PortKind::Fiber,
+            None,
+            vec![
+                VectorPrimitive::Rect {
+                    nx: 0.06,
+                    ny: 0.08,
+                    nw: 0.54,
+                    nh: 0.54,
+                    radius: 5.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("violet".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Rect {
+                    nx: 0.40,
+                    ny: 0.36,
+                    nw: 0.54,
+                    nh: 0.54,
+                    radius: 5.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("cyan".into()),
+                    min_zoom: 0.0,
+                },
+            ],
+            vec![port(
+                "vnic",
+                "vNIC",
+                0.06,
+                0.50,
+                PortDirection::Left,
+                PortKind::Rj45,
+            )],
         ),
-        // F. Endpoints
-        make_simple_stencil(
+        make_custom_device(
+            "server_cloud",
+            "Cloud / Internet",
+            "اینترنت / ابر",
+            StencilCategory::ServerStorage,
+            &["cloud", "internet", "ابر", "اینترنت"],
+            124.0,
+            72.0,
+            None,
+            None,
+            vec![
+                VectorPrimitive::Circle {
+                    ncx: 0.30,
+                    ncy: 0.56,
+                    nr: 0.28,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("cyan".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Circle {
+                    ncx: 0.52,
+                    ncy: 0.42,
+                    nr: 0.34,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("cyan".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Circle {
+                    ncx: 0.72,
+                    ncy: 0.56,
+                    nr: 0.26,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("cyan".into()),
+                    min_zoom: 0.0,
+                },
+            ],
+            vec![port(
+                "wan",
+                "ISP",
+                0.50,
+                0.88,
+                PortDirection::Bottom,
+                PortKind::Fiber,
+            )],
+        ),
+        // F. Endpoints (Desktop PC, Laptop, Mobile, Printer, IP Phone, IoT, Smart TV)
+        // Desktop PC: widescreen monitor + stand + side mini-tower
+        make_custom_device(
             "endpoint_pc",
             "Desktop PC",
-            "کامپیوتر",
+            "کامپیوتر رومیزی",
             StencilCategory::Endpoints,
             &["pc", "desktop", "کامپیوتر"],
-            92.0,
-            68.0,
+            108.0,
+            74.0,
             None,
-            Some(150),
-            "accent",
-            PortKind::Rj45,
+            Some(180),
+            vec![
+                VectorPrimitive::Rect {
+                    nx: 0.04,
+                    ny: 0.08,
+                    nw: 0.62,
+                    nh: 0.58,
+                    radius: 4.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("accent".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Rect {
+                    nx: 0.09,
+                    ny: 0.14,
+                    nw: 0.52,
+                    nh: 0.44,
+                    radius: 2.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: None,
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::Line {
+                    nx1: 0.35,
+                    ny1: 0.66,
+                    nx2: 0.35,
+                    ny2: 0.84,
+                    stroke_token: "muted".into(),
+                    width: 2.4,
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Line {
+                    nx1: 0.20,
+                    ny1: 0.84,
+                    nx2: 0.50,
+                    ny2: 0.84,
+                    stroke_token: "muted".into(),
+                    width: 2.4,
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Rect {
+                    nx: 0.72,
+                    ny: 0.12,
+                    nw: 0.24,
+                    nh: 0.76,
+                    radius: 3.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("accent".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::LedDot {
+                    ncx: 0.84,
+                    ncy: 0.26,
+                    min_zoom: 0.45,
+                },
+            ],
+            vec![port(
+                "eth",
+                "LAN",
+                0.04,
+                0.50,
+                PortDirection::Left,
+                PortKind::Rj45,
+            )],
         ),
-        make_simple_stencil(
+        // Laptop: clamshell screen + wider keyboard base deck
+        make_custom_device(
             "endpoint_laptop",
             "Laptop",
             "لپ‌تاپ",
             StencilCategory::Endpoints,
             &["laptop", "لپ تاپ"],
-            92.0,
-            60.0,
+            106.0,
+            68.0,
             None,
-            Some(45),
-            "accent",
-            PortKind::Wireless,
+            Some(65),
+            vec![
+                VectorPrimitive::Rect {
+                    nx: 0.14,
+                    ny: 0.08,
+                    nw: 0.72,
+                    nh: 0.58,
+                    radius: 4.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("cyan".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Rect {
+                    nx: 0.20,
+                    ny: 0.14,
+                    nw: 0.60,
+                    nh: 0.44,
+                    radius: 2.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: None,
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::Rect {
+                    nx: 0.04,
+                    ny: 0.68,
+                    nw: 0.92,
+                    nh: 0.20,
+                    radius: 4.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("cyan".into()),
+                    min_zoom: 0.0,
+                },
+            ],
+            vec![
+                port(
+                    "wifi",
+                    "Wi-Fi",
+                    0.04,
+                    0.50,
+                    PortDirection::Left,
+                    PortKind::Wireless,
+                ),
+                port(
+                    "eth",
+                    "LAN",
+                    0.50,
+                    0.88,
+                    PortDirection::Bottom,
+                    PortKind::Rj45,
+                ),
+            ],
         ),
-        make_simple_stencil(
+        make_custom_device(
             "endpoint_mobile",
             "Mobile / Tablet",
             "موبایل / تبلت",
             StencilCategory::Endpoints,
-            &["mobile", "phone", "tablet", "موبایل"],
-            56.0,
-            82.0,
+            &["mobile", "tablet", "موبایل"],
+            52.0,
+            80.0,
             None,
-            Some(5),
-            "cyan",
-            PortKind::Wireless,
+            Some(10),
+            vec![
+                VectorPrimitive::Rect {
+                    nx: 0.16,
+                    ny: 0.06,
+                    nw: 0.68,
+                    nh: 0.88,
+                    radius: 8.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("cyan".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Rect {
+                    nx: 0.24,
+                    ny: 0.16,
+                    nw: 0.52,
+                    nh: 0.64,
+                    radius: 2.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: None,
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::Circle {
+                    ncx: 0.50,
+                    ncy: 0.87,
+                    nr: 0.05,
+                    fill_token: Some("muted".into()),
+                    stroke_token: None,
+                    min_zoom: 0.45,
+                },
+            ],
+            vec![port(
+                "wifi",
+                "Wi-Fi",
+                0.16,
+                0.50,
+                PortDirection::Left,
+                PortKind::Wireless,
+            )],
         ),
-        make_simple_stencil(
+        // Network Printer: top paper input tray, body chassis, front output slot
+        make_custom_device(
             "endpoint_printer",
             "Network Printer",
             "پرینتر شبکه",
             StencilCategory::Endpoints,
             &["printer", "پرینتر"],
-            96.0,
-            66.0,
+            98.0,
+            74.0,
             None,
-            Some(90),
-            "border",
-            PortKind::Rj45,
+            Some(120),
+            vec![
+                VectorPrimitive::Rect {
+                    nx: 0.22,
+                    ny: 0.06,
+                    nw: 0.56,
+                    nh: 0.26,
+                    radius: 2.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("muted".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Rect {
+                    nx: 0.06,
+                    ny: 0.30,
+                    nw: 0.88,
+                    nh: 0.42,
+                    radius: 5.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("accent".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Rect {
+                    nx: 0.24,
+                    ny: 0.66,
+                    nw: 0.52,
+                    nh: 0.26,
+                    radius: 2.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("cyan".into()),
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::LedDot {
+                    ncx: 0.82,
+                    ncy: 0.44,
+                    min_zoom: 0.45,
+                },
+            ],
+            vec![port(
+                "eth",
+                "LAN",
+                0.06,
+                0.50,
+                PortDirection::Left,
+                PortKind::Rj45,
+            )],
         ),
-        make_simple_stencil(
+        // VoIP IP Phone: left handset + right LCD screen & keypad
+        make_custom_device(
             "endpoint_ip_phone",
             "IP Phone (VoIP)",
-            "تلفن تحت شبکه IP Phone",
+            "تلفن تحت شبکه IP",
             StencilCategory::Endpoints,
             &["phone", "voip", "تلفن"],
-            78.0,
-            62.0,
+            88.0,
+            68.0,
             None,
             Some(7),
-            "accent",
-            PortKind::Rj45Poe,
+            vec![
+                VectorPrimitive::Rect {
+                    nx: 0.06,
+                    ny: 0.10,
+                    nw: 0.88,
+                    nh: 0.80,
+                    radius: 6.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("accent".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Rect {
+                    nx: 0.12,
+                    ny: 0.18,
+                    nw: 0.20,
+                    nh: 0.64,
+                    radius: 6.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("cyan".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Rect {
+                    nx: 0.40,
+                    ny: 0.18,
+                    nw: 0.46,
+                    nh: 0.28,
+                    radius: 2.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("accent".into()),
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::PortRow {
+                    nx: 0.40,
+                    ny: 0.56,
+                    nw: 0.46,
+                    nh: 0.24,
+                    count: 4,
+                    kind: PortKind::Generic,
+                    min_zoom: 0.45,
+                },
+            ],
+            vec![
+                port(
+                    "eth_poe",
+                    "PoE",
+                    0.06,
+                    0.50,
+                    PortDirection::Left,
+                    PortKind::Rj45Poe,
+                ),
+                port(
+                    "pc_pass",
+                    "PC",
+                    0.94,
+                    0.50,
+                    PortDirection::Right,
+                    PortKind::Rj45,
+                ),
+            ],
         ),
-        make_simple_stencil(
+        // IoT Device: compact hub with top antenna + LED
+        make_custom_device(
             "endpoint_iot",
-            "IoT / Smart Sensor",
-            "دستگاه IoT / سنسور",
+            "IoT Device",
+            "تجهیز IoT",
             StencilCategory::Endpoints,
-            &["iot", "sensor", "سنسور"],
+            &["iot", "sensor", "هوشمند"],
             72.0,
-            56.0,
+            58.0,
             None,
-            Some(3),
-            "cyan",
-            PortKind::Wireless,
+            Some(4),
+            vec![
+                VectorPrimitive::Line {
+                    nx1: 0.50,
+                    ny1: 0.26,
+                    nx2: 0.50,
+                    ny2: 0.04,
+                    stroke_token: "violet".into(),
+                    width: 2.2,
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Circle {
+                    ncx: 0.50,
+                    ncy: 0.06,
+                    nr: 0.07,
+                    fill_token: Some("cyan".into()),
+                    stroke_token: None,
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::Rect {
+                    nx: 0.12,
+                    ny: 0.26,
+                    nw: 0.76,
+                    nh: 0.64,
+                    radius: 8.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("violet".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::LedDot {
+                    ncx: 0.50,
+                    ncy: 0.58,
+                    min_zoom: 0.45,
+                },
+            ],
+            vec![port(
+                "wifi",
+                "Wi-Fi",
+                0.12,
+                0.58,
+                PortDirection::Left,
+                PortKind::Wireless,
+            )],
         ),
-        make_simple_stencil(
+        // Smart TV: wide thin bezel screen + center pedestal stand
+        make_custom_device(
             "endpoint_tv",
-            "TV / Projector",
-            "تلویزیون / پروژکتور",
+            "Smart TV / Display",
+            "تلویزیون هوشمند",
             StencilCategory::Endpoints,
-            &["tv", "projector", "تلویزیون", "پروژکتور"],
-            118.0,
-            70.0,
+            &["tv", "display", "تلویزیون"],
+            124.0,
+            74.0,
             None,
-            Some(110),
-            "border",
-            PortKind::Rj45,
+            Some(95),
+            vec![
+                VectorPrimitive::Rect {
+                    nx: 0.04,
+                    ny: 0.06,
+                    nw: 0.92,
+                    nh: 0.68,
+                    radius: 4.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("accent".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Rect {
+                    nx: 0.09,
+                    ny: 0.12,
+                    nw: 0.82,
+                    nh: 0.56,
+                    radius: 2.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: None,
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::Line {
+                    nx1: 0.50,
+                    ny1: 0.74,
+                    nx2: 0.50,
+                    ny2: 0.90,
+                    stroke_token: "muted".into(),
+                    width: 3.0,
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Line {
+                    nx1: 0.30,
+                    ny1: 0.90,
+                    nx2: 0.70,
+                    ny2: 0.90,
+                    stroke_token: "muted".into(),
+                    width: 3.0,
+                    min_zoom: 0.0,
+                },
+            ],
+            vec![
+                port(
+                    "eth",
+                    "LAN",
+                    0.04,
+                    0.45,
+                    PortDirection::Left,
+                    PortKind::Rj45,
+                ),
+                port(
+                    "wifi",
+                    "Wi-Fi",
+                    0.96,
+                    0.45,
+                    PortDirection::Right,
+                    PortKind::Wireless,
+                ),
+            ],
         ),
-    ];
-    list.shrink_to_fit();
-    list
+    ]
 }
 
 #[cfg(test)]
@@ -1750,36 +3948,64 @@ mod tests {
     use super::*;
 
     #[test]
-    fn switch_24p_has_24_rj45_plus_2_sfp_ports() {
-        let sw = find_stencil("switch_24p_poe").expect("24P switch stencil");
-        assert_eq!(sw.ports.len(), 26);
-        assert_eq!(sw.rack_units, Some(1));
+    fn switch_24p_and_48p_follow_odd_top_even_bottom_numbering() {
+        for (id, count) in [("switch_24p_poe", 24u16), ("switch_48p_l3", 48u16)] {
+            let sw = find_stencil(id).expect("switch stencil");
+            for n in 1..=count {
+                let p = sw
+                    .ports
+                    .iter()
+                    .find(|pt| pt.id == format!("Gi1/0/{n}"))
+                    .unwrap_or_else(|| panic!("{id} missing port Gi1/0/{n}"));
+                if n % 2 == 1 {
+                    assert!(
+                        p.ny < 0.5,
+                        "{id} odd port {n} must be on top row (ny < 0.5)"
+                    );
+                } else {
+                    assert!(
+                        p.ny > 0.5,
+                        "{id} even port {n} must be on bottom row (ny > 0.5)"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
-    fn bilingual_search_finds_persian_and_english_stencils() {
-        let cams = search_stencils("دوربین", None);
-        assert!(cams.len() >= 4);
-        let racks = search_stencils("42u", Some(StencilCategory::RackInfrastructure));
-        assert_eq!(racks.len(), 1);
-    }
-
-    #[test]
-    fn library_covers_all_six_hardware_categories() {
+    fn every_stencil_has_unique_primitives_and_valid_unique_ports() {
         let all = builtin_stencils();
         assert!(all.len() >= 45);
-        for cat in [
-            StencilCategory::RackInfrastructure,
-            StencilCategory::ActiveNetwork,
-            StencilCategory::CctvSecurity,
-            StencilCategory::AccessControl,
-            StencilCategory::ServerStorage,
-            StencilCategory::Endpoints,
-        ] {
+        for (i, a) in all.iter().enumerate() {
             assert!(
-                all.iter().any(|s| s.category == cat),
-                "missing category {cat:?}"
+                !a.primitives.is_empty(),
+                "stencil {} has empty primitives",
+                a.id
             );
+            let mut port_ids = HashSet::new();
+            for p in &a.ports {
+                assert!(
+                    port_ids.insert(p.id.as_str()),
+                    "duplicate port id '{}' on stencil {}",
+                    p.id,
+                    a.id
+                );
+                assert!(
+                    (0.0..=1.0).contains(&p.nx) && (0.0..=1.0).contains(&p.ny),
+                    "port '{}' on {} out of normalized bounds ({}, {})",
+                    p.id,
+                    a.id,
+                    p.nx,
+                    p.ny
+                );
+            }
+            for b in &all[i + 1..] {
+                assert_ne!(
+                    a.primitives, b.primitives,
+                    "stencils {} and {} share identical primitives",
+                    a.id, b.id
+                );
+            }
         }
     }
 
@@ -1790,7 +4016,7 @@ mod tests {
             .filter(|s| s.id.starts_with("cam_"))
             .collect();
         assert!(cams.len() >= 7, "expected at least 7 cam_* stencils");
-        for (i, a) in cams.iter().enumerate() {
+        for a in &cams {
             assert!(
                 a.primitives
                     .iter()
@@ -1798,13 +4024,14 @@ mod tests {
                 "camera {} must include a CameraLens primitive for FOV alignment",
                 a.id
             );
-            for b in &cams[i + 1..] {
-                assert_ne!(
-                    a.primitives, b.primitives,
-                    "camera stencils {} and {} must have distinct silhouettes",
-                    a.id, b.id
-                );
-            }
         }
+    }
+
+    #[test]
+    fn bilingual_search_finds_persian_and_english_stencils() {
+        let cams = search_stencils("دوربین", None);
+        assert!(cams.len() >= 7);
+        let racks = search_stencils("42u", Some(StencilCategory::RackInfrastructure));
+        assert_eq!(racks.len(), 1);
     }
 }

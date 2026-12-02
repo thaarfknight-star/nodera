@@ -3,20 +3,21 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import logoImg from "./assets/nodera-logo.png";
-import { getCameraLensOrigin, StencilRenderer } from "./components/StencilRenderer";
+import { ConnectedPortVisual, getCameraLensOrigin, StencilRenderer } from "./components/StencilRenderer";
 import {
   alignShapes,
   clampZoom,
   computeFitCamera,
   distributeShapes,
   findNearestPort,
+  findOrthogonalCrossings,
   formatConnectorLabel,
   formatDisplayDigits,
   isRackCabinet,
   mediaStyle,
   positiveMod,
   rectsIntersect,
-  routeConnectorLocal,
+  routePageConnectorsLocal,
   screenToWorld,
   snapToGrid,
   snapUnitToRackLocal,
@@ -63,7 +64,7 @@ type MenuKey = "file" | "edit" | "export" | null;
 type ResizeHandle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
 type SettingsTab = "appearance" | "canvas" | "updates" | "about";
 
-const APP_VERSION = "1.3.0";
+const APP_VERSION = "1.4.0";
 const RECENT_FILES_KEY = "nodera.recentFiles.v1";
 const SETTINGS_KEY = "nodera.settings.v1";
 
@@ -338,6 +339,98 @@ export default function App() {
     return m;
   }, [netReport]);
 
+  // Port-accurate, obstacle-aware, lane-spaced routes from Rust core (with instant local fallback during drags)
+  const [rustRoutes, setRustRoutes] = useState<Map<number, Point[]>>(new Map());
+  const [reconnectingEnd, setReconnectingEnd] = useState<{ connId: number; end: "from" | "to" } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    invoke<Record<string, Point[]>>("route_page_connectors", { page: activePage })
+      .then((res) => {
+        if (cancelled) return;
+        const m = new Map<number, Point[]>();
+        for (const [k, pts] of Object.entries(res)) {
+          m.set(Number(k), pts);
+        }
+        setRustRoutes(m);
+      })
+      .catch(() => {
+        // fallback to local router
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activePage]);
+
+  const localRoutes = useMemo(
+    () => routePageConnectorsLocal(activePage, stencilMap),
+    [activePage, stencilMap]
+  );
+
+  const effectiveRoutes = useMemo(() => {
+    const merged = new Map<number, Point[]>();
+    for (const c of activePage.connectors) {
+      const rp = rustRoutes.get(c.id);
+      merged.set(c.id, rp && rp.length >= 2 ? rp : localRoutes.get(c.id) ?? []);
+    }
+    return merged;
+  }, [activePage.connectors, localRoutes, rustRoutes]);
+
+  const cableCrossings = useMemo(
+    () => findOrthogonalCrossings(effectiveRoutes),
+    [effectiveRoutes]
+  );
+
+  // Build per-shape connected port visual state (plug color, link LED status, peer name)
+  const connectedPortsByShape = useMemo(() => {
+    const map = new Map<number, Map<string, ConnectedPortVisual>>();
+    const shapeById = new Map<number, Shape>();
+    for (const s of activePage.shapes) shapeById.set(s.id, s);
+
+    const add = (sid: number, pid: string, info: ConnectedPortVisual) => {
+      let inner = map.get(sid);
+      if (!inner) {
+        inner = new Map();
+        map.set(sid, inner);
+      }
+      inner.set(pid, info);
+    };
+
+    for (const c of activePage.connectors) {
+      const ev = linkEvalMap.get(c.id);
+      const fromSh = shapeById.get(c.from.shape_id);
+      const toSh = shapeById.get(c.to.shape_id);
+      const status: "up" | "warning" | "down" =
+        c.enabled === false || !fromSh?.meta.active || !toSh?.meta.active
+          ? "down"
+          : ev?.status ?? "up";
+      const cableColor =
+        editorMode === "network" && ev
+          ? ev.status === "up"
+            ? "#22C55E"
+            : ev.status === "warning"
+            ? "#FACC15"
+            : "#EF4444"
+          : rgbaToHex(c.color);
+
+      add(c.from.shape_id, c.from.port_id, {
+        connectorId: c.id,
+        status,
+        peerLabel: `${toSh?.text?.split("\n")[0] || `#${c.to.shape_id}`}:${c.to.port_id}`,
+        cableColor,
+        isSelectedCable: selectedConnId === c.id,
+      });
+      add(c.to.shape_id, c.to.port_id, {
+        connectorId: c.id,
+        status,
+        peerLabel: `${fromSh?.text?.split("\n")[0] || `#${c.from.shape_id}`}:${c.from.port_id}`,
+        cableColor,
+        isSelectedCable: selectedConnId === c.id,
+      });
+    }
+    return map;
+  }, [activePage.connectors, activePage.shapes, editorMode, linkEvalMap, selectedConnId]);
+
   const runValidateNetwork = useCallback(
     async (openPanel = false) => {
       try {
@@ -362,7 +455,20 @@ export default function App() {
     (res: PingResult) => {
       if (res.hops.length === 0) return;
       const waypoints: { x: number; y: number; ok: boolean; label: string }[] = [];
-      for (const hop of res.hops) {
+      for (let i = 0; i < res.hops.length; i++) {
+        const hop = res.hops[i];
+        if (hop.connector_id !== null) {
+          const pts = effectiveRoutes.get(hop.connector_id);
+          const conn = activePage.connectors.find((c) => c.id === hop.connector_id);
+          if (pts && pts.length >= 2 && conn) {
+            const forward = conn.to.shape_id === hop.shape_id;
+            const ordered = forward ? pts : [...pts].reverse();
+            for (const pt of ordered) {
+              waypoints.push({ x: pt.x, y: pt.y, ok: hop.ok, label: hop.device_name });
+            }
+            continue;
+          }
+        }
         const sh = activePage.shapes.find((s) => s.id === hop.shape_id);
         if (sh) {
           waypoints.push({
@@ -408,7 +514,7 @@ export default function App() {
       };
       window.requestAnimationFrame(tick);
     },
-    [activePage.shapes]
+    [activePage.connectors, activePage.shapes, effectiveRoutes]
   );
 
   const runPingBetween = useCallback(
@@ -1167,12 +1273,73 @@ export default function App() {
     setTool("select");
   };
 
-  const completeConnection = (toShapeId: number, toPortId: string) => {
+  const completeConnection = async (toShapeId: number, toPortId: string) => {
+    // Re-terminating an existing cable endpoint
+    if (reconnectingEnd) {
+      const existing = activePage.connectors.find((c) => c.id === reconnectingEnd.connId);
+      if (existing) {
+        const nextFrom =
+          reconnectingEnd.end === "from"
+            ? { shape_id: toShapeId, port_id: toPortId }
+            : existing.from;
+        const nextTo =
+          reconnectingEnd.end === "to"
+            ? { shape_id: toShapeId, port_id: toPortId }
+            : existing.to;
+        try {
+          await invoke("validate_port_connection", {
+            page: activePage,
+            fromShapeId: nextFrom.shape_id,
+            fromPortId: nextFrom.port_id,
+            toShapeId: nextTo.shape_id,
+            toPortId: nextTo.port_id,
+            ignoreConnectorId: existing.id,
+          });
+          mutateActivePage((p) => ({
+            ...p,
+            connectors: p.connectors.map((c) =>
+              c.id === existing.id ? { ...c, from: nextFrom, to: nextTo } : c
+            ),
+          }));
+          setStatusMsg(lang === "fa" ? `کابل به پورت ${toPortId} منتقل شد` : `Moved cable end to ${toPortId}`);
+        } catch (err) {
+          setErrorBanner(String(err));
+        }
+      }
+      setReconnectingEnd(null);
+      return;
+    }
+
     if (!pendingConnect) {
+      // Prevent starting from an already occupied port
+      const occ = connectedPortsByShape.get(toShapeId)?.get(toPortId);
+      if (occ) {
+        setErrorBanner(
+          lang === "fa"
+            ? `پورت ${toPortId} قبلاً به ${occ.peerLabel} متصل است.`
+            : `Port ${toPortId} is already connected to ${occ.peerLabel}.`
+        );
+        return;
+      }
       setPendingConnect({ shapeId: toShapeId, portId: toPortId });
+      setStatusMsg(lang === "fa" ? `مبدأ: ${toPortId} — پورت مقصد را انتخاب کنید` : `From ${toPortId} — click target port`);
       return;
     }
     if (pendingConnect.shapeId === toShapeId && pendingConnect.portId === toPortId) {
+      setPendingConnect(null);
+      return;
+    }
+    try {
+      await invoke("validate_port_connection", {
+        page: activePage,
+        fromShapeId: pendingConnect.shapeId,
+        fromPortId: pendingConnect.portId,
+        toShapeId,
+        toPortId,
+        ignoreConnectorId: null,
+      });
+    } catch (err) {
+      setErrorBanner(String(err));
       setPendingConnect(null);
       return;
     }
@@ -1192,6 +1359,7 @@ export default function App() {
         length_meters: null,
         color,
         width: 2.2,
+        enabled: true,
       };
       const idx = Math.min(prev.active_page_index, prev.pages.length - 1);
       const pages = prev.pages.map((p, i) => (i === idx ? { ...p, connectors: [...p.connectors, conn] } : p));
@@ -2460,7 +2628,7 @@ export default function App() {
                   })}
 
                   {activePage.connectors.map((conn) => {
-                    const pts = routeConnectorLocal(conn, activePage, stencilMap);
+                    const pts = effectiveRoutes.get(conn.id) ?? [];
                     if (pts.length < 2) return null;
                     const pointsStr = pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
                     const mid = pts[Math.floor(pts.length / 2)];
@@ -2505,15 +2673,67 @@ export default function App() {
                             y={mid.y - 8}
                             textAnchor="middle"
                             fill={themeMode === "dark" ? "#CBD5E1" : "#334155"}
-                            fontSize={11}
+                            stroke={themeMode === "dark" ? "#050609" : "#F4F7FB"}
+                            strokeWidth={2.8}
+                            style={{ paintOrder: "stroke" }}
+                            fontSize={10.5}
                             fontFamily="Vazirmatn, Exo 2, sans-serif"
                           >
                             {formatDisplayDigits(lbl, persianDigits)}
                           </text>
                         )}
+                        {/* Re-terminatable endpoint handles when cable is selected */}
+                        {isSel && (
+                          <>
+                            <circle
+                              cx={pts[0].x}
+                              cy={pts[0].y}
+                              r={5.5}
+                              fill="#00E5E5"
+                              stroke="#050609"
+                              strokeWidth={1.4}
+                              style={{ cursor: "crosshair" }}
+                              onPointerDown={(e) => {
+                                e.stopPropagation();
+                                setReconnectingEnd({ connId: conn.id, end: "from" });
+                                setTool("connect");
+                                setStatusMsg(lang === "fa" ? "پورت جدید مبدأ را کلیک کنید" : "Click new source port");
+                              }}
+                            />
+                            <circle
+                              cx={pts[pts.length - 1].x}
+                              cy={pts[pts.length - 1].y}
+                              r={5.5}
+                              fill="#00E5E5"
+                              stroke="#050609"
+                              strokeWidth={1.4}
+                              style={{ cursor: "crosshair" }}
+                              onPointerDown={(e) => {
+                                e.stopPropagation();
+                                setReconnectingEnd({ connId: conn.id, end: "to" });
+                                setTool("connect");
+                                setStatusMsg(lang === "fa" ? "پورت جدید مقصد را کلیک کنید" : "Click new target port");
+                              }}
+                            />
+                          </>
+                        )}
                       </g>
                     );
                   })}
+
+                  {/* Orthogonal cable crossing bridge jumps */}
+                  {cableCrossings.map((pt, idx) => (
+                    <circle
+                      key={`cross-${idx}`}
+                      cx={pt.x}
+                      cy={pt.y}
+                      r={4.2}
+                      fill={themeMode === "dark" ? "#050609" : "#F4F7FB"}
+                      stroke={themeMode === "dark" ? "rgba(0,229,229,0.55)" : "rgba(22,139,255,0.55)"}
+                      strokeWidth={1.1}
+                      pointerEvents="none"
+                    />
+                  ))}
 
                   {activePage.shapes.map((shape) => {
                     const layer = activePage.layers.find((l) => l.id === shape.layer_id);
@@ -2539,10 +2759,15 @@ export default function App() {
                           networkMode={editorMode === "network"}
                           hoveredPortId={hoveredPort?.shapeId === shape.id ? hoveredPort.portId : null}
                           pendingFromPortId={pendingConnect?.shapeId === shape.id ? pendingConnect.portId : null}
+                          connectedPorts={connectedPortsByShape.get(shape.id)}
                           rackSummary={rackSum}
                           persianDigits={persianDigits}
                           onPortHover={(sid, port) => setHoveredPort(port ? { shapeId: sid, portId: port.id } : null)}
-                          onPortPointerDown={(_e, s, port: PortDef) => completeConnection(s.id, port.id)}
+                          onPortPointerDown={(_e, s, port: PortDef) => void completeConnection(s.id, port.id)}
+                          onSelectConnector={(cid) => {
+                            setSelectedIds(new Set());
+                            setSelectedConnId(cid);
+                          }}
                         />
                       </g>
                     );
@@ -2671,6 +2896,20 @@ export default function App() {
               {selectedConnector ? (
                 <div className="prop-section">
                   <div className="prop-title">{lang === "fa" ? "ویژگی‌های کانکتور" : "Connector Properties"}</div>
+                  <div
+                    style={{
+                      fontSize: 11,
+                      direction: "ltr",
+                      color: "var(--cyan)",
+                      background: "var(--panel)",
+                      padding: "6px 8px",
+                      borderRadius: 6,
+                      border: "1px solid var(--border)",
+                      fontFamily: "Exo 2, monospace",
+                    }}
+                  >
+                    {`${activePage.shapes.find((s) => s.id === selectedConnector.from.shape_id)?.text?.split("\n")[0] ?? `#${selectedConnector.from.shape_id}`} ${selectedConnector.from.port_id} → ${activePage.shapes.find((s) => s.id === selectedConnector.to.shape_id)?.text?.split("\n")[0] ?? `#${selectedConnector.to.shape_id}`} ${selectedConnector.to.port_id}`}
+                  </div>
                   <div className="prop-row">
                     <span>Kind</span>
                     <select

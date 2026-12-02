@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.4.0] - 2026-12-02
+
+### Port-Accurate Cabling & Realistic Hardware Stencils
+- **Port-Accurate Obstacle-Aware Routing (`nodera-core/src/routing.rs`)**: Cables terminate on exact physical device ports (`Gi1/0/1`..`Gi1/0/48`, `SFP1`..`SFP4`, `WAN`, `LAN1`..`LAN4`, `GPON`, `eth_poe`), leave perpendicular with staggered stubs, route around intermediate device obstacles, separate parallel links into distinct lanes so cables never merge, and render crossing bridge jumps.
+- **Strict Port Connection Validation & Legacy Auto-Migration**: Prevents connecting occupied ports twice, self-connections, RJ45-to-SFP without a media converter, and WAN-to-WAN; auto-migrates legacy `"left"`/`"right"` port IDs on load in `load_nodera` and `migrate_document_ports`.
+- **Realistic Researched Hardware Library (`nodera-core/src/library.rs`)**: Redesigned all 48+ stencils with authentic proportions and front-panel details — 2-row odd-top / even-bottom 24P & 48P switches in blocks of 12 with rack ears, Console, and SFP+ cages; FTTH ONT modem, dual-antenna router, NGFW firewall, ceiling/wall APs, PtP dish, media converter, 1U NVR, 3-bay NAS, 2U rack server/SAN/UPS, PDU, patch panel, ODF, PC, laptop, smart TV, IP phone, printer, IoT, and access-control units.
+- **Interactive Connected Port Visuals & Memoized Canvas**: Memoized `StencilRenderer` with colored plug caps, live link LEDs (green/amber/red), zoomed port number labels, click-port-to-select-cable sync, re-terminatable cable endpoints, and port-to-port Ping packet animation.
+- **Templates & Tests**: Added `home_network` template, migrated all templates to real physical ports, and added Rust unit tests verifying unique primitives across all stencils, unique in-bounds ports, odd-top/even-bottom 24/48P numbering, obstacle-avoiding parallel lanes, and legacy port migration.
+
 ## [1.3.0] - 2026-12-02
 
 ### Frameless Equipment Labels, Distinct CCTV Silhouettes & Network Simulation Mode
