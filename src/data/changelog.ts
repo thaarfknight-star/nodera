@@ -1,0 +1,454 @@
+export type ChangelogLang = "fa" | "en";
+
+export interface LocalizedChangelog {
+  version: string;
+  date: string;
+  title: string;
+  features: string[];
+  fixes: string[];
+}
+
+export interface ChangelogEntry {
+  version: string;
+  date: string;
+  title: Record<ChangelogLang, string>;
+  features: Record<ChangelogLang, string[]>;
+  fixes: Record<ChangelogLang, string[]>;
+}
+
+export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
+
+export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
+  {
+    version: "1.4.0",
+    date: "2026-12-02",
+    title: {
+      en: "Port-Accurate Cabling, Realistic Hardware & Bilingual What's New",
+      fa: "کابل‌کشی دقیق پورت‌به‌پورت، تجهیزات واقعی و صفحه تغییرات دوزبانه",
+    },
+    features: {
+      en: [
+        "Port-accurate obstacle-aware routing: cables snap to real physical ports, separate parallel links into distinct lanes, and draw clean crossing bridges.",
+        "Redesigned 48+ hardware stencils with realistic front-panel details including 24/48-port switches, FTTH ONT, routers, NGFW firewalls, NVR, NAS, UPS, and access-control devices.",
+        "Interactive connected-port visuals with colored plug caps, live link LEDs, zoomed port labels, and port-to-port Ping packet animation.",
+        "Added a clean bilingual What's New screen in Settings, inside the Update Window, and automatically after upgrading to a new version.",
+      ],
+      fa: [
+        "مسیریابی هوشمند پورت‌به‌پورت با عبور از موانع: کابل‌ها دقیقاً روی پورت‌های فیزیکی متصل می‌شوند، لینک‌های موازی در خطوط مجزا قرار می‌گیرند و تقاطع‌ها با پل نمایش داده می‌شوند.",
+        "بازطراحی بیش از ۴۸ تجهیز شبکه‌ای و امنیتی با جزئیات واقعی پنل جلو شامل سوئیچ‌های ۲۴ و ۴۸ پورت، مودم فیبر نوری، روتر، فایروال، NVR، NAS، UPS و تجهیزات کنترل تردد.",
+        "نمایش زنده پورت‌های متصل با سوکت رنگی، چراغ LED وضعیت لینک، شماره پورت هنگام بزرگ‌نمایی و انیمیشن پینگ بین پورت‌ها.",
+        "افزودن صفحه تغییرات نسخه جدید (دوزبانه فارسی و انگلیسی) در پنجره آپدیت، بخش تنظیمات و نمایش خودکار پس از هر به‌روزرسانی.",
+      ],
+    },
+    fixes: {
+      en: [
+        "Strict port validation prevents duplicate connections on occupied ports, self-loops, and incompatible RJ45-to-SFP links.",
+        "Automatic migration upgrades legacy left/right connector ports cleanly when opening older .nodera files.",
+      ],
+      fa: [
+        "اعتبارسنجی دقیق پورت‌ها از اتصال تکراری روی پورت اشغال، اتصال به خود و لینک ناسازگار RJ45 به SFP جلوگیری می‌کند.",
+        "تبدیل خودکار پورت‌های قدیمی هنگام باز کردن فایل‌های .nodera ساخته‌شده با نسخه‌های قبلی.",
+      ],
+    },
+  },
+  {
+    version: "1.3.0",
+    date: "2026-12-02",
+    title: {
+      en: "Network Simulation Mode & Frameless Equipment Labels",
+      fa: "حالت شبیه‌سازی شبکه و برچسب‌های بدون کادر تجهیزات",
+    },
+    features: {
+      en: [
+        "Added Network Mode (Diagram | Network) with live connectivity validation, hop-by-hop animated Ping, path tracing, and Cameras-to-NVR pass/fail testing.",
+        "Redrew all 7 CCTV camera stencils with distinct silhouettes and lens-aligned field-of-view cones.",
+        "Switched equipment labels to clean frameless horizontal text with theme-matched halos across Canvas, SVG, PNG, and PDF exports.",
+      ],
+      fa: [
+        "افزودن حالت «شبکه» (Diagram | Network) با بررسی زنده اتصالات، پینگ انیمیشنی گام‌به‌گام، ردیابی مسیر و تست دوربین‌ها تا NVR.",
+        "بازطراحی کامل ۷ مدل دوربین مداربسته با شکل‌های متمایز و مخروط دید هماهنگ با لنز.",
+        "تبدیل برچسب تجهیزات به متن افقی بدون کادر با هاله خوانا در تم تیره و روشن روی بوم و خروجی‌های SVG، PNG و PDF.",
+      ],
+    },
+    fixes: {
+      en: [
+        "Kept equipment labels upright when shapes are rotated and preserved separate camera positions per mode.",
+      ],
+      fa: [
+        "ثابت نگه داشتن جهت افقی برچسب تجهیزات هنگام چرخش شکل‌ها و ذخیره مستقل نمای دوربین برای هر حالت.",
+      ],
+    },
+  },
+  {
+    version: "1.2.0",
+    date: "2026-12-02",
+    title: {
+      en: "Settings Page, Nexora-Style Updater & Save Reliability",
+      fa: "صفحه تنظیمات اختصاصی، پنجره آپدیت جدید و رفع خطاهای ذخیره",
+    },
+    features: {
+      en: [
+        "Added a dedicated Settings page consolidating Appearance, Language, Canvas & Grid, Auto-Update Engine, and About.",
+        "Added a Nexora-style Update Window with live download progress bar, silent startup update check, and one-click Restart Now.",
+        "Added a 3-button unsaved-changes confirmation dialog on exit and upgraded installer banners for High-DPI Windows displays.",
+      ],
+      fa: [
+        "افزودن صفحه تنظیمات اختصاصی شامل ظاهر و زبان، بوم و گرید، موتور آپدیت و درباره برنامه.",
+        "افزودن پنجره به‌روزرسانی با نوار پیشرفت زنده، بررسی خودکار هنگام اجرا و دکمه راه‌اندازی مجدد فوری.",
+        "افزودن پنجره تایید سه‌دکمه‌ای هنگام خروج با تغییرات ذخیره‌نشده و ارتقای کیفیت بنرهای نصاب برای نمایشگرهای High-DPI.",
+      ],
+    },
+    fixes: {
+      en: [
+        "Fixed save and export serialization across .nodera, VSDX, SVG, PNG, PDF, and BOM commands.",
+        "Persisted language, theme, visual style, Persian digits, and grid settings across restarts and improved Light-mode contrast.",
+      ],
+      fa: [
+        "رفع خطای ذخیره‌سازی و خروجی گرفتن در فرمت‌های .nodera، VSDX، SVG، PNG، PDF و لیست تجهیزات (BOM).",
+        "ذخیره دائمی زبان، تم، سبک بصری، اعداد فارسی و تنظیمات گرید بین اجراها و بهبود کنتراست حالت روشن.",
+      ],
+    },
+  },
+  {
+    version: "1.1.1",
+    date: "2026-12-01",
+    title: {
+      en: "Signed Auto-Updates Enabled",
+      fa: "فعال‌سازی به‌روزرسانی خودکار امضاشده",
+    },
+    features: {
+      en: [
+        "Configured a verified Tauri v2 minisign updater public key for signed in-app releases.",
+      ],
+      fa: [
+        "پیکربندی کلید عمومی امضای دیجیتال برای فعال‌سازی کامل به‌روزرسانی امن داخل برنامه.",
+      ],
+    },
+    fixes: {
+      en: [],
+      fa: [],
+    },
+  },
+  {
+    version: "1.1.0",
+    date: "2026-12-01",
+    title: {
+      en: "Core Editor, Offline Fonts & Branded Windows Installer",
+      fa: "ویرایشگر کامل، فونت‌های آفلاین و نصاب اختصاصی ویندوز",
+    },
+    features: {
+      en: [
+        "Added full vector stencil rendering, smart port-snapping connectors, unlimited Undo/Redo, multi-select, align/distribute, layers, and multi-page support.",
+        "Bundled Vazirmatn and Exo 2 fonts offline and upgraded SVG, PNG, and vector PDF exports with full Persian BiDi text shaping.",
+        "Added a branded English/Farsi Windows NSIS installer with .nodera file association.",
+      ],
+      fa: [
+        "افزودن رندر کامل تجهیزات برداری، کانکتورهای هوشمند، Undo/Redo نامحدود، انتخاب چندتایی، تراز و توزیع، لایه‌ها و چندصفحه‌ای.",
+        "تعبیه آفلاین فونت‌های Vazirmatn و Exo 2 و ارتقای خروجی‌های SVG، PNG و PDF با پشتیبانی کامل از متن فارسی.",
+        "ساخت نصاب اختصاصی ویندوز با پشتیبانی زبان فارسی و انگلیسی و ثبت پسوند فایل .nodera.",
+      ],
+    },
+    fixes: {
+      en: [
+        "Converted file dialogs to non-blocking async commands and fixed multi-U rack elevation numbering.",
+      ],
+      fa: [
+        "تبدیل پنجره‌های انتخاب فایل به اجرای غیرهم‌زمان بدون قفل شدن رابط کاربری و اصلاح شماره‌گذاری یونیت‌های رک.",
+      ],
+    },
+  },
+];
+
+const FA_DIGITS_MAP: Record<string, string> = {
+  "۰": "0",
+  "۱": "1",
+  "۲": "2",
+  "۳": "3",
+  "۴": "4",
+  "۵": "5",
+  "۶": "6",
+  "۷": "7",
+  "۸": "8",
+  "۹": "9",
+  "٫": ".",
+};
+
+export function normalizeVersion(version?: string | null): string {
+  if (!version) return "";
+  const ascii = version.replace(/[۰-۹٫]/g, (ch) => FA_DIGITS_MAP[ch] ?? ch);
+  return ascii.trim().replace(/^v/i, "");
+}
+
+export function compareVersions(a: string, b: string): number {
+  const pa = normalizeVersion(a)
+    .split(".")
+    .map((part) => Number.parseInt(part.replace(/[^0-9].*$/, ""), 10) || 0);
+  const pb = normalizeVersion(b)
+    .split(".")
+    .map((part) => Number.parseInt(part.replace(/[^0-9].*$/, ""), 10) || 0);
+  const len = Math.max(pa.length, pb.length, 3);
+  for (let i = 0; i < len; i++) {
+    const va = pa[i] ?? 0;
+    const vb = pb[i] ?? 0;
+    if (va > vb) return 1;
+    if (va < vb) return -1;
+  }
+  return 0;
+}
+
+export function getChangelogForVersion(version?: string | null): ChangelogEntry {
+  const clean = normalizeVersion(version);
+  if (clean) {
+    const exact = CHANGELOG_ENTRIES.find((entry) => normalizeVersion(entry.version) === clean);
+    if (exact) return exact;
+  }
+  return CHANGELOG_ENTRIES[0];
+}
+
+export function findExactChangelog(version?: string | null): ChangelogEntry | null {
+  const clean = normalizeVersion(version);
+  if (!clean) return null;
+  return CHANGELOG_ENTRIES.find((entry) => normalizeVersion(entry.version) === clean) ?? null;
+}
+
+export function getLocalizedEntry(entry: ChangelogEntry, lang: ChangelogLang): LocalizedChangelog {
+  return {
+    version: entry.version,
+    date: entry.date,
+    title: entry.title[lang],
+    features: [...entry.features[lang]],
+    fixes: [...entry.fixes[lang]],
+  };
+}
+
+const PERSIAN_SCRIPT_RE = /[\u0600-\u06FF]/;
+const LATIN_LETTER_RE = /[A-Za-z]/;
+const NOISE_LINE_RE =
+  /^(merge pull request|merge branch|co-authored-by:|signed-off-by:|full changelog:|https?:\/\/|[0-9a-f]{7,40}$)/i;
+
+export function cleanBulletLine(raw: string): string {
+  let line = raw.trim();
+  line = line.replace(/^[-*•✦✓✔]\s+/, "");
+  line = line.replace(/\*\*([^*]+)\*\*/g, "$1");
+  line = line.replace(/`([^`]+)`/g, "$1");
+  line = line.replace(/^[0-9a-f]{7,40}\s+/i, "");
+  line = line.replace(/^(feat|fix|chore|refactor|docs|ci|test|style|perf)(\([^)]+\))?:\s*/i, "");
+  return line.trim();
+}
+
+export function matchesLanguage(line: string, lang: ChangelogLang): boolean {
+  const hasPersian = PERSIAN_SCRIPT_RE.test(line);
+  const hasLatin = LATIN_LETTER_RE.test(line);
+  if (lang === "fa") {
+    return hasPersian;
+  }
+  return hasLatin && !hasPersian;
+}
+
+interface ParsedSectionBucket {
+  title: string;
+  features: string[];
+  fixes: string[];
+}
+
+function parseMarkdownSection(block: string, lang: ChangelogLang, enforceLangFilter: boolean): ParsedSectionBucket {
+  let title = "";
+  const features: string[] = [];
+  const fixes: string[] = [];
+  let activeBucket: "features" | "fixes" = "features";
+
+  for (const rawLine of block.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    if (trimmed.startsWith("<!--") && trimmed.endsWith("-->")) continue;
+    if (NOISE_LINE_RE.test(trimmed)) continue;
+
+    if (/^#{1,3}\s+/.test(trimmed)) {
+      const heading = trimmed.replace(/^#{1,3}\s+/, "").trim();
+      if (/^(english|en|فارسی|fa)$/i.test(heading)) continue;
+      if (/fix|bug|رفع باگ|اصلاح/i.test(heading)) {
+        activeBucket = "fixes";
+        continue;
+      }
+      if (/feature|new|ویژگی|امکانات|تغییرات/i.test(heading)) {
+        activeBucket = "features";
+        continue;
+      }
+      if (!title && (!enforceLangFilter || matchesLanguage(heading, lang))) {
+        title = cleanBulletLine(heading);
+      }
+      continue;
+    }
+
+    if (/^#{4,6}\s+/.test(trimmed)) {
+      const sub = trimmed.replace(/^#{4,6}\s+/, "").trim();
+      if (/fix|bug|رفع باگ|اصلاح/i.test(sub)) {
+        activeBucket = "fixes";
+      } else {
+        activeBucket = "features";
+      }
+      continue;
+    }
+
+    const cleaned = cleanBulletLine(trimmed);
+    if (!cleaned || NOISE_LINE_RE.test(cleaned)) continue;
+    if (enforceLangFilter && !matchesLanguage(cleaned, lang)) continue;
+
+    if (activeBucket === "fixes") {
+      fixes.push(cleaned);
+    } else {
+      features.push(cleaned);
+    }
+  }
+
+  return { title, features, fixes };
+}
+
+function tryParseJsonI18n(
+  rawNotes: string,
+  version: string,
+  lang: ChangelogLang
+): LocalizedChangelog | null {
+  const trimmed = rawNotes.trim();
+  if (!trimmed.startsWith("{")) return null;
+  try {
+    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+    const root =
+      parsed.notes_i18n && typeof parsed.notes_i18n === "object"
+        ? (parsed.notes_i18n as Record<string, unknown>)
+        : parsed;
+    const langObj = root[lang];
+    if (!langObj || typeof langObj !== "object") return null;
+    const rec = langObj as Record<string, unknown>;
+    const title = typeof rec.title === "string" ? rec.title.trim() : "";
+    const features = Array.isArray(rec.features)
+      ? rec.features.filter((x): x is string => typeof x === "string").map(cleanBulletLine).filter(Boolean)
+      : [];
+    const fixes = Array.isArray(rec.fixes)
+      ? rec.fixes.filter((x): x is string => typeof x === "string").map(cleanBulletLine).filter(Boolean)
+      : [];
+    if (!title && features.length === 0 && fixes.length === 0) return null;
+    return {
+      version,
+      date: typeof parsed.date === "string" ? parsed.date : "",
+      title: title || (lang === "fa" ? `نسخه ${version}` : `Nodera v${version}`),
+      features,
+      fixes,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function extractMarkedLangBlock(rawNotes: string, lang: ChangelogLang): string | null {
+  const commentRe = new RegExp(
+    `<!--\\s*lang:${lang}\\s*-->([\\s\\S]*?)(?=<!--\\s*lang:(?:en|fa)\\s*-->|$)`,
+    "i"
+  );
+  const commentMatch = rawNotes.match(commentRe);
+  if (commentMatch && commentMatch[1].trim()) {
+    return commentMatch[1].trim();
+  }
+
+  const headingLabel = lang === "fa" ? "(?:فارسی|fa)" : "(?:english|en)";
+  const otherLabel = lang === "fa" ? "(?:english|en)" : "(?:فارسی|fa)";
+  const headingRe = new RegExp(
+    `^#{2,3}\\s+${headingLabel}\\s*$([\\s\\S]*?)(?=^#{2,3}\\s+${otherLabel}\\s*$|$)`,
+    "im"
+  );
+  const headingMatch = rawNotes.match(headingRe);
+  if (headingMatch && headingMatch[1].trim()) {
+    return headingMatch[1].trim();
+  }
+  return null;
+}
+
+export function parseRemoteReleaseNotes(
+  rawNotes: string | null | undefined,
+  version: string | null | undefined,
+  lang: ChangelogLang
+): LocalizedChangelog {
+  const cleanVer = normalizeVersion(version) || CHANGELOG_ENTRIES[0].version;
+  const fallbackTitle = lang === "fa" ? `نسخه جدید Nodera v${cleanVer}` : `Nodera v${cleanVer}`;
+
+  if (rawNotes && rawNotes.trim()) {
+    const jsonParsed = tryParseJsonI18n(rawNotes, cleanVer, lang);
+    if (jsonParsed) return jsonParsed;
+
+    const markedBlock = extractMarkedLangBlock(rawNotes, lang);
+    if (markedBlock) {
+      const bucket = parseMarkdownSection(markedBlock, lang, false);
+      if (bucket.features.length > 0 || bucket.fixes.length > 0) {
+        return {
+          version: cleanVer,
+          date: "",
+          title: bucket.title || fallbackTitle,
+          features: bucket.features,
+          fixes: bucket.fixes,
+        };
+      }
+    }
+  }
+
+  const bundled = findExactChangelog(cleanVer);
+  if (bundled) {
+    return getLocalizedEntry(bundled, lang);
+  }
+
+  if (rawNotes && rawNotes.trim()) {
+    const filtered = parseMarkdownSection(rawNotes, lang, true);
+    if (filtered.features.length > 0 || filtered.fixes.length > 0) {
+      return {
+        version: cleanVer,
+        date: "",
+        title: filtered.title || fallbackTitle,
+        features: filtered.features,
+        fixes: filtered.fixes,
+      };
+    }
+  }
+
+  return {
+    version: cleanVer,
+    date: "",
+    title: fallbackTitle,
+    features: [
+      lang === "fa"
+        ? `بهبود پایداری، عملکرد و رفع اشکالات در نسخه ${cleanVer}.`
+        : `Performance improvements, polish, and bug fixes in version ${cleanVer}.`,
+    ],
+    fixes: [],
+  };
+}
+
+export function shouldShowWhatsNew(
+  currentVersion: string,
+  storage?: Pick<Storage, "getItem"> | null
+): boolean {
+  const cleanCurrent = normalizeVersion(currentVersion);
+  if (!cleanCurrent) return false;
+  const store = storage ?? (typeof window !== "undefined" ? window.localStorage : null);
+  if (!store) return false;
+  try {
+    const lastSeen = store.getItem(LAST_SEEN_VERSION_KEY);
+    if (!lastSeen) return true;
+    return compareVersions(cleanCurrent, lastSeen) > 0;
+  } catch {
+    return false;
+  }
+}
+
+export function markVersionSeen(
+  currentVersion: string,
+  storage?: Pick<Storage, "setItem"> | null
+): void {
+  const cleanCurrent = normalizeVersion(currentVersion);
+  if (!cleanCurrent) return;
+  const store = storage ?? (typeof window !== "undefined" ? window.localStorage : null);
+  if (!store) return;
+  try {
+    store.setItem(LAST_SEEN_VERSION_KEY, cleanCurrent);
+  } catch {
+    // ignore storage errors
+  }
+}

@@ -7,15 +7,22 @@ import {
   detectCableTypeLocal,
   resolveEffectiveCableType,
   computeFitCamera,
+  computeWheelZoom,
   distributeShapes,
   formatConnectorLabel,
   formatDisplayDigits,
+  formatZoomPercent,
+  MAX_ZOOM,
+  MIN_ZOOM,
   positiveMod,
   routeConnectorLocal,
   screenToWorld,
   snapUnitToRackLocal,
+  stepZoom,
   summarizeRackLocal,
+  ZOOM_PRESETS,
   zoomAroundPoint,
+  zoomToPreset,
 } from "./geometry";
 import {
   beginTransaction,
@@ -95,6 +102,67 @@ describe("Zoom & Grid geometry (Rust Camera/GridConfig contract)", () => {
     const cam = computeFitCamera(shapes, 1000, 600, 50);
     expect(cam.zoom).toBeGreaterThan(0.5);
     expect(cam.zoom).toBeLessThanOrEqual(1.5);
+  });
+
+  it("handles non-finite values in clampZoom safely", () => {
+    expect(clampZoom(Number.NaN)).toBe(1.0);
+    expect(clampZoom(Number.POSITIVE_INFINITY)).toBe(1.0);
+    expect(clampZoom(Number.NEGATIVE_INFINITY)).toBe(1.0);
+  });
+
+  it("steps smoothly through zoom stops and clamps at MIN_ZOOM / MAX_ZOOM", () => {
+    expect(stepZoom(1.0, "in")).toBe(1.1);
+    expect(stepZoom(1.1, "in")).toBe(1.25);
+    expect(stepZoom(1.0, "out")).toBe(0.9);
+    expect(stepZoom(0.9, "out")).toBe(0.75);
+    expect(stepZoom(MAX_ZOOM, "in")).toBe(MAX_ZOOM);
+    expect(stepZoom(MIN_ZOOM, "out")).toBe(MIN_ZOOM);
+    // Floating-point jitter right near 1.0 should still advance cleanly
+    expect(stepZoom(0.9998, "in")).toBe(1.1);
+    expect(stepZoom(1.0002, "out")).toBe(0.9);
+  });
+
+  it("computes smooth wheel zoom with deltaMode normalization and clamping", () => {
+    const zIn = computeWheelZoom(1.0, -100, 0);
+    const zOut = computeWheelZoom(1.0, 100, 0);
+    expect(zIn).toBeGreaterThan(1.0);
+    expect(zIn).toBeLessThan(1.3);
+    expect(zOut).toBeLessThan(1.0);
+    expect(zOut).toBeGreaterThan(0.75);
+
+    // Fine trackpad pinch produces smaller incremental steps
+    const pinchIn = computeWheelZoom(1.0, -6, 0);
+    expect(pinchIn).toBeGreaterThan(1.0);
+    expect(pinchIn).toBeLessThan(zIn);
+
+    // Line-mode wheel delta scales properly and clamps safely
+    expect(computeWheelZoom(1.0, -3, 1)).toBeGreaterThan(1.0);
+    expect(computeWheelZoom(MAX_ZOOM, -500, 0)).toBe(MAX_ZOOM);
+    expect(computeWheelZoom(MIN_ZOOM, 500, 0)).toBe(MIN_ZOOM);
+    expect(computeWheelZoom(1.5, 0, 0)).toBe(1.5);
+  });
+
+  it("keeps viewport center anchored when zooming to presets", () => {
+    const cam = { pan_x: 120, pan_y: 80, zoom: 1.0 };
+    const vw = 1200;
+    const vh = 800;
+    const center = { x: vw * 0.5, y: vh * 0.5 };
+    const before = screenToWorld(center, cam);
+    for (const preset of ZOOM_PRESETS) {
+      const next = zoomToPreset(cam, preset, vw, vh);
+      expect(next.zoom).toBe(preset);
+      const after = screenToWorld(center, next);
+      expect(after.x).toBeCloseTo(before.x, 5);
+      expect(after.y).toBeCloseTo(before.y, 5);
+    }
+  });
+
+  it("formats zoom percentage with English and display-only Persian digits", () => {
+    expect(formatZoomPercent(1.0, false)).toBe("100%");
+    expect(formatZoomPercent(1.0, true)).toBe("۱۰۰%");
+    expect(formatZoomPercent(0.25, true)).toBe("۲۵%");
+    expect(formatZoomPercent(4.0, false)).toBe("400%");
+    expect(formatZoomPercent(99, false)).toBe("800%");
   });
 });
 

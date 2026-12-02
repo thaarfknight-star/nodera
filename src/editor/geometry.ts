@@ -16,11 +16,46 @@ import type {
 
 export const MIN_ZOOM = 0.1;
 export const MAX_ZOOM = 8.0;
+export const ZOOM_PRESETS = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 4.0] as const;
+export const ZOOM_STOPS = [
+  0.1, 0.15, 0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0,
+] as const;
 export const RACK_HEADER_PX = 24;
 export const RACK_SIDE_RAIL_PX = 16;
 
 export function clampZoom(z: number): number {
+  if (!Number.isFinite(z)) return 1.0;
   return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z));
+}
+
+/** Step smoothly to the next/previous discrete zoom stop within [MIN_ZOOM, MAX_ZOOM]. */
+export function stepZoom(currentZoom: number, direction: "in" | "out"): number {
+  const z = clampZoom(currentZoom);
+  const eps = 1e-3;
+  if (direction === "in") {
+    for (const stop of ZOOM_STOPS) {
+      if (stop > z + eps) return stop;
+    }
+    return MAX_ZOOM;
+  }
+  for (let i = ZOOM_STOPS.length - 1; i >= 0; i--) {
+    if (ZOOM_STOPS[i] < z - eps) return ZOOM_STOPS[i];
+  }
+  return MIN_ZOOM;
+}
+
+/**
+ * Compute the next zoom level from a mouse-wheel or trackpad pinch delta.
+ * Uses smooth exponential scaling with deltaMode normalization so both
+ * fine trackpad pinch gestures and discrete mouse wheel notches feel natural.
+ */
+export function computeWheelZoom(currentZoom: number, deltaY: number, deltaMode = 0): number {
+  const z = clampZoom(currentZoom);
+  if (!Number.isFinite(deltaY) || deltaY === 0) return z;
+  const lineScale = deltaMode === 1 ? 16 : deltaMode === 2 ? 400 : 1;
+  const normalized = Math.max(-240, Math.min(240, deltaY * lineScale));
+  const sensitivity = Math.abs(normalized) < 40 ? 0.0065 : 0.0018;
+  return clampZoom(z * Math.exp(-normalized * sensitivity));
 }
 
 export function positiveMod(value: number, modulus: number): number {
@@ -56,6 +91,15 @@ export function zoomAroundPoint(camera: Camera, nextZoomRaw: number, cursorScree
     pan_x: cursorScreen.x - worldBefore.x * nextZoom,
     pan_y: cursorScreen.y - worldBefore.y * nextZoom,
   };
+}
+
+/** Zoom to a target level while keeping the viewport center anchored. */
+export function zoomToPreset(camera: Camera, targetZoom: number, viewportW: number, viewportH: number): Camera {
+  const center: Point = {
+    x: viewportW > 0 ? viewportW * 0.5 : 0,
+    y: viewportH > 0 ? viewportH * 0.5 : 0,
+  };
+  return zoomAroundPoint(camera, targetZoom, center);
 }
 
 export function computeFitCamera(
@@ -720,6 +764,11 @@ const PERSIAN_DIGITS = ["۰", "۱", "۲", "۳", "۴", "۵", "۶", "۷", "۸", "�
 export function formatDisplayDigits(text: string, persian: boolean): string {
   if (!persian) return text;
   return text.replace(/[0-9]/g, (d) => PERSIAN_DIGITS[Number(d)] ?? d);
+}
+
+export function formatZoomPercent(zoom: number, persian: boolean): string {
+  const pct = Math.round(clampZoom(zoom) * 100);
+  return formatDisplayDigits(`${pct}%`, persian);
 }
 
 export function routePageConnectorsLocal(

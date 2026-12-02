@@ -4,6 +4,9 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import logoImg from "./assets/nodera-logo.png";
 import { ConnectedPortVisual, getCameraLensOrigin, StencilRenderer } from "./components/StencilRenderer";
+import { ChangelogChangesView, WhatsNewModal } from "./components/WhatsNewModal";
+import { markVersionSeen, parseRemoteReleaseNotes, shouldShowWhatsNew } from "./data/changelog";
+import { ZoomControls } from "./components/ZoomControls";
 import {
   alignShapes,
   CABLE_TYPE_OPTIONS,
@@ -12,14 +15,18 @@ import {
   cableVisualStyle,
   clampZoom,
   computeFitCamera,
+  computeWheelZoom,
   detectCableTypeLocal,
   distributeShapes,
   findNearestPort,
   findOrthogonalCrossings,
   formatConnectorLabel,
   formatDisplayDigits,
+  formatZoomPercent,
   isRackCabinet,
+  MAX_ZOOM,
   mediaStyle,
+  MIN_ZOOM,
   positiveMod,
   rectsIntersect,
   resolveEffectiveCableType,
@@ -27,8 +34,10 @@ import {
   screenToWorld,
   snapToGrid,
   snapUnitToRackLocal,
+  stepZoom,
   summarizeRackLocal,
   zoomAroundPoint,
+  zoomToPreset,
 } from "./editor/geometry";
 import {
   beginTransaction,
@@ -227,6 +236,14 @@ export default function App() {
   const [showSettingsPage, setShowSettingsPage] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
   const [showExitModal, setShowExitModal] = useState(false);
+  const [whatsNewState, setWhatsNewState] = useState<{ open: boolean; allowHistory: boolean }>(() => ({
+    open: shouldShowWhatsNew(APP_VERSION),
+    allowHistory: false,
+  }));
+  const handleCloseWhatsNew = useCallback(() => {
+    markVersionSeen(APP_VERSION);
+    setWhatsNewState((prev) => ({ ...prev, open: false }));
+  }, []);
 
   // Diagram | Network mode switch + separate camera per mode
   const [editorMode, setEditorMode] = useState<"diagram" | "network">("diagram");
@@ -664,6 +681,7 @@ export default function App() {
       try {
         const info = await invoke<UpdateInfo>("check_updates");
         if (info.update_available && !info.error) {
+          setWhatsNewState((prev) => (prev.open ? { ...prev, open: false } : prev));
           setUpdateState({
             open: true,
             info,
@@ -1088,6 +1106,36 @@ export default function App() {
     [activePage.shapes, mutateActivePage, selectedIds]
   );
 
+  const handleZoomTo = useCallback(
+    (targetZoom: number) => {
+      const box = svgRef.current?.getBoundingClientRect();
+      const w = box?.width ?? 0;
+      const h = box?.height ?? 0;
+      mutateActivePage((p) => ({ ...p, camera: zoomToPreset(p.camera, targetZoom, w, h) }), false);
+    },
+    [mutateActivePage]
+  );
+
+  const handleZoomIn = useCallback(() => {
+    const box = svgRef.current?.getBoundingClientRect();
+    const w = box?.width ?? 0;
+    const h = box?.height ?? 0;
+    mutateActivePage(
+      (p) => ({ ...p, camera: zoomToPreset(p.camera, stepZoom(p.camera.zoom, "in"), w, h) }),
+      false
+    );
+  }, [mutateActivePage]);
+
+  const handleZoomOut = useCallback(() => {
+    const box = svgRef.current?.getBoundingClientRect();
+    const w = box?.width ?? 0;
+    const h = box?.height ?? 0;
+    mutateActivePage(
+      (p) => ({ ...p, camera: zoomToPreset(p.camera, stepZoom(p.camera.zoom, "out"), w, h) }),
+      false
+    );
+  }, [mutateActivePage]);
+
   // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1130,9 +1178,23 @@ export default function App() {
       } else if (ctrl && e.key.toLowerCase() === "n") {
         e.preventDefault();
         handleNewDoc();
-      } else if (ctrl && e.key === "0") {
+      } else if (ctrl && (e.key === "=" || e.key === "+" || e.code === "Equal" || e.code === "NumpadAdd")) {
+        e.preventDefault();
+        handleZoomIn();
+      } else if (ctrl && (e.key === "-" || e.key === "_" || e.code === "Minus" || e.code === "NumpadSubtract")) {
+        e.preventDefault();
+        handleZoomOut();
+      } else if (ctrl && (e.key === "0" || e.code === "Digit0" || e.code === "Numpad0")) {
+        e.preventDefault();
+        handleZoomTo(1.0);
+      } else if (!ctrl && !e.altKey && e.shiftKey && (e.key === "!" || e.code === "Digit1")) {
         e.preventDefault();
         handleFitView(false);
+      } else if (!ctrl && !e.altKey && e.shiftKey && (e.key === "@" || e.code === "Digit2")) {
+        if (selectedIds.size > 0) {
+          e.preventDefault();
+          handleFitView(true);
+        }
       } else if (e.key === "Delete" || e.key === "Backspace") {
         e.preventDefault();
         handleDeleteSelection();
@@ -1162,6 +1224,10 @@ export default function App() {
     handleOpenDoc,
     handlePaste,
     handleSave,
+    handleZoomIn,
+    handleZoomOut,
+    handleZoomTo,
+    selectedIds.size,
   ]);
 
   // Canvas pointer handlers
@@ -1173,27 +1239,41 @@ export default function App() {
     };
   };
 
-  const handleWheel = (e: React.WheelEvent<SVGSVGElement>) => {
-    if (e.ctrlKey || e.metaKey) {
-      e.preventDefault();
-      const cursor = getScreenPt(e);
-      const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
-      const nextCam = zoomAroundPoint(activePage.camera, activePage.camera.zoom * factor, cursor);
-      mutateActivePage((p) => ({ ...p, camera: nextCam }), false);
-    } else {
-      mutateActivePage(
-        (p) => ({
-          ...p,
-          camera: {
-            ...p.camera,
-            pan_x: p.camera.pan_x - e.deltaX,
-            pan_y: p.camera.pan_y - e.deltaY,
-          },
-        }),
-        false
-      );
-    }
-  };
+  // Native non-passive wheel listener so Ctrl/Cmd + wheel & trackpad pinch zoom smoothly
+  // around the cursor without triggering browser page zoom.
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        const rect = svg.getBoundingClientRect();
+        const cursor: Point = {
+          x: e.clientX - rect.left,
+          y: e.clientY - rect.top,
+        };
+        mutateActivePage((p) => {
+          const nextZoom = computeWheelZoom(p.camera.zoom, e.deltaY, e.deltaMode);
+          return { ...p, camera: zoomAroundPoint(p.camera, nextZoom, cursor) };
+        }, false);
+      } else {
+        e.preventDefault();
+        mutateActivePage(
+          (p) => ({
+            ...p,
+            camera: {
+              ...p.camera,
+              pan_x: p.camera.pan_x - e.deltaX,
+              pan_y: p.camera.pan_y - e.deltaY,
+            },
+          }),
+          false
+        );
+      }
+    };
+    svg.addEventListener("wheel", onWheel, { passive: false });
+    return () => svg.removeEventListener("wheel", onWheel);
+  }, [showSettingsPage, mutateActivePage]);
 
   const createShapeAt = (worldPt: Point) => {
     const snappedX = snapToGrid(worldPt.x, doc.grid.spacing, doc.grid.snap_enabled);
@@ -2278,9 +2358,15 @@ export default function App() {
                     ? "نودرا به‌طور خودکار نسخه‌های امضاشده را از مخزن رسمی بررسی و با یک کلیک نصب می‌کند."
                     : "Nodera checks for signed releases automatically and installs updates with one click."}
                 </p>
-                <div style={{ display: "flex", gap: 8 }}>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                   <button className="btn active" onClick={() => void handleCheckUpdates(true)}>
                     {lang === "fa" ? "بررسی به‌روزرسانی" : "Check for Updates"}
+                  </button>
+                  <button
+                    className="btn"
+                    onClick={() => setWhatsNewState({ open: true, allowHistory: true })}
+                  >
+                    ✨ {lang === "fa" ? "تغییرات نسخه جدید" : "What's New"}
                   </button>
                 </div>
               </div>
@@ -2440,10 +2526,37 @@ export default function App() {
               >
                 ↷
               </button>
-              <button className="btn" onClick={() => handleFitView(false)}>
+              <button
+                className="btn"
+                disabled={activePage.camera.zoom <= MIN_ZOOM + 1e-4}
+                onClick={handleZoomOut}
+                title={lang === "fa" ? "کوچک‌نمایی (Ctrl −)" : "Zoom Out (Ctrl −)"}
+                aria-label={lang === "fa" ? "کوچک‌نمایی" : "Zoom Out"}
+              >
+                −
+              </button>
+              <button
+                className="btn"
+                disabled={activePage.camera.zoom >= MAX_ZOOM - 1e-4}
+                onClick={handleZoomIn}
+                title={lang === "fa" ? "بزرگ‌نمایی (Ctrl +)" : "Zoom In (Ctrl +)"}
+                aria-label={lang === "fa" ? "بزرگ‌نمایی" : "Zoom In"}
+              >
+                +
+              </button>
+              <button
+                className="btn"
+                onClick={() => handleFitView(false)}
+                title={lang === "fa" ? "نمای کامل (Shift+1)" : "Fit to View (Shift+1)"}
+              >
                 {lang === "fa" ? "نمای کامل" : "Fit"}
               </button>
-              <button className="btn" disabled={selectedIds.size === 0} onClick={() => handleFitView(true)}>
+              <button
+                className="btn"
+                disabled={selectedIds.size === 0}
+                onClick={() => handleFitView(true)}
+                title={lang === "fa" ? "تطبیق با انتخاب (Shift+2)" : "Fit Selection (Shift+2)"}
+              >
                 {lang === "fa" ? "روی انتخاب" : "Fit Sel"}
               </button>
             </div>
@@ -2640,7 +2753,6 @@ export default function App() {
                       ? "copy"
                       : "default",
                 }}
-                onWheel={handleWheel}
                 onPointerDown={handleCanvasPointerDown}
                 onPointerMove={handleCanvasPointerMove}
                 onPointerUp={handleCanvasPointerUp}
@@ -3011,6 +3123,17 @@ export default function App() {
                   </div>
                 );
               })()}
+
+              <ZoomControls
+                zoom={activePage.camera.zoom}
+                lang={lang}
+                persianDigits={persianDigits}
+                hasSelection={selectedIds.size > 0}
+                onZoomIn={handleZoomIn}
+                onZoomOut={handleZoomOut}
+                onSelectZoom={handleZoomTo}
+                onFitView={handleFitView}
+              />
             </main>
 
             {/* Right Inspector */}
@@ -3750,31 +3873,22 @@ export default function App() {
               </button>
             </div>
 
-            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <button
-                className="btn"
-                onClick={() =>
-                  mutateActivePage(
-                    (p) => ({ ...p, camera: { ...p.camera, zoom: clampZoom(p.camera.zoom / 1.2) } }),
-                    false
-                  )
-                }
-              >
-                −
-              </button>
-              <span style={{ minWidth: 48, textAlign: "center" }}>
-                {formatDisplayDigits(`${Math.round(activePage.camera.zoom * 100)}%`, persianDigits)}
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span style={{ color: "var(--muted)", fontSize: 11 }}>
+                {formatDisplayDigits(
+                  lang === "fa"
+                    ? `${activePage.shapes.length} شکل • ${activePage.connectors.length} اتصال`
+                    : `${activePage.shapes.length} shapes • ${activePage.connectors.length} links`,
+                  persianDigits
+                )}
               </span>
               <button
-                className="btn"
-                onClick={() =>
-                  mutateActivePage(
-                    (p) => ({ ...p, camera: { ...p.camera, zoom: clampZoom(p.camera.zoom * 1.2) } }),
-                    false
-                  )
-                }
+                type="button"
+                className="statusbar-zoom-btn"
+                onClick={() => handleZoomTo(1.0)}
+                title={lang === "fa" ? "بازگشت به ۱۰۰٪ (Ctrl+0)" : "Reset Zoom to 100% (Ctrl+0)"}
               >
-                +
+                {formatZoomPercent(activePage.camera.zoom, persianDigits)}
               </button>
             </div>
           </footer>
@@ -3903,23 +4017,16 @@ export default function App() {
 
                   {updateState.info.update_available ? (
                     <>
-                      {updateState.info.notes && (
-                        <div
-                          style={{
-                            maxHeight: 160,
-                            overflowY: "auto",
-                            background: "var(--panel-alt)",
-                            border: "1px solid var(--border)",
-                            borderRadius: 8,
-                            padding: 10,
-                            fontSize: 12,
-                            whiteSpace: "pre-wrap",
-                            color: "var(--muted)",
-                          }}
-                        >
-                          {updateState.info.notes}
-                        </div>
-                      )}
+                      <ChangelogChangesView
+                        changelog={parseRemoteReleaseNotes(
+                          updateState.info.notes,
+                          updateState.info.available_version,
+                          lang
+                        )}
+                        lang={lang}
+                        persianDigits={persianDigits}
+                        compact
+                      />
 
                       {updateState.installing && (
                         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -3971,6 +4078,16 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* Post-Update & Settings Bilingual "What's New" Modal */}
+      <WhatsNewModal
+        open={whatsNewState.open}
+        currentVersion={APP_VERSION}
+        lang={lang}
+        persianDigits={persianDigits}
+        allowHistoryBrowse={whatsNewState.allowHistory}
+        onClose={handleCloseWhatsNew}
+      />
     </div>
   );
 }
