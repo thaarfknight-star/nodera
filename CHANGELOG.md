@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.1.1] - 2026-12-01
+
+### Signed Auto-Updates Ready
+- Configured a real Tauri v2 minisign updater public key (`plugins.updater.pubkey`) in `crates/nodera-app/tauri.conf.json` so `tauri-plugin-updater` initializes cleanly on startup.
+- Updated `nodera-app` smoke test to assert a non-placeholder updater public key.
+
 ## [1.1.0] - 2026-12-01
 
 ### P0 Reliability, Build & Installer Branding
