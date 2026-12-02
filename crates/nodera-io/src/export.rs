@@ -6,12 +6,13 @@ use std::path::Path;
 
 use ab_glyph::{point, Font, FontRef, OutlineCurve, PxScale, ScaleFont};
 use nodera_core::{
-    find_stencil, format_connector_label, route_page_connectors, Document, Page, PortKind, Shape,
+    cable_visual_style, find_stencil, format_connector_label_with_cable,
+    resolve_effective_cable_type, route_page_connectors, Document, Page, PortKind, Shape,
     VectorPrimitive,
 };
 use nodera_render::shape_persian_for_display;
 use serde::{Deserialize, Serialize};
-use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
+use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Stroke, StrokeDash, Transform};
 
 const VAZIRMATN_TTF: &[u8] = include_bytes!("../../../assets/fonts/Vazirmatn-Regular.ttf");
 
@@ -192,30 +193,71 @@ pub fn export_svg(path: &Path, doc: &Document, opts: &ExportOptions) -> Result<(
         }
     }
 
-    // Smart Connectors (port-accurate, obstacle-aware, non-overlapping)
+    // Smart Connectors (port-accurate, obstacle-aware, cable-typed visual styling)
     let routes = route_page_connectors(page, find_stencil);
     for conn in &page.connectors {
         let pts = routes.get(&conn.id).cloned().unwrap_or_default();
         if pts.len() >= 2 {
+            let eff_cable = resolve_effective_cable_type(conn, page);
+            let cstyle = cable_visual_style(eff_cable);
             let pstr: String = pts
                 .iter()
                 .map(|p| format!("{:.1},{:.1}", p.x - ox, p.y - oy))
                 .collect::<Vec<_>>()
                 .join(" ");
+            let dash_attr = if !cstyle.dash_pattern.is_empty() {
+                let d: Vec<String> = cstyle
+                    .dash_pattern
+                    .iter()
+                    .map(|v| format!("{v:.1}"))
+                    .collect();
+                format!(" stroke-dasharray=\"{}\"", d.join(" "))
+            } else {
+                String::new()
+            };
+            if cstyle.is_wireless {
+                body.push_str(&format!(
+                    "<polyline points=\"{pstr}\" fill=\"none\" stroke=\"{}\" stroke-opacity=\"0.22\" stroke-width=\"{:.1}\" stroke-linecap=\"round\" stroke-dasharray=\"2 8\"/>\n",
+                    rgba_css(conn.color),
+                    conn.width + 4.0
+                ));
+            }
             body.push_str(&format!(
-                "<polyline points=\"{pstr}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{:.1}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\n",
+                "<polyline points=\"{pstr}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{:.1}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"{dash_attr}/>\n",
                 rgba_css(conn.color),
                 conn.width
             ));
             let mid = pts[pts.len() / 2];
-            let lbl = format_connector_label(conn);
+            let lbl = format_connector_label_with_cable(conn, eff_cable);
             if !lbl.is_empty() {
-                body.push_str(&format!(
-                    "<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" fill=\"#98A2B8\" font-family=\"Vazirmatn, Exo 2, sans-serif\" font-size=\"11\">{}</text>\n",
-                    mid.x - ox,
-                    mid.y - oy - 8.0,
-                    xml_esc(&lbl)
-                ));
+                let mx = mid.x - ox;
+                let my = mid.y - oy - 10.0;
+                if conn.show_cable_badge {
+                    let pill_w = (lbl.chars().count() as f32 * 6.4 + 14.0).clamp(38.0, 220.0);
+                    let pill_h = 16.0_f32;
+                    let pill_fill = if dark_bg {
+                        "rgba(12,16,28,0.88)"
+                    } else {
+                        "rgba(255,255,255,0.92)"
+                    };
+                    let pill_txt = if dark_bg { "#E2E8F0" } else { "#1E293B" };
+                    body.push_str(&format!(
+                        "<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{pill_w:.1}\" height=\"{pill_h:.1}\" rx=\"5\" fill=\"{pill_fill}\" stroke=\"{}\" stroke-width=\"1\"/>\n",
+                        mx - pill_w * 0.5,
+                        my - pill_h * 0.72,
+                        rgba_css(conn.color)
+                    ));
+                    body.push_str(&format!(
+                        "<text x=\"{mx:.1}\" y=\"{my:.1}\" text-anchor=\"middle\" fill=\"{pill_txt}\" font-family=\"Vazirmatn, Exo 2, sans-serif\" font-size=\"10.5\">{}</text>\n",
+                        xml_esc(&lbl)
+                    ));
+                } else {
+                    body.push_str(&format!(
+                        "<text x=\"{mx:.1}\" y=\"{:.1}\" text-anchor=\"middle\" fill=\"#98A2B8\" font-family=\"Vazirmatn, Exo 2, sans-serif\" font-size=\"11\">{}</text>\n",
+                        mid.y - oy - 8.0,
+                        xml_esc(&lbl)
+                    ));
+                }
             }
         }
     }
@@ -540,38 +582,98 @@ pub fn export_png(path: &Path, doc: &Document, opts: &ExportOptions) -> Result<(
         ExportBackground::Transparent => pixmap.fill(Color::TRANSPARENT),
     }
 
-    // Connectors (port-accurate, obstacle-aware, non-overlapping)
+    // Connectors (port-accurate, obstacle-aware, cable-typed visual styling)
     let routes = route_page_connectors(page, find_stencil);
     for conn in &page.connectors {
         let pts = routes.get(&conn.id).cloned().unwrap_or_default();
         if pts.len() >= 2 {
+            let eff_cable = resolve_effective_cable_type(conn, page);
+            let cstyle = cable_visual_style(eff_cable);
             let mut pb = PathBuilder::new();
             pb.move_to(pts[0].x - ox, pts[0].y - oy);
             for p in &pts[1..] {
                 pb.line_to(p.x - ox, p.y - oy);
             }
             if let Some(sk_path) = pb.finish() {
+                if cstyle.is_wireless {
+                    let mut halo_paint = Paint::default();
+                    halo_paint.set_color_rgba8(conn.color[0], conn.color[1], conn.color[2], 56);
+                    halo_paint.anti_alias = true;
+                    let halo_stroke = Stroke {
+                        width: conn.width.max(1.5) + 4.0,
+                        dash: StrokeDash::new(vec![2.0, 8.0], 0.0),
+                        ..Default::default()
+                    };
+                    pixmap.stroke_path(
+                        &sk_path,
+                        &halo_paint,
+                        &halo_stroke,
+                        Transform::identity(),
+                        None,
+                    );
+                }
                 let mut paint = Paint::default();
                 paint.set_color_rgba8(conn.color[0], conn.color[1], conn.color[2], conn.color[3]);
                 paint.anti_alias = true;
+                let dash = if !cstyle.dash_pattern.is_empty() {
+                    StrokeDash::new(cstyle.dash_pattern.to_vec(), 0.0)
+                } else {
+                    None
+                };
                 let stroke = Stroke {
                     width: conn.width.max(1.5),
+                    dash,
                     ..Default::default()
                 };
                 pixmap.stroke_path(&sk_path, &paint, &stroke, Transform::identity(), None);
             }
-            let lbl = format_connector_label(conn);
+            let lbl = format_connector_label_with_cable(conn, eff_cable);
             if !lbl.is_empty() {
                 let mid = pts[pts.len() / 2];
-                draw_text_png(
-                    &mut pixmap,
-                    &font,
-                    &lbl,
-                    mid.x - ox,
-                    mid.y - oy - 10.0,
-                    11.0,
-                    [152, 162, 184, 255],
-                );
+                let mx = mid.x - ox;
+                let my = mid.y - oy - 12.0;
+                if conn.show_cable_badge {
+                    let pill_w = (lbl.chars().count() as f32 * 6.4 + 14.0).clamp(38.0, 220.0);
+                    let pill_h = 16.0_f32;
+                    let pill_bg = if dark_bg {
+                        [12, 16, 28, 224]
+                    } else {
+                        [255, 255, 255, 235]
+                    };
+                    let pill_fg = if dark_bg {
+                        [226, 232, 240, 255]
+                    } else {
+                        [30, 41, 59, 255]
+                    };
+                    fill_rect_px(
+                        &mut pixmap,
+                        mx - pill_w * 0.5,
+                        my - pill_h * 0.5,
+                        pill_w,
+                        pill_h,
+                        pill_bg,
+                    );
+                    stroke_rect_px(
+                        &mut pixmap,
+                        mx - pill_w * 0.5,
+                        my - pill_h * 0.5,
+                        pill_w,
+                        pill_h,
+                        conn.color,
+                        1.0,
+                    );
+                    draw_text_png(&mut pixmap, &font, &lbl, mx, my, 10.5, pill_fg);
+                } else {
+                    draw_text_png(
+                        &mut pixmap,
+                        &font,
+                        &lbl,
+                        mx,
+                        mid.y - oy - 10.0,
+                        11.0,
+                        [152, 162, 184, 255],
+                    );
+                }
             }
         }
     }
@@ -917,11 +1019,23 @@ pub fn export_pdf(path: &Path, doc: &Document, opts: &ExportOptions) -> Result<(
         ExportBackground::Transparent => {}
     }
 
-    // Connectors (port-accurate, obstacle-aware, non-overlapping)
+    // Connectors (port-accurate, obstacle-aware, cable-typed visual styling)
     let routes = route_page_connectors(page, find_stencil);
     for conn in &page.connectors {
         let pts = routes.get(&conn.id).cloned().unwrap_or_default();
         if pts.len() >= 2 {
+            let eff_cable = resolve_effective_cable_type(conn, page);
+            let cstyle = cable_visual_style(eff_cable);
+            if !cstyle.dash_pattern.is_empty() {
+                let d: Vec<String> = cstyle
+                    .dash_pattern
+                    .iter()
+                    .map(|v| format!("{v:.1}"))
+                    .collect();
+                stream.push_str(&format!("[{}] 0 d\n", d.join(" ")));
+            } else {
+                stream.push_str("[] 0 d\n");
+            }
             stream.push_str(&format!(
                 "{:.3} {:.3} {:.3} RG {:.2} w\n",
                 conn.color[0] as f32 / 255.0,
@@ -937,19 +1051,48 @@ pub fn export_pdf(path: &Path, doc: &Document, opts: &ExportOptions) -> Result<(
             for p in &pts[1..] {
                 stream.push_str(&format!("{:.1} {:.1} l\n", p.x - ox, h - (p.y - oy)));
             }
-            stream.push_str("S\n");
-            let lbl = format_connector_label(conn);
+            stream.push_str("S\n[] 0 d\n");
+            let lbl = format_connector_label_with_cable(conn, eff_cable);
             if !lbl.is_empty() {
                 let mid = pts[pts.len() / 2];
-                push_pdf_text_outlines(
-                    &mut stream,
-                    &font,
-                    &lbl,
-                    mid.x - ox,
-                    h - (mid.y - oy) + 10.0,
-                    10.5,
-                    [152, 162, 184, 255],
-                );
+                let mx = mid.x - ox;
+                let my_pdf = h - (mid.y - oy) + 12.0;
+                if conn.show_cable_badge {
+                    let pill_w = (lbl.chars().count() as f32 * 6.2 + 14.0).clamp(38.0, 220.0);
+                    let pill_h = 15.0_f32;
+                    let bg = if dark_bg {
+                        [12, 16, 28]
+                    } else {
+                        [255, 255, 255]
+                    };
+                    let fg = if dark_bg {
+                        [226, 232, 240, 255]
+                    } else {
+                        [30, 41, 59, 255]
+                    };
+                    stream.push_str(&format!(
+                        "{:.3} {:.3} {:.3} rg {:.3} {:.3} {:.3} RG 0.9 w {:.1} {:.1} {pill_w:.1} {pill_h:.1} re B\n",
+                        bg[0] as f32 / 255.0,
+                        bg[1] as f32 / 255.0,
+                        bg[2] as f32 / 255.0,
+                        conn.color[0] as f32 / 255.0,
+                        conn.color[1] as f32 / 255.0,
+                        conn.color[2] as f32 / 255.0,
+                        mx - pill_w * 0.5,
+                        my_pdf - pill_h * 0.5
+                    ));
+                    push_pdf_text_outlines(&mut stream, &font, &lbl, mx, my_pdf, 10.0, fg);
+                } else {
+                    push_pdf_text_outlines(
+                        &mut stream,
+                        &font,
+                        &lbl,
+                        mx,
+                        h - (mid.y - oy) + 10.0,
+                        10.5,
+                        [152, 162, 184, 255],
+                    );
+                }
             }
         }
     }
@@ -1203,6 +1346,66 @@ mod tests {
             pdf_bytes.len() > 1200,
             "PDF should contain vector text glyph outlines"
         );
+
+        let _ = std::fs::remove_file(&svg_p);
+        let _ = std::fs::remove_file(&png_p);
+        let _ = std::fs::remove_file(&pdf_p);
+    }
+
+    #[test]
+    fn exports_distinct_cable_dash_patterns_and_badges_in_svg_png_pdf() {
+        use nodera_core::{CableType, Connector, ConnectorEndpoint, ConnectorKind, LinkMedia};
+
+        let mut doc = Document::default();
+        let mut ap = Shape::new_basic(1, ShapeKind::Stencil, Rect::new(40.0, 40.0, 72.0, 72.0), 1);
+        ap.stencil_id = Some("ap_ceiling".into());
+        ap.text = "AP-1".into();
+        let mut laptop =
+            Shape::new_basic(2, ShapeKind::Stencil, Rect::new(260.0, 40.0, 88.0, 60.0), 1);
+        laptop.stencil_id = Some("endpoint_laptop".into());
+        laptop.text = "Laptop".into();
+        doc.active_page_mut().shapes.extend([ap, laptop]);
+
+        let cstyle = cable_visual_style(CableType::WirelessWifi);
+        doc.active_page_mut().connectors.push(Connector {
+            id: 10,
+            kind: ConnectorKind::Orthogonal,
+            media: LinkMedia::Wireless,
+            cable_type: CableType::WirelessWifi,
+            show_cable_badge: true,
+            from: ConnectorEndpoint {
+                shape_id: 1,
+                port_id: "wifi".into(),
+            },
+            to: ConnectorEndpoint {
+                shape_id: 2,
+                port_id: "wifi".into(),
+            },
+            label: String::new(),
+            speed_label: "Wi-Fi 6".into(),
+            vlan: String::new(),
+            length_meters: None,
+            color: cstyle.color,
+            width: cstyle.stroke_width,
+            enabled: true,
+        });
+
+        let opts = ExportOptions::default();
+        let svg_p = std::env::temp_dir().join("nodera_cable_export.svg");
+        let png_p = std::env::temp_dir().join("nodera_cable_export.png");
+        let pdf_p = std::env::temp_dir().join("nodera_cable_export.pdf");
+
+        export_svg(&svg_p, &doc, &opts).unwrap();
+        export_png(&png_p, &doc, &opts).unwrap();
+        export_pdf(&pdf_p, &doc, &opts).unwrap();
+
+        let svg_text = std::fs::read_to_string(&svg_p).unwrap();
+        assert!(svg_text.contains("stroke-dasharray=\"2.5 4.5\""));
+        assert!(svg_text.contains("Wi-Fi"));
+
+        let pdf_text = String::from_utf8_lossy(&std::fs::read(&pdf_p).unwrap()).to_string();
+        assert!(pdf_text.contains("[2.5 4.5] 0 d"));
+        assert!(png_p.metadata().unwrap().len() > 400);
 
         let _ = std::fs::remove_file(&svg_p);
         let _ = std::fs::remove_file(&png_p);

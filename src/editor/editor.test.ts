@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   alignShapes,
+  cableTypeToLinkMedia,
+  cableVisualStyle,
   clampZoom,
+  detectCableTypeLocal,
+  resolveEffectiveCableType,
   computeFitCamera,
   distributeShapes,
   formatConnectorLabel,
@@ -206,5 +210,158 @@ describe("Align, Distribute & Display-Only Persian Digits", () => {
   it("formats display digits when enabled and leaves raw strings untouched when disabled", () => {
     expect(formatDisplayDigits("12U • 450W", true)).toBe("۱۲U • ۴۵۰W");
     expect(formatDisplayDigits("192.168.1.1", false)).toBe("192.168.1.1");
+  });
+});
+
+describe("Cable Types & Auto-Detection", () => {
+  const makeStencil = (id: string, ports: StencilDef["ports"]): StencilDef => ({
+    id,
+    name_en: id,
+    name_fa: id,
+    category: "ActiveNetwork",
+    keywords: [],
+    default_size: { w: 120, h: 50 },
+    rack_units: 1,
+    default_watts: 30,
+    supports_fov: false,
+    primitives: [],
+    ports,
+  });
+
+  const stencilMap = new Map<string, StencilDef>([
+    [
+      "switch_8p_poe",
+      makeStencil("switch_8p_poe", [
+        { id: "CON", label: "CON", nx: 0.1, ny: 0.5, direction: "Top", kind: "Serial" },
+        { id: "Gi1/0/1", label: "1", nx: 0.3, ny: 0.5, direction: "Bottom", kind: "Rj45Poe" },
+        { id: "Gi1/0/2", label: "2", nx: 0.4, ny: 0.5, direction: "Bottom", kind: "Rj45Poe" },
+        { id: "SFP1", label: "SFP1", nx: 0.85, ny: 0.5, direction: "Right", kind: "Sfp" },
+        { id: "SFP2", label: "SFP2", nx: 0.92, ny: 0.5, direction: "Right", kind: "Sfp" },
+      ]),
+    ],
+    [
+      "cam_bullet",
+      makeStencil("cam_bullet", [
+        { id: "eth_poe", label: "PoE", nx: 0, ny: 0.5, direction: "Left", kind: "Rj45Poe" },
+        { id: "bnc_out", label: "BNC", nx: 0, ny: 0.8, direction: "Left", kind: "Bnc" },
+      ]),
+    ],
+    [
+      "router_enterprise",
+      makeStencil("router_enterprise", [
+        { id: "lan1", label: "LAN1", nx: 0.5, ny: 1, direction: "Bottom", kind: "Rj45" },
+      ]),
+    ],
+    [
+      "fiber_odf",
+      makeStencil("fiber_odf", [
+        { id: "fiber1", label: "LC1", nx: 0.5, ny: 1, direction: "Bottom", kind: "Fiber" },
+      ]),
+    ],
+    [
+      "server_rack_2u",
+      makeStencil("server_rack_2u", [
+        { id: "sfp1", label: "SFP+", nx: 0, ny: 0.5, direction: "Left", kind: "Sfp" },
+        { id: "usb1", label: "USB3", nx: 0.2, ny: 0.5, direction: "Bottom", kind: "Generic" },
+      ]),
+    ],
+    [
+      "ap_ceiling",
+      makeStencil("ap_ceiling", [
+        { id: "wifi", label: "Wi-Fi", nx: 0.5, ny: 0, direction: "Top", kind: "Wireless" },
+      ]),
+    ],
+    [
+      "ap_wall",
+      makeStencil("ap_wall", [
+        { id: "wifi", label: "Wi-Fi", nx: 0.5, ny: 0, direction: "Top", kind: "Wireless" },
+      ]),
+    ],
+    [
+      "endpoint_laptop",
+      makeStencil("endpoint_laptop", [
+        { id: "wifi", label: "Wi-Fi", nx: 0.5, ny: 0, direction: "Top", kind: "Wireless" },
+        { id: "eth0", label: "ETH0", nx: 0, ny: 0.5, direction: "Left", kind: "Rj45" },
+        { id: "usb_c", label: "USB-C", nx: 1, ny: 0.5, direction: "Right", kind: "Generic" },
+      ]),
+    ],
+    [
+      "ups_2u",
+      makeStencil("ups_2u", [
+        { id: "pwr_out1", label: "AC Out", nx: 1, ny: 0.5, direction: "Right", kind: "Power" },
+      ]),
+    ],
+  ]);
+
+  const page: Page = {
+    id: 1,
+    name: "AutoDetect",
+    layers: [{ id: 1, name: "L1", visible: true, locked: false }],
+    shapes: [
+      makeShape(1, 0, 0, 260, 44, "switch_8p_poe"),
+      makeShape(2, 320, 0, 96, 48, "cam_bullet"),
+      makeShape(3, 0, 100, 200, 48, "router_enterprise"),
+      makeShape(4, 0, 200, 200, 40, "fiber_odf"),
+      makeShape(5, 320, 200, 200, 60, "server_rack_2u"),
+      makeShape(6, 0, 300, 72, 72, "ap_ceiling"),
+      makeShape(7, 160, 300, 72, 72, "ap_wall"),
+      makeShape(8, 320, 300, 88, 60, "endpoint_laptop"),
+      makeShape(9, 0, 400, 200, 60, "ups_2u"),
+    ],
+    connectors: [],
+    camera: { pan_x: 0, pan_y: 0, zoom: 1 },
+  };
+
+  it("auto-detects PoE, Cat6, Fiber SM/MM, Console, Coax, USB, Power, Wi-Fi, and Wireless PtP", () => {
+    expect(detectCableTypeLocal(page, 1, "Gi1/0/1", 2, "eth_poe", stencilMap)).toBe("Poe");
+    expect(detectCableTypeLocal(page, 3, "lan1", 1, "Gi1/0/2", stencilMap)).toBe("Cat6");
+    expect(detectCableTypeLocal(page, 1, "SFP1", 4, "fiber1", stencilMap)).toBe("FiberSM");
+    expect(detectCableTypeLocal(page, 1, "SFP2", 5, "sfp1", stencilMap)).toBe("FiberMM");
+    expect(detectCableTypeLocal(page, 1, "CON", 8, "eth0", stencilMap)).toBe("Console");
+    expect(detectCableTypeLocal(page, 2, "bnc_out", 5, "bnc_in", stencilMap)).toBe("Coaxial");
+    expect(detectCableTypeLocal(page, 8, "usb_c", 5, "usb1", stencilMap)).toBe("Usb");
+    expect(detectCableTypeLocal(page, 9, "pwr_out1", 1, "pwr", stencilMap)).toBe("Power");
+    expect(detectCableTypeLocal(page, 6, "wifi", 8, "wifi", stencilMap)).toBe("WirelessWifi");
+    expect(detectCableTypeLocal(page, 6, "wifi", 7, "wifi", stencilMap)).toBe("WirelessPtP");
+  });
+
+  it("provides distinct visual styles and respects manual override vs Auto resolution", () => {
+    const wifi = cableVisualStyle("WirelessWifi");
+    const ptp = cableVisualStyle("WirelessPtP");
+    const sm = cableVisualStyle("FiberSM");
+    const mm = cableVisualStyle("FiberMM");
+    const poe = cableVisualStyle("Poe");
+    const pwr = cableVisualStyle("Power");
+
+    expect(wifi.isWireless).toBe(true);
+    expect(wifi.dashPattern.length).toBeGreaterThan(0);
+    expect(ptp.isWireless).toBe(true);
+    expect(ptp.dashPattern).not.toEqual(wifi.dashPattern);
+    expect(sm.color).not.toEqual(mm.color);
+    expect(poe.color).not.toEqual(pwr.color);
+    expect(cableTypeToLinkMedia("WirelessPtP")).toBe("Wireless");
+    expect(cableTypeToLinkMedia("FiberMM")).toBe("Fiber");
+
+    const autoConn: Connector = {
+      id: 99,
+      kind: "Orthogonal",
+      media: "Utp",
+      cable_type: "Auto",
+      show_cable_badge: true,
+      from: { shape_id: 1, port_id: "Gi1/0/1" },
+      to: { shape_id: 2, port_id: "eth_poe" },
+      label: "",
+      speed_label: "1G PoE",
+      vlan: "",
+      length_meters: null,
+      color: poe.color,
+      width: poe.strokeWidth,
+    };
+    expect(resolveEffectiveCableType(autoConn, page, stencilMap)).toBe("Poe");
+    expect(resolveEffectiveCableType({ ...autoConn, cable_type: "Cat6a" }, page, stencilMap)).toBe("Cat6a");
+    expect(formatConnectorLabel(autoConn, "Poe", "en")).toBe("PoE • 1G PoE");
+    expect(formatDisplayDigits(formatConnectorLabel({ ...autoConn, speed_label: "10G" }, "FiberSM", "fa"), true)).toBe(
+      "فیبر SM • ۱۰G"
+    );
   });
 });
