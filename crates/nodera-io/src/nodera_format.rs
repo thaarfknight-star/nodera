@@ -81,7 +81,7 @@ pub fn load_nodera(path: &Path) -> Result<Document, String> {
     doc_entry
         .read_to_string(&mut json)
         .map_err(|e| format!("read document.json: {e}"))?;
-    let doc =
+    let mut doc =
         serde_json::from_str::<Document>(&json).map_err(|e| format!("parse document: {e}"))?;
     if doc.schema_version == 0 || doc.schema_version > FORMAT_VERSION {
         return Err(format!(
