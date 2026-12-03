@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.7.0] — Office-Style File/Home Backstage, Print Studio & Version Sync
+### English
+- Added a full Office-style File & Home Backstage (`src/components/FileBackstage.tsx`) with Home, New/Templates, Open, Recent Files (search + pin), Save/Save As, Export, and Document Info.
+- Added Print Studio (`Ctrl+P`) with live vector SVG preview (`render_diagram_svg`), paper size, orientation, background mode, and clean `@media print` output.
+- Fixed stale `v1.4.0` version display by reading `APP_VERSION` directly from `package.json`.
+
+### فارسی
+- افزودن صفحه کامل فایل و خانه (Backstage) به سبک آفیس شامل خانه، قالب‌ها، فایل‌های اخیر (با جستجو و سنجاق)، ذخیره/ذخیره با نام، چاپ با پیش‌نمایش زنده و خروجی‌ها.
+- رفع نمایش نسخه قدیمی `v1.4.0` با خواندن خودکار نسخه از `package.json`.
+
 ## [1.6.1] — Fix Embedded Frontend Bundle in Release Build
 ### English
 - Enabled `custom-protocol` feature on `nodera-app` and `nodera-setup` in `scripts/build_release.ps1` so `nodera.exe` embeds the production `dist/` frontend instead of pointing to `localhost:1420`.

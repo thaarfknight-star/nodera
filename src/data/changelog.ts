@@ -20,6 +20,32 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.7.0",
+    date: "2026-12-03",
+    title: {
+      en: "Office-Style File/Home Backstage, Print Preview & Live Version Sync",
+      fa: "صفحه فایل و خانه به سبک آفیس، پیش‌نمایش چاپ و همگام‌سازی خودکار نسخه",
+    },
+    features: {
+      en: [
+        "Added a full Office/Visio-style File & Home Backstage page (Home, New & Templates, Open, Recent Files with Search & Pin, Save / Save As, Export, and Document Info).",
+        "Added an interactive Print Studio (Ctrl+P) with live vector SVG preview, paper size (A4/Letter/A3), orientation, background theme, Fit-to-Page, and clean print-only CSS.",
+      ],
+      fa: [
+        "افزودن صفحه کامل فایل و خانه (Backstage) به سبک Microsoft Office شامل خانه، سند جدید و قالب‌ها، باز کردن، فایل‌های اخیر با جستجو و سنجاق، ذخیره/ذخیره با نام، خروجی و اطلاعات سند.",
+        "افزودن استودیوی چاپ زنده (Ctrl+P) با پیش‌نمایش برداری، انتخاب اندازه کاغذ (A4/Letter/A3)، جهت صفحه، پس‌زمینه مناسب چاپ و خروجی PDF.",
+      ],
+    },
+    fixes: {
+      en: [
+        "Synced in-app version display directly from package.json so Settings -> About and What's New always show the exact release version (fixing stale v1.4.0 display).",
+      ],
+      fa: [
+        "همگام‌سازی خودکار نسخه نمایش‌داده‌شده داخل برنامه با package.json و رفع نمایش نسخه قدیمی v1.4.0 در بخش درباره برنامه.",
+      ],
+    },
+  },
+  {
     version: "1.6.1",
     date: "2026-12-03",
     title: {

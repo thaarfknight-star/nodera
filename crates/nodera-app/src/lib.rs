@@ -297,6 +297,27 @@ async fn export_vsdx_dialog(doc: Document) -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
+async fn render_diagram_svg(doc: Document, options: ExportOptions) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp = std::env::temp_dir().join(format!(
+            "nodera-print-preview-{}-{nanos}.svg",
+            std::process::id()
+        ));
+        export_svg(&tmp, &doc, &options)?;
+        let svg = std::fs::read_to_string(&tmp)
+            .map_err(|e| format!("Failed reading rendered SVG: {e}"))?;
+        let _ = std::fs::remove_file(&tmp);
+        Ok(svg)
+    })
+    .await
+    .map_err(|e| format!("task join error: {e}"))?
+}
+
+#[tauri::command]
 async fn export_diagram_dialog(
     doc: Document,
     format: String,
@@ -462,6 +483,7 @@ pub fn run() {
             import_vsdx_dialog,
             export_vsdx_dialog,
             export_diagram_dialog,
+            render_diagram_svg,
             validate_network,
             trace_path,
             ping,
