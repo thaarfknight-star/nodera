@@ -4,11 +4,13 @@ members = [
     "crates/nodera-core",
     "crates/nodera-render",
     "crates/nodera-io",
+    "crates/nodera-installer-core",
+    "crates/nodera-setup",
     "crates/nodera-app",
 ]
 
 [workspace.package]
-version = "1.5.0"
+version = "1.6.0"
 edition = "2021"
 authors = ["Taha Arefi"]
 license = "MIT OR Apache-2.0"

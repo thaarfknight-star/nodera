@@ -18,10 +18,7 @@ use nodera_io::{
     import_vsdx, load_nodera, save_nodera, BomRow, ExportOptions,
 };
 use serde::Serialize;
-use tauri::{Emitter, Manager};
-use tauri_plugin_updater::UpdaterExt;
-
-const UPDATER_PLACEHOLDER_PREFIX: &str = "REPLACE_WITH_TAURI_SIGNER_PUBKEY";
+mod custom_updater;
 
 #[derive(Default)]
 struct AppState {
@@ -117,16 +114,6 @@ fn extract_launch_nodera_arg() -> Option<String> {
                 .map(|e| e.eq_ignore_ascii_case("nodera"))
                 .unwrap_or(false)
     })
-}
-
-fn configured_updater_pubkey() -> Option<String> {
-    let raw: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).ok()?;
-    raw.get("plugins")?
-        .get("updater")?
-        .get("pubkey")?
-        .as_str()
-        .map(str::trim)
-        .map(ToOwned::to_owned)
 }
 
 #[tauri::command]
@@ -388,92 +375,56 @@ async fn export_bom_dialog(doc: Document, format: String) -> Result<Option<Strin
     .map_err(|e| format!("task join error: {e}"))?
 }
 
-/// Check for updates using `tauri-plugin-updater` (non-fatal if signing pubkey is unconfigured).
+/// Check for updates using our custom verified feed checker.
 #[tauri::command]
-async fn check_updates(app: tauri::AppHandle) -> UpdateInfo {
+async fn check_updates() -> UpdateInfo {
     let current = env!("CARGO_PKG_VERSION").to_string();
-    if let Some(state) = app.try_state::<AppState>() {
-        if let Ok(guard) = state.updater_warning.lock() {
-            if let Some(msg) = guard.as_ref() {
-                return UpdateInfo {
-                    current_version: current,
-                    update_available: false,
-                    available_version: None,
-                    notes: None,
-                    error: Some(msg.clone()),
-                };
-            }
-        }
-    }
-    let updater = match app.updater() {
-        Ok(u) => u,
-        Err(e) => {
-            return UpdateInfo {
-                current_version: current,
-                update_available: false,
-                available_version: None,
-                notes: None,
-                error: Some(e.to_string()),
-            };
-        }
-    };
-    match updater.check().await {
-        Ok(Some(update)) => UpdateInfo {
+    let cur_clone = current.clone();
+    match tauri::async_runtime::spawn_blocking(move || {
+        custom_updater::check_latest_update(&cur_clone)
+    })
+    .await
+    {
+        Ok(Ok(Some((ver, notes)))) => UpdateInfo {
             current_version: current,
             update_available: true,
-            available_version: Some(update.version.clone()),
-            notes: update.body.clone(),
+            available_version: Some(ver),
+            notes,
             error: None,
         },
-        Ok(None) => UpdateInfo {
+        Ok(Ok(None)) => UpdateInfo {
             current_version: current,
             update_available: false,
             available_version: None,
             notes: None,
             error: None,
+        },
+        Ok(Err(e)) => UpdateInfo {
+            current_version: current,
+            update_available: false,
+            available_version: None,
+            notes: None,
+            error: Some(e),
         },
         Err(e) => UpdateInfo {
             current_version: current,
             update_available: false,
             available_version: None,
             notes: None,
-            error: Some(e.to_string()),
+            error: Some(format!("update check task failed: {e}")),
         },
     }
 }
 
 #[tauri::command]
 async fn download_and_install_update(app: tauri::AppHandle) -> Result<bool, String> {
-    if let Some(state) = app.try_state::<AppState>() {
-        if let Ok(guard) = state.updater_warning.lock() {
-            if let Some(msg) = guard.as_ref() {
-                return Err(msg.clone());
-            }
-        }
-    }
-    let updater = app.updater().map_err(|e| e.to_string())?;
-    let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
-        return Ok(false);
-    };
-    let app_for_prog = app.clone();
-    let mut downloaded: u64 = 0;
-    update
-        .download_and_install(
-            move |chunk_len, content_len| {
-                downloaded = downloaded.saturating_add(chunk_len as u64);
-                let _ = app_for_prog.emit(
-                    "updater-progress",
-                    serde_json::json!({
-                        "downloaded": downloaded,
-                        "total": content_len,
-                    }),
-                );
-            },
-            || {},
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(true)
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        custom_updater::download_verify_and_launch_setup(&app_clone, &current)
+    })
+    .await
+    .map_err(|e| format!("update task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -491,29 +442,7 @@ pub fn run() {
 
     let result = tauri::Builder::default()
         .manage(app_state)
-        .setup(|app| {
-            let pubkey = configured_updater_pubkey().unwrap_or_default();
-            let pubkey_is_placeholder =
-                pubkey.is_empty() || pubkey.starts_with(UPDATER_PLACEHOLDER_PREFIX);
-            if pubkey_is_placeholder {
-                let msg = "Auto-updater is disabled: configure a real `plugins.updater.pubkey` generated with `npx tauri signer generate`.".to_string();
-                log_startup_message("WARN", &msg);
-                if let Some(state) = app.try_state::<AppState>() {
-                    if let Ok(mut guard) = state.updater_warning.lock() {
-                        *guard = Some(msg);
-                    }
-                }
-            } else if let Err(err) = app.handle().plugin(tauri_plugin_updater::Builder::new().build()) {
-                let msg = format!("Updater plugin failed to initialize (non-fatal): {err}");
-                log_startup_message("WARN", &msg);
-                if let Some(state) = app.try_state::<AppState>() {
-                    if let Ok(mut guard) = state.updater_warning.lock() {
-                        *guard = Some(msg);
-                    }
-                }
-            }
-            Ok(())
-        })
+        .setup(|_app| Ok(()))
         .invoke_handler(tauri::generate_handler![
             get_builtin_stencils,
             get_templates,
@@ -558,9 +487,8 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-
     #[test]
-    fn tauri_conf_json_is_valid_and_has_nsis_and_updater_fields() {
+    fn tauri_conf_json_is_valid_and_uses_custom_updater() {
         let raw: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json"))
             .expect("valid tauri.conf.json");
         assert_eq!(
@@ -568,28 +496,14 @@ mod tests {
             Some(env!("CARGO_PKG_VERSION")),
             "tauri.conf.json version must match Cargo.toml"
         );
-        let nsis = &raw["bundle"]["windows"]["nsis"];
-        assert!(nsis["headerImage"]
-            .as_str()
-            .unwrap_or("")
-            .ends_with("installer-header.bmp"));
-        assert!(nsis["sidebarImage"]
-            .as_str()
-            .unwrap_or("")
-            .ends_with("installer-sidebar.bmp"));
-        assert!(nsis["installerIcon"]
-            .as_str()
-            .unwrap_or("")
-            .ends_with("nodera.ico"));
-
-        let updater = &raw["plugins"]["updater"];
+        assert_eq!(raw["identifier"].as_str(), Some("com.nodera.app"));
         assert!(
-            updater["pubkey"].is_string(),
-            "updater.pubkey must be present"
+            raw["plugins"]["updater"].is_null(),
+            "stock tauri-plugin-updater must be removed in favor of custom_updater"
         );
-        let endpoints = updater["endpoints"]
-            .as_array()
-            .expect("updater endpoints array");
-        assert!(!endpoints.is_empty());
+        assert!(
+            raw["bundle"]["createUpdaterArtifacts"].is_null(),
+            "createUpdaterArtifacts must be removed"
+        );
     }
 }
