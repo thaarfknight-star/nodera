@@ -151,11 +151,12 @@ where
         }
     }
 
+    let app_exe_str = app_exe.to_string_lossy().into_owned();
     set_autostart(
         reg,
         &spec.app_name,
         if opts.autostart {
-            Some(&app_exe.to_string_lossy())
+            Some(app_exe_str.as_str())
         } else {
             None
         },
