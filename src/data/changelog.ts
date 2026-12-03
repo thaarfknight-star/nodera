@@ -20,6 +20,28 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.8.1",
+    date: "2026-12-03",
+    title: {
+      en: "Camera FOV Cone Rotation Fix",
+      fa: "اصلاح چرخش زاویه دید دوربین (FOV) همراه با چرخش دوربین",
+    },
+    features: {
+      en: [],
+      fa: [],
+    },
+    fixes: {
+      en: [
+        "Fixed camera Field-of-View (FOV) cone staying static when rotating a camera — the FOV cone now rotates in lockstep with the camera on the live canvas, print preview, and SVG/PNG/PDF exports.",
+        "Fixed Ctrl+P shortcut (in both English and Persian keyboard layouts) to open Nodera's built-in Print Studio page instead of the browser print dialog.",
+      ],
+      fa: [
+        "رفع ثابت ماندن مخروط زاویه دید دوربین (FOV) هنگام چرخاندن دوربین؛ اکنون زاویه دید دقیقاً همراه با چرخش دوربین روی بوم، پیش‌نمایش چاپ و خروجی‌های SVG/PNG/PDF می‌چرخد.",
+        "اصلاح کلید میانبر Ctrl+P (در هر دو چیدمان کیبورد فارسی و انگلیسی) برای باز کردن مستقیم صفحه Print Studio داخلی برنامه به‌جای پرینت خام صفحه.",
+      ],
+    },
+  },
+  {
     version: "1.8.0",
     date: "2026-12-03",
     title: {

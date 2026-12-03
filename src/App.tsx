@@ -807,16 +807,17 @@ export default function App() {
 
   useEffect(() => {
     const onPrintShortcut = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "p") {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.code === "KeyP" || e.key.toLowerCase() === "p")) {
         e.preventDefault();
+        e.stopPropagation();
         setOpenMenu(null);
         setShowSettingsPage(false);
         setFilePageTab("print");
         setShowFilePage(true);
       }
     };
-    window.addEventListener("keydown", onPrintShortcut);
-    return () => window.removeEventListener("keydown", onPrintShortcut);
+    window.addEventListener("keydown", onPrintShortcut, { capture: true });
+    return () => window.removeEventListener("keydown", onPrintShortcut, { capture: true });
   }, []);
 
   const handleSaveAs = useCallback(async (): Promise<boolean> => {
@@ -2905,7 +2906,7 @@ export default function App() {
                     const cy = lens.y;
                     const r = Math.max(24, Math.min(500, s.fov.range_meters * 12));
                     const half = ((s.fov.angle_deg * 0.5) * Math.PI) / 180;
-                    const hd = (s.fov.heading_deg * Math.PI) / 180;
+                    const hd = ((s.fov.heading_deg + (s.rotation_deg || 0)) * Math.PI) / 180;
                     const x0 = cx + Math.cos(hd - half) * r;
                     const y0 = cy + Math.sin(hd - half) * r;
                     const x1 = cx + Math.cos(hd + half) * r;
