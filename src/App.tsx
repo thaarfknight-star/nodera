@@ -3,6 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import logoImg from "./assets/nodera-logo.png";
+import pkg from "../package.json";
+import { FileBackstage, type BackstageTab } from "./components/FileBackstage";
 import { ConnectedPortVisual, getCameraLensOrigin, StencilRenderer } from "./components/StencilRenderer";
 import { ChangelogChangesView, WhatsNewModal } from "./components/WhatsNewModal";
 import { markVersionSeen, parseRemoteReleaseNotes, shouldShowWhatsNew } from "./data/changelog";
@@ -85,7 +87,7 @@ type MenuKey = "file" | "edit" | "export" | null;
 type ResizeHandle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
 type SettingsTab = "appearance" | "canvas" | "updates" | "about";
 
-const APP_VERSION = "1.4.0";
+const APP_VERSION: string = pkg.version;
 const RECENT_FILES_KEY = "nodera.recentFiles.v1";
 const SETTINGS_KEY = "nodera.settings.v1";
 
@@ -239,6 +241,8 @@ export default function App() {
 
   const [isMaximized, setIsMaximized] = useState(false);
   const [showSettingsPage, setShowSettingsPage] = useState(false);
+  const [showFilePage, setShowFilePage] = useState(false);
+  const [filePageTab, setFilePageTab] = useState<BackstageTab>("home");
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
   const [showExitModal, setShowExitModal] = useState(false);
   const [whatsNewState, setWhatsNewState] = useState<{ open: boolean; allowHistory: boolean }>(() => ({
@@ -788,6 +792,32 @@ export default function App() {
     },
     [confirmDiscardIfDirty, lang, replaceDocument]
   );
+
+  const handleRemoveRecent = useCallback((path: string) => {
+    setRecentFiles((prev) => {
+      const next = prev.filter((p) => p !== path);
+      try {
+        localStorage.setItem(RECENT_FILES_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    const onPrintShortcut = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "p") {
+        e.preventDefault();
+        setOpenMenu(null);
+        setShowSettingsPage(false);
+        setFilePageTab("print");
+        setShowFilePage(true);
+      }
+    };
+    window.addEventListener("keydown", onPrintShortcut);
+    return () => window.removeEventListener("keydown", onPrintShortcut);
+  }, []);
 
   const handleSaveAs = useCallback(async (): Promise<boolean> => {
     setOpenMenu(null);
@@ -1970,50 +2000,18 @@ export default function App() {
           </div>
 
           <nav className="menubar" onDoubleClick={(e) => e.stopPropagation()}>
-            {/* FILE */}
-            <div style={{ position: "relative" }}>
-              <button
-                className={`menu-trigger ${openMenu === "file" ? "open" : ""}`}
-                onClick={() => setOpenMenu(openMenu === "file" ? null : "file")}
-              >
-                {lang === "fa" ? "فایل" : "File"}
-              </button>
-              {openMenu === "file" && (
-                <div className="menu-dropdown">
-                  <button className="menu-item" onClick={handleNewDoc}>
-                    <span>{lang === "fa" ? "سند جدید" : "New"}</span>
-                    <span className="menu-shortcut">Ctrl+N</span>
-                  </button>
-                  <button className="menu-item" onClick={() => void handleOpenDoc()}>
-                    <span>{lang === "fa" ? "باز کردن .nodera..." : "Open .nodera..."}</span>
-                    <span className="menu-shortcut">Ctrl+O</span>
-                  </button>
-                  <button className="menu-item" onClick={() => void handleSave()}>
-                    <span>{lang === "fa" ? "ذخیره" : "Save"}</span>
-                    <span className="menu-shortcut">Ctrl+S</span>
-                  </button>
-                  <button className="menu-item" onClick={() => void handleSaveAs()}>
-                    <span>{lang === "fa" ? "ذخیره با نام..." : "Save As..."}</span>
-                  </button>
-                  <div className="menu-sep" />
-                  <button className="menu-item" onClick={() => void handleImportVsdx()}>
-                    <span>{lang === "fa" ? "ورود Visio (.vsdx)..." : "Import Visio (.vsdx)..."}</span>
-                  </button>
-                  {recentFiles.length > 0 && (
-                    <>
-                      <div className="menu-sep" />
-                      {recentFiles.slice(0, 4).map((rf) => (
-                        <button key={rf} className="menu-item" onClick={() => void handleOpenRecent(rf)}>
-                          <span style={{ overflow: "hidden", textOverflow: "ellipsis", maxWidth: 185 }}>
-                            {rf.split(/[\\/]/).pop()}
-                          </span>
-                        </button>
-                      ))}
-                    </>
-                  )}
-                </div>
-              )}
-            </div>
+            {/* FILE (Office-style Backstage) */}
+            <button
+              className={`menu-trigger file-backstage-trigger ${showFilePage ? "open" : ""}`}
+              onClick={() => {
+                setOpenMenu(null);
+                setShowSettingsPage(false);
+                setFilePageTab("home");
+                setShowFilePage((v) => !v);
+              }}
+            >
+              {lang === "fa" ? "فایل" : "File"}
+            </button>
 
             {/* EDIT */}
             <div style={{ position: "relative" }}>
@@ -2139,6 +2137,7 @@ export default function App() {
               className={`menu-trigger ${showSettingsPage ? "open" : ""}`}
               onClick={() => {
                 setOpenMenu(null);
+                setShowFilePage(false);
                 setShowSettingsPage((v) => !v);
               }}
             >
@@ -2163,11 +2162,15 @@ export default function App() {
         </div>
 
         <div className="doc-title-bar" data-tauri-drag-region style={{ flex: 1, textAlign: "center" }}>
-          {showSettingsPage
+          {showFilePage
             ? lang === "fa"
-              ? "تنظیمات Nodera"
-              : "Nodera Settings"
-            : `${doc.title}${isDirty ? " ●" : ""}`}
+              ? "فایل و خانه Nodera"
+              : "Nodera File"
+            : showSettingsPage
+              ? lang === "fa"
+                ? "تنظیمات Nodera"
+                : "Nodera Settings"
+              : `${doc.title}${isDirty ? " ●" : ""}`}
         </div>
 
         <div className="win-controls" onDoubleClick={(e) => e.stopPropagation()}>
@@ -2214,8 +2217,37 @@ export default function App() {
         </div>
       )}
 
-      {/* DEDICATED SETTINGS PAGE */}
-      {showSettingsPage ? (
+      {/* OFFICE-STYLE FILE / HOME BACKSTAGE */}
+      {showFilePage ? (
+        <FileBackstage
+          lang={lang}
+          appVersion={APP_VERSION}
+          themeMode={themeMode}
+          editorMode={editorMode}
+          doc={doc}
+          currentFilePath={currentFilePath}
+          isDirty={isDirty}
+          recentFiles={recentFiles}
+          templates={templates}
+          initialTab={filePageTab}
+          onClose={() => setShowFilePage(false)}
+          onNewDoc={handleNewDoc}
+          onOpenDoc={handleOpenDoc}
+          onOpenRecent={handleOpenRecent}
+          onRemoveRecent={handleRemoveRecent}
+          onSave={handleSave}
+          onSaveAs={handleSaveAs}
+          onImportVsdx={handleImportVsdx}
+          onExportVsdx={handleExportVsdx}
+          onExportDiagram={handleExportDiagram}
+          onOpenBom={handleOpenBom}
+          onLoadTemplate={handleLoadTemplate}
+          onOpenSettings={() => {
+            setShowFilePage(false);
+            setShowSettingsPage(true);
+          }}
+        />
+      ) : showSettingsPage ? (
         <div className="settings-page">
           <aside className="settings-nav">
             <button
