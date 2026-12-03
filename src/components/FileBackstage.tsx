@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { DocumentModel } from "../editor/types";
 import logoImg from "../assets/nodera-logo.png";
@@ -12,6 +12,12 @@ export interface BackstageTemplate {
   description_en?: string;
   description_fa?: string;
   category?: string;
+}
+
+interface PrinterInfo {
+  name: string;
+  is_default: boolean;
+  status: string;
 }
 
 interface FileBackstageProps {
@@ -61,6 +67,30 @@ function savePinned(list: string[]): void {
   }
 }
 
+/** Parse 1-based page range string like "1-3, 5" into sorted unique 0-based indices. */
+function parseCustomPageRange(input: string, totalPages: number): number[] {
+  if (totalPages <= 0) return [];
+  const out = new Set<number>();
+  for (const part of input.split(",")) {
+    const token = part.trim();
+    if (!token) continue;
+    if (token.includes("-")) {
+      const [aStr, bStr] = token.split("-");
+      const a = Math.max(1, Math.min(totalPages, parseInt(aStr.trim(), 10) || 1));
+      const b = Math.max(1, Math.min(totalPages, parseInt(bStr.trim(), 10) || totalPages));
+      const lo = Math.min(a, b);
+      const hi = Math.max(a, b);
+      for (let p = lo; p <= hi; p += 1) out.add(p - 1);
+    } else {
+      const n = parseInt(token, 10);
+      if (!Number.isNaN(n) && n >= 1 && n <= totalPages) {
+        out.add(n - 1);
+      }
+    }
+  }
+  return Array.from(out).sort((x, y) => x - y);
+}
+
 export const FileBackstage: React.FC<FileBackstageProps> = ({
   lang,
   appVersion,
@@ -92,13 +122,27 @@ export const FileBackstage: React.FC<FileBackstageProps> = ({
   const [pinned, setPinned] = useState<string[]>(() => loadPinned());
   const [savingNotice, setSavingNotice] = useState<string | null>(null);
 
-  // Print state
-  const [paperSize, setPaperSize] = useState<"A4" | "Letter" | "A3">("A4");
-  const [orientation, setOrientation] = useState<"landscape" | "portrait">("landscape");
-  const [printBg, setPrintBg] = useState<"light" | "dark" | "transparent">("light");
-  const [fitToPage, setFitToPage] = useState<boolean>(true);
-  const [showPrintHeader, setShowPrintHeader] = useState<boolean>(true);
-  const [previewSvg, setPreviewSvg] = useState<string>("");
+  // Full Office-style Print controls
+  const [printMarkup, setPrintMarkup] = useState<boolean>(false);
+  const [printers, setPrinters] = useState<PrinterInfo[]>([
+    { name: "Microsoft Print to PDF", is_default: true, status: "Ready" },
+  ]);
+  const [selectedPrinter, setSelectedPrinter] = useState<string>("Microsoft Print to PDF");
+  const [refreshingPrinters, setRefreshingPrinters] = useState<boolean>(false);
+  const [copies, setCopies] = useState<number>(1);
+  const [twoSided, setTwoSided] = useState<"default" | "one-sided" | "long-edge" | "short-edge">("default");
+  const [grayscale, setGrayscale] = useState<boolean>(false);
+  const [pageScope, setPageScope] = useState<"all" | "current" | "custom">("all");
+  const [customRange, setCustomRange] = useState<string>("1");
+  const [pageParity, setPageParity] = useState<"all" | "odd" | "even">("all");
+  const [orientationMode, setOrientationMode] = useState<"auto" | "portrait" | "landscape">("auto");
+  const [pagesPerSheet, setPagesPerSheet] = useState<1 | 2 | 4 | 6 | 9>(1);
+  const [scaleToPaper, setScaleToPaper] = useState<"none" | "fit" | "A4" | "Letter" | "A3" | "A5" | "Legal">("none");
+  const [printBg, setPrintBg] = useState<"light" | "dark">("light");
+
+  // Multi-page SVG preview state
+  const [renderedSvgs, setRenderedSvgs] = useState<string[]>([]);
+  const [previewSheetIdx, setPreviewSheetIdx] = useState<number>(0);
   const [previewLoading, setPreviewLoading] = useState<boolean>(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
 
@@ -118,19 +162,69 @@ export const FileBackstage: React.FC<FileBackstageProps> = ({
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  // Render crisp SVG preview whenever Print tab is active
+  const loadPrinters = useCallback(async () => {
+    setRefreshingPrinters(true);
+    try {
+      const list = await invoke<PrinterInfo[]>("list_system_printers");
+      if (list && list.length > 0) {
+        setPrinters(list);
+        const def = list.find((p) => p.is_default) ?? list[0];
+        setSelectedPrinter((prev) => (list.some((p) => p.name === prev) ? prev : def.name));
+      }
+    } catch {
+      // keep fallback Microsoft Print to PDF
+    } finally {
+      setRefreshingPrinters(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (tab === "print") {
+      void loadPrinters();
+    }
+  }, [tab, loadPrinters]);
+
+  const totalPages = Math.max(1, doc.pages.length);
+
+  // Compute selected 0-based page indices based on Pages + Parity dropdowns
+  const selectedPageIndices = useMemo(() => {
+    let base: number[];
+    if (pageScope === "current") {
+      base = [Math.max(0, Math.min(totalPages - 1, doc.active_page_index))];
+    } else if (pageScope === "custom") {
+      base = parseCustomPageRange(customRange, totalPages);
+    } else {
+      base = Array.from({ length: totalPages }, (_, i) => i);
+    }
+    if (pageParity === "odd") {
+      return base.filter((idx) => (idx + 1) % 2 === 1);
+    }
+    if (pageParity === "even") {
+      return base.filter((idx) => (idx + 1) % 2 === 0);
+    }
+    return base;
+  }, [pageScope, customRange, pageParity, totalPages, doc.active_page_index]);
+
+  // Render crisp SVG for every selected page whenever Print tab or selection changes
   useEffect(() => {
     if (tab !== "print") return;
+    if (selectedPageIndices.length === 0) {
+      setRenderedSvgs([]);
+      setPreviewSheetIdx(0);
+      return;
+    }
     let cancelled = false;
     setPreviewLoading(true);
     setPreviewError(null);
-    invoke<string>("render_diagram_svg", {
+    invoke<string[]>("render_pages_svg", {
       doc,
-      options: { background: printBg, watermark: false, padding: 36 },
+      pageIndices: selectedPageIndices,
+      options: { background: printBg, watermark: printMarkup, padding: 36 },
     })
-      .then((svg) => {
+      .then((svgs) => {
         if (!cancelled) {
-          setPreviewSvg(svg);
+          setRenderedSvgs(svgs);
+          setPreviewSheetIdx(0);
           setPreviewLoading(false);
         }
       })
@@ -143,7 +237,57 @@ export const FileBackstage: React.FC<FileBackstageProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [tab, doc, printBg]);
+  }, [tab, doc, selectedPageIndices, printBg, printMarkup]);
+
+  // Group rendered SVGs into N-up sheets (1, 2, 4, 6, 9 per sheet)
+  const sheets = useMemo(() => {
+    const out: { pageNum: number; svg: string; title: string }[][] = [];
+    for (let i = 0; i < renderedSvgs.length; i += pagesPerSheet) {
+      const chunk: { pageNum: number; svg: string; title: string }[] = [];
+      for (let j = i; j < Math.min(renderedSvgs.length, i + pagesPerSheet); j += 1) {
+        const pageIdx = selectedPageIndices[j] ?? j;
+        chunk.push({
+          pageNum: pageIdx + 1,
+          svg: renderedSvgs[j],
+          title: doc.pages[pageIdx]?.name ?? `${doc.title} #${pageIdx + 1}`,
+        });
+      }
+      out.push(chunk);
+    }
+    return out;
+  }, [renderedSvgs, pagesPerSheet, selectedPageIndices, doc.pages, doc.title]);
+
+  // Effective orientation (Auto detects from first SVG viewBox or width/height)
+  const effectiveOrientation = useMemo<"landscape" | "portrait">(() => {
+    if (orientationMode !== "auto") return orientationMode;
+    const firstSvg = renderedSvgs[0] ?? "";
+    const vb = firstSvg.match(/viewBox="[\d.-]+\s+[\d.-]+\s+([\d.]+)\s+([\d.]+)"/);
+    if (vb) {
+      const w = parseFloat(vb[1]);
+      const h = parseFloat(vb[2]);
+      if (w > 0 && h > 0) return w >= h ? "landscape" : "portrait";
+    }
+    return "landscape";
+  }, [orientationMode, renderedSvgs]);
+
+  const effectivePaper = useMemo<"A4" | "Letter" | "A3" | "A5" | "Legal">(() => {
+    if (scaleToPaper === "A4" || scaleToPaper === "Letter" || scaleToPaper === "A3" || scaleToPaper === "A5" || scaleToPaper === "Legal") {
+      return scaleToPaper;
+    }
+    return "A4";
+  }, [scaleToPaper]);
+
+  const sheetAspect = useMemo(() => {
+    const base =
+      effectivePaper === "Letter"
+        ? 8.5 / 11
+        : effectivePaper === "Legal"
+          ? 8.5 / 14
+          : 210 / 297;
+    return effectiveOrientation === "landscape" ? 1 / base : base;
+  }, [effectivePaper, effectiveOrientation]);
+
+  const nupCols = pagesPerSheet === 1 ? 1 : pagesPerSheet === 2 ? 2 : pagesPerSheet === 4 ? 2 : 3;
 
   const togglePin = (path: string) => {
     setPinned((prev) => {
@@ -183,31 +327,48 @@ export const FileBackstage: React.FC<FileBackstageProps> = ({
       styleEl.id = styleId;
       document.head.appendChild(styleEl);
     }
-    styleEl.textContent = `@page { size: ${paperSize} ${orientation}; margin: 10mm; }`;
+    styleEl.textContent = `@page { size: ${effectivePaper} ${effectiveOrientation}; margin: 10mm; }`;
     window.print();
   };
 
-  const sheetAspect = useMemo(() => {
-    const base = paperSize === "Letter" ? 8.5 / 11 : 210 / 297;
-    return orientation === "landscape" ? 1 / base : base;
-  }, [paperSize, orientation]);
-
   const fileName = currentFilePath ? currentFilePath.split(/[\\/]/).pop() ?? doc.title : doc.title;
+  const currentSheet = sheets[Math.min(previewSheetIdx, Math.max(0, sheets.length - 1))] ?? [];
+  const printedCopies = Math.max(1, Math.min(99, copies || 1));
 
   return (
     <div className="backstage-overlay" dir={isFa ? "rtl" : "ltr"}>
-      {/* Dedicated print-only sheet */}
-      <div className={`nodera-print-root ${fitToPage ? "fit" : "actual"}`} aria-hidden="true">
-        {showPrintHeader && (
-          <div className="nodera-print-header">
-            <span>{doc.title}</span>
-            <span>Nodera v{appVersion}</span>
-          </div>
+      {/* Dedicated print-only multi-sheet root */}
+      <div
+        className={`nodera-print-root ${scaleToPaper === "none" ? "actual" : "fit"} ${grayscale ? "grayscale" : ""}`}
+        aria-hidden="true"
+      >
+        {Array.from({ length: printedCopies }).map((_, copyIdx) =>
+          sheets.map((sheet, sIdx) => (
+            <div key={`${copyIdx}-${sIdx}`} className="nodera-print-sheet">
+              {printMarkup && (
+                <div className="nodera-print-header">
+                  <span>
+                    {doc.title} — {selectedPrinter}
+                    {twoSided !== "default" ? ` (${twoSided})` : ""}
+                  </span>
+                  <span>
+                    Nodera v{appVersion} · {sIdx + 1}/{sheets.length}
+                  </span>
+                </div>
+              )}
+              <div
+                className="nodera-print-grid"
+                style={{ gridTemplateColumns: `repeat(${nupCols}, minmax(0, 1fr))` }}
+              >
+                {sheet.map((cell) => (
+                  <div key={cell.pageNum} className="nodera-print-cell">
+                    <div className="nodera-print-svg" dangerouslySetInnerHTML={{ __html: cell.svg }} />
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))
         )}
-        <div
-          className="nodera-print-svg"
-          dangerouslySetInnerHTML={{ __html: previewSvg }}
-        />
       </div>
 
       {/* Office-style Backstage Rail */}
@@ -324,7 +485,9 @@ export const FileBackstage: React.FC<FileBackstageProps> = ({
                 >
                   <div className="bs-tpl-preview">◈</div>
                   <div className="bs-tpl-title">{isFa ? tpl.name_fa : tpl.name_en}</div>
-                  <div className="bs-tpl-desc">{(isFa ? tpl.description_fa : tpl.description_en) ?? tpl.category ?? (isFa ? 'قالب آماده Nodera' : 'Nodera template')}</div>
+                  <div className="bs-tpl-desc">
+                    {(isFa ? tpl.description_fa : tpl.description_en) ?? tpl.category ?? (isFa ? "قالب آماده Nodera" : "Nodera template")}
+                  </div>
                 </button>
               ))}
             </div>
@@ -424,7 +587,9 @@ export const FileBackstage: React.FC<FileBackstageProps> = ({
                 >
                   <div className="bs-tpl-preview">◈</div>
                   <div className="bs-tpl-title">{isFa ? tpl.name_fa : tpl.name_en}</div>
-                  <div className="bs-tpl-desc">{(isFa ? tpl.description_fa : tpl.description_en) ?? tpl.category ?? (isFa ? 'قالب آماده Nodera' : 'Nodera template')}</div>
+                  <div className="bs-tpl-desc">
+                    {(isFa ? tpl.description_fa : tpl.description_en) ?? tpl.category ?? (isFa ? "قالب آماده Nodera" : "Nodera template")}
+                  </div>
                 </button>
               ))}
             </div>
@@ -545,60 +710,194 @@ export const FileBackstage: React.FC<FileBackstageProps> = ({
           </div>
         )}
 
-        {/* PRINT TAB */}
+        {/* FULL OFFICE-STYLE PRINT STUDIO */}
         {tab === "print" && (
           <div className="backstage-pane backstage-print-layout">
             <div className="backstage-print-controls">
-              <div className="backstage-header" style={{ marginBottom: 16 }}>
-                <h1>{isFa ? "چاپ سند" : "Print"}</h1>
-                <p>{fileName}</p>
-              </div>
+              <h1 className="bs-print-title">{isFa ? "چاپ" : "Print"}</h1>
 
-              <div className="bs-print-actions">
-                <button className="btn active bs-print-primary" onClick={handleTriggerPrint} disabled={previewLoading}>
-                  🖨 {isFa ? "چاپ سند" : "Print"}
-                </button>
-                <button
-                  className="btn"
-                  onClick={() => void onExportDiagram("pdf", printBg === "dark" ? "dark" : "light")}
+              {/* 1. Print Markup */}
+              <label className="bs-check-row">
+                <input
+                  type="checkbox"
+                  checked={printMarkup}
+                  onChange={(e) => setPrintMarkup(e.target.checked)}
+                />
+                <span>{isFa ? "چاپ اطلاعات و نشانگرها (Print Markup)" : "Print Markup"}</span>
+              </label>
+
+              {/* 2. Primary Print Button */}
+              <button
+                className="bs-office-print-btn"
+                onClick={handleTriggerPrint}
+                disabled={previewLoading || selectedPageIndices.length === 0}
+              >
+                {isFa ? "چاپ" : "Print"}
+              </button>
+
+              {/* 3. Printer + Refresh printers */}
+              <div className="bs-print-field">
+                <label>{isFa ? "چاپگر (Printer)" : "Printer"}</label>
+                <select
+                  className="bs-select"
+                  value={selectedPrinter}
+                  onChange={(e) => setSelectedPrinter(e.target.value)}
                 >
-                  📄 {isFa ? "ذخیره به عنوان PDF" : "Save as PDF"}
-                </button>
-              </div>
-
-              <div className="bs-print-field">
-                <label>{isFa ? "اندازه کاغذ" : "Paper Size"}</label>
-                <div className="bs-seg-row">
-                  {(["A4", "Letter", "A3"] as const).map((sz) => (
-                    <button
-                      key={sz}
-                      className={`btn ${paperSize === sz ? "active" : ""}`}
-                      onClick={() => setPaperSize(sz)}
-                    >
-                      {sz}
-                    </button>
+                  {printers.map((p) => (
+                    <option key={p.name} value={p.name}>
+                      {p.name}
+                      {p.is_default ? (isFa ? " (پیش‌فرض)" : " (Default)") : ""}
+                    </option>
                   ))}
+                </select>
+                <div>
+                  <button
+                    className="bs-outline-btn"
+                    onClick={() => void loadPrinters()}
+                    disabled={refreshingPrinters}
+                  >
+                    {refreshingPrinters
+                      ? isFa
+                        ? "در حال جستجو..."
+                        : "Refreshing..."
+                      : isFa
+                        ? "تازه‌سازی چاپگرها"
+                        : "Refresh printers"}
+                  </button>
                 </div>
               </div>
 
+              {/* 4. Copies */}
+              <div className="bs-inline-field">
+                <label htmlFor="nodera-print-copies">{isFa ? "تعداد نسخه‌ها (Copies)" : "Copies"}</label>
+                <input
+                  id="nodera-print-copies"
+                  className="bs-copies-input"
+                  type="number"
+                  min={1}
+                  max={99}
+                  value={copies}
+                  onChange={(e) => setCopies(Math.max(1, Math.min(99, parseInt(e.target.value, 10) || 1)))}
+                />
+              </div>
+
+              {/* 5. Two-sided printing */}
               <div className="bs-print-field">
-                <label>{isFa ? "جهت صفحه" : "Orientation"}</label>
-                <div className="bs-seg-row">
-                  <button
-                    className={`btn ${orientation === "landscape" ? "active" : ""}`}
-                    onClick={() => setOrientation("landscape")}
-                  >
-                    {isFa ? "افقی (Landscape)" : "Landscape"}
-                  </button>
-                  <button
-                    className={`btn ${orientation === "portrait" ? "active" : ""}`}
-                    onClick={() => setOrientation("portrait")}
-                  >
-                    {isFa ? "عمودی (Portrait)" : "Portrait"}
-                  </button>
-                </div>
+                <label>{isFa ? "چاپ دورو (Two-sided printing)" : "Two-sided printing"}</label>
+                <select
+                  className="bs-select"
+                  value={twoSided}
+                  onChange={(e) => setTwoSided(e.target.value as typeof twoSided)}
+                >
+                  <option value="default">{isFa ? "پیش‌فرض چاپگر" : "Printer default"}</option>
+                  <option value="one-sided">{isFa ? "چاپ یک‌رو" : "Print one-sided"}</option>
+                  <option value="long-edge">{isFa ? "دورو (چرخش از لبه بلند)" : "Flip pages on long edge"}</option>
+                  <option value="short-edge">{isFa ? "دورو (چرخش از لبه کوتاه)" : "Flip pages on short edge"}</option>
+                </select>
               </div>
 
+              {/* 6. Grayscale */}
+              <label className="bs-check-row">
+                <input
+                  type="checkbox"
+                  checked={grayscale}
+                  onChange={(e) => setGrayscale(e.target.checked)}
+                />
+                <span>{isFa ? "چاپ سیاه و سفید (Grayscale)" : "Grayscale"}</span>
+              </label>
+
+              {/* 7. Save these pages as PDF... */}
+              <button
+                className="bs-pdf-full-btn"
+                onClick={() => void onExportDiagram("pdf", printBg)}
+              >
+                {isFa ? "ذخیره این صفحات به عنوان PDF..." : "Save these pages as PDF..."}
+              </button>
+
+              {/* 8. Pages (Scope + Range + Parity) */}
+              <div className="bs-print-field">
+                <label>{isFa ? "صفحات (Pages)" : "Pages"}</label>
+                <select
+                  className="bs-select"
+                  value={pageScope}
+                  onChange={(e) => setPageScope(e.target.value as typeof pageScope)}
+                >
+                  <option value="all">{isFa ? "همه صفحات" : "All pages"}</option>
+                  <option value="current">{isFa ? "فقط صفحه فعلی" : "Current page"}</option>
+                  <option value="custom">{isFa ? "بازه دلخواه (مثلاً 1-3, 5)" : "Custom range"}</option>
+                </select>
+
+                {pageScope === "custom" && (
+                  <input
+                    className="bs-select"
+                    type="text"
+                    value={customRange}
+                    onChange={(e) => setCustomRange(e.target.value)}
+                    placeholder={isFa ? "مثلاً 1-2, 4" : "e.g. 1-2, 4"}
+                    dir="ltr"
+                  />
+                )}
+
+                <select
+                  className="bs-select"
+                  value={pageParity}
+                  onChange={(e) => setPageParity(e.target.value as typeof pageParity)}
+                >
+                  <option value="all">{isFa ? "همه صفحات در بازه" : "All pages in the range"}</option>
+                  <option value="odd">{isFa ? "فقط صفحات فرد" : "Odd pages only"}</option>
+                  <option value="even">{isFa ? "فقط صفحات زوج" : "Even pages only"}</option>
+                </select>
+              </div>
+
+              {/* 9. Orientation */}
+              <div className="bs-print-field">
+                <label>{isFa ? "جهت صفحه (Orientation)" : "Orientation"}</label>
+                <select
+                  className="bs-select"
+                  value={orientationMode}
+                  onChange={(e) => setOrientationMode(e.target.value as typeof orientationMode)}
+                >
+                  <option value="auto">{isFa ? "جهت خودکار (Auto)" : "Auto orientation"}</option>
+                  <option value="portrait">{isFa ? "عمودی (Portrait)" : "Portrait"}</option>
+                  <option value="landscape">{isFa ? "افقی (Landscape)" : "Landscape"}</option>
+                </select>
+              </div>
+
+              {/* 10. Pages per sheet */}
+              <div className="bs-print-field">
+                <label>{isFa ? "صفحه در هر برگ (Pages per sheet)" : "Pages per sheet"}</label>
+                <select
+                  className="bs-select"
+                  value={pagesPerSheet}
+                  onChange={(e) => setPagesPerSheet(Number(e.target.value) as typeof pagesPerSheet)}
+                >
+                  <option value={1}>1</option>
+                  <option value={2}>2</option>
+                  <option value={4}>4</option>
+                  <option value={6}>6</option>
+                  <option value={9}>9</option>
+                </select>
+              </div>
+
+              {/* 11. Scale to paper size */}
+              <div className="bs-print-field">
+                <label>{isFa ? "مقیاس روی کاغذ (Scale to paper size)" : "Scale to paper size"}</label>
+                <select
+                  className="bs-select"
+                  value={scaleToPaper}
+                  onChange={(e) => setScaleToPaper(e.target.value as typeof scaleToPaper)}
+                >
+                  <option value="none">{isFa ? "بدون تغییر مقیاس (No Scaling)" : "No Scaling"}</option>
+                  <option value="fit">{isFa ? "تناسب با صفحه (Fit to Page)" : "Fit to Page"}</option>
+                  <option value="A4">A4 (210 × 297 mm)</option>
+                  <option value="Letter">Letter (8.5 × 11 in)</option>
+                  <option value="A3">A3 (297 × 420 mm)</option>
+                  <option value="A5">A5 (148 × 210 mm)</option>
+                  <option value="Legal">Legal (8.5 × 14 in)</option>
+                </select>
+              </div>
+
+              {/* Background quick toggle */}
               <div className="bs-print-field">
                 <label>{isFa ? "پس‌زمینه چاپ" : "Background"}</label>
                 <div className="bs-seg-row">
@@ -606,7 +905,7 @@ export const FileBackstage: React.FC<FileBackstageProps> = ({
                     className={`btn ${printBg === "light" ? "active" : ""}`}
                     onClick={() => setPrintBg("light")}
                   >
-                    {isFa ? "سفید (چاپ)" : "White"}
+                    {isFa ? "سفید (مناسب چاپ)" : "Print White"}
                   </button>
                   <button
                     className={`btn ${printBg === "dark" ? "active" : ""}`}
@@ -614,39 +913,29 @@ export const FileBackstage: React.FC<FileBackstageProps> = ({
                   >
                     {isFa ? "تیره" : "Dark"}
                   </button>
-                  <button
-                    className={`btn ${printBg === "transparent" ? "active" : ""}`}
-                    onClick={() => setPrintBg("transparent")}
-                  >
-                    {isFa ? "شفاف" : "Transparent"}
-                  </button>
                 </div>
               </div>
 
-              <label className="bs-check-row">
-                <input type="checkbox" checked={fitToPage} onChange={(e) => setFitToPage(e.target.checked)} />
-                <span>{isFa ? "تناسب خودکار با صفحه (Fit to Page)" : "Fit diagram to page"}</span>
-              </label>
-
-              <label className="bs-check-row">
-                <input
-                  type="checkbox"
-                  checked={showPrintHeader}
-                  onChange={(e) => setShowPrintHeader(e.target.checked)}
-                />
-                <span>{isFa ? "نمایش عنوان سند در بالای صفحه" : "Show document title header"}</span>
-              </label>
+              {/* 12. Live Page Count Summary */}
+              <div className="bs-print-summary">
+                {isFa
+                  ? `${selectedPageIndices.length} از ${totalPages} صفحه چاپ می‌شود (${sheets.length} برگ × ${printedCopies} نسخه)`
+                  : `${selectedPageIndices.length} of ${totalPages} pages will print (${sheets.length} sheet${sheets.length === 1 ? "" : "s"} × ${printedCopies})`}
+              </div>
             </div>
 
+            {/* Live Multi-Sheet Preview Stage */}
             <div className="backstage-print-preview-stage">
               <div
-                className={`backstage-print-sheet ${printBg === "dark" ? "dark-sheet" : "light-sheet"}`}
+                className={`backstage-print-sheet ${printBg === "dark" ? "dark-sheet" : "light-sheet"} ${grayscale ? "grayscale" : ""}`}
                 style={{ aspectRatio: String(sheetAspect) }}
               >
-                {showPrintHeader && (
+                {printMarkup && (
                   <div className="bs-sheet-header">
                     <span>{doc.title}</span>
-                    <span>Nodera v{appVersion}</span>
+                    <span>
+                      Nodera v{appVersion} · {previewSheetIdx + 1}/{Math.max(1, sheets.length)}
+                    </span>
                   </div>
                 )}
                 <div className="bs-sheet-body">
@@ -654,13 +943,53 @@ export const FileBackstage: React.FC<FileBackstageProps> = ({
                     <div className="bs-sheet-status">{isFa ? "در حال آماده‌سازی پیش‌نمایش..." : "Rendering print preview..."}</div>
                   ) : previewError ? (
                     <div className="bs-sheet-status">{previewError}</div>
+                  ) : currentSheet.length === 0 ? (
+                    <div className="bs-sheet-status">{isFa ? "صفحه‌ای در این بازه انتخاب نشده است." : "No pages selected in this range."}</div>
                   ) : (
-                    <div className="bs-sheet-svg" dangerouslySetInnerHTML={{ __html: previewSvg }} />
+                    <div
+                      className="bs-sheet-grid"
+                      style={{ gridTemplateColumns: `repeat(${nupCols}, minmax(0, 1fr))` }}
+                    >
+                      {currentSheet.map((cell) => (
+                        <div key={cell.pageNum} className="bs-sheet-cell">
+                          <div className="bs-sheet-svg" dangerouslySetInnerHTML={{ __html: cell.svg }} />
+                          {pagesPerSheet > 1 && (
+                            <div className="bs-cell-num">{cell.pageNum}</div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
                   )}
                 </div>
               </div>
-              <div className="bs-preview-caption">
-                {paperSize} · {orientation === "landscape" ? (isFa ? "افقی" : "Landscape") : isFa ? "عمودی" : "Portrait"}
+
+              <div className="bs-preview-footer">
+                {sheets.length > 1 && (
+                  <div className="bs-sheet-pager">
+                    <button
+                      className="btn"
+                      disabled={previewSheetIdx <= 0}
+                      onClick={() => setPreviewSheetIdx((i) => Math.max(0, i - 1))}
+                    >
+                      {isFa ? "قبلی" : "Prev"}
+                    </button>
+                    <span>
+                      {previewSheetIdx + 1} / {sheets.length}
+                    </span>
+                    <button
+                      className="btn"
+                      disabled={previewSheetIdx >= sheets.length - 1}
+                      onClick={() => setPreviewSheetIdx((i) => Math.min(sheets.length - 1, i + 1))}
+                    >
+                      {isFa ? "بعدی" : "Next"}
+                    </button>
+                  </div>
+                )}
+                <div className="bs-preview-caption">
+                  {selectedPrinter} · {effectivePaper} ·{" "}
+                  {effectiveOrientation === "landscape" ? (isFa ? "افقی" : "Landscape") : isFa ? "عمودی" : "Portrait"}
+                  {grayscale ? (isFa ? " · سیاه و سفید" : " · Grayscale") : ""}
+                </div>
               </div>
             </div>
           </div>

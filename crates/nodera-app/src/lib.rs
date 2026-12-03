@@ -296,6 +296,106 @@ async fn export_vsdx_dialog(doc: Document) -> Result<Option<String>, String> {
     .map_err(|e| format!("task join error: {e}"))?
 }
 
+#[derive(Debug, Clone, Serialize)]
+struct PrinterInfo {
+    name: String,
+    is_default: bool,
+    status: String,
+}
+
+#[tauri::command]
+async fn list_system_printers() -> Result<Vec<PrinterInfo>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let script = "Get-CimInstance -ClassName Win32_Printer | Select-Object Name, Default, PrinterStatus | ConvertTo-Json -Compress";
+            if let Ok(output) = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-NonInteractive", "-Command", script])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+            {
+                if output.status.success() {
+                    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                    if !text.is_empty() {
+                        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) {
+                            let arr: Vec<&serde_json::Value> = match &val {
+                                serde_json::Value::Array(items) => items.iter().collect(),
+                                obj @ serde_json::Value::Object(_) => vec![obj],
+                                _ => Vec::new(),
+                            };
+                            let mut printers: Vec<PrinterInfo> = arr
+                                .into_iter()
+                                .filter_map(|item| {
+                                    let name = item.get("Name")?.as_str()?.trim().to_string();
+                                    if name.is_empty() {
+                                        return None;
+                                    }
+                                    let is_default = item
+                                        .get("Default")
+                                        .and_then(|v| v.as_bool())
+                                        .unwrap_or(false);
+                                    Some(PrinterInfo {
+                                        name,
+                                        is_default,
+                                        status: "Ready".to_string(),
+                                    })
+                                })
+                                .collect();
+                            if !printers.is_empty() {
+                                printers.sort_by(|a, b| b.is_default.cmp(&a.is_default).then(a.name.cmp(&b.name)));
+                                return Ok(printers);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(vec![PrinterInfo {
+            name: "Microsoft Print to PDF".to_string(),
+            is_default: true,
+            status: "Ready".to_string(),
+        }])
+    })
+    .await
+    .map_err(|e| format!("task join error: {e}"))?
+}
+
+#[tauri::command]
+async fn render_pages_svg(
+    doc: Document,
+    page_indices: Vec<usize>,
+    options: ExportOptions,
+) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut out = Vec::with_capacity(page_indices.len());
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        for (i, &idx) in page_indices.iter().enumerate() {
+            if idx >= doc.pages.len() {
+                continue;
+            }
+            let mut page_doc = doc.clone();
+            page_doc.active_page_index = idx;
+            let tmp = std::env::temp_dir().join(format!(
+                "nodera-print-page-{}-{nanos}-{i}.svg",
+                std::process::id()
+            ));
+            export_svg(&tmp, &page_doc, &options)?;
+            let svg = std::fs::read_to_string(&tmp)
+                .map_err(|e| format!("Failed reading rendered SVG page {idx}: {e}"))?;
+            let _ = std::fs::remove_file(&tmp);
+            out.push(svg);
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(|e| format!("task join error: {e}"))?
+}
+
 #[tauri::command]
 async fn render_diagram_svg(doc: Document, options: ExportOptions) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -484,6 +584,8 @@ pub fn run() {
             export_vsdx_dialog,
             export_diagram_dialog,
             render_diagram_svg,
+            render_pages_svg,
+            list_system_printers,
             validate_network,
             trace_path,
             ping,

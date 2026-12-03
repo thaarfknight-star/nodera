@@ -20,6 +20,28 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.8.0",
+    date: "2026-12-03",
+    title: {
+      en: "Complete Office Print Studio (Printers, N-Up Sheets, Grayscale & Ranges)",
+      fa: "استودیوی کامل چاپ آفیس (انتخاب چاپگر، چند صفحه در برگ، سیاه‌وسفید و بازه صفحات)",
+    },
+    features: {
+      en: [
+        "Added real Windows printer detection (list_system_printers) with Refresh printers button, Copies, Two-sided printing, Print Markup, and Grayscale mode.",
+        "Added Pages range selector (All / Current / Custom range like 1-3, 5 + Odd/Even filter), Auto/Portrait/Landscape Orientation, Pages per sheet (1/2/4/6/9 N-Up preview), Scale to paper size (No Scaling, Fit, A4, Letter, A3, A5, Legal), and Save these pages as PDF.",
+      ],
+      fa: [
+        "افزودن تشخیص خودکار چاپگرهای نصب‌شده ویندوز همراه با دکمه تازه‌سازی چاپگرها، تعداد نسخه‌ها، چاپ دورو، چاپ اطلاعات/نشانگرها (Print Markup) و حالت سیاه و سفید (Grayscale).",
+        "افزودن انتخاب بازه صفحات (همه، صفحه فعلی، بازه دلخواه و فرد/زوج)، جهت خودکار/عمودی/افقی، چند صفحه در هر برگ (۱ تا ۹ صفحه با پیش‌نمایش زنده)، مقیاس کاغذ (A4، Letter، A3، A5، Legal) و ذخیره مستقیم صفحات به PDF.",
+      ],
+    },
+    fixes: {
+      en: [],
+      fa: [],
+    },
+  },
+  {
     version: "1.7.0",
     date: "2026-12-03",
     title: {
