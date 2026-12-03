@@ -487,9 +487,8 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-
     #[test]
-    fn tauri_conf_json_is_valid_and_has_nsis_and_updater_fields() {
+    fn tauri_conf_json_is_valid_and_uses_custom_updater() {
         let raw: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json"))
             .expect("valid tauri.conf.json");
         assert_eq!(
@@ -497,28 +496,14 @@ mod tests {
             Some(env!("CARGO_PKG_VERSION")),
             "tauri.conf.json version must match Cargo.toml"
         );
-        let nsis = &raw["bundle"]["windows"]["nsis"];
-        assert!(nsis["headerImage"]
-            .as_str()
-            .unwrap_or("")
-            .ends_with("installer-header.bmp"));
-        assert!(nsis["sidebarImage"]
-            .as_str()
-            .unwrap_or("")
-            .ends_with("installer-sidebar.bmp"));
-        assert!(nsis["installerIcon"]
-            .as_str()
-            .unwrap_or("")
-            .ends_with("nodera.ico"));
-
-        let updater = &raw["plugins"]["updater"];
+        assert_eq!(raw["identifier"].as_str(), Some("com.nodera.app"));
         assert!(
-            updater["pubkey"].is_string(),
-            "updater.pubkey must be present"
+            raw["plugins"]["updater"].is_null(),
+            "stock tauri-plugin-updater must be removed in favor of custom_updater"
         );
-        let endpoints = updater["endpoints"]
-            .as_array()
-            .expect("updater endpoints array");
-        assert!(!endpoints.is_empty());
+        assert!(
+            raw["bundle"]["createUpdaterArtifacts"].is_null(),
+            "createUpdaterArtifacts must be removed"
+        );
     }
 }
