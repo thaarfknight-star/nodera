@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.8.1] — Camera FOV Cone Rotation Fix
+### English
+- Fixed camera Field-of-View (FOV) cone orientation so rotating a camera smoothly rotates its FOV cone on both the live canvas and SVG/PNG/PDF exports & print previews.
+- Fixed `Ctrl+P` (in both English and Persian keyboard layouts via `e.code === "KeyP"` + capture phase) to open Nodera's Print Studio page instead of triggering the raw WebView print dialog.
+
+### فارسی
+- رفع ثابت ماندن زاویه دید دوربین (FOV) هنگام چرخاندن دوربین روی بوم، پیش‌نمایش چاپ و خروجی‌های SVG/PNG/PDF.
+
 ## [1.8.0] — Complete Office Print Studio
 ### English
 - Added full Print Studio controls matching Office/Windows print workflows: Print Markup, real Windows printer discovery (`list_system_printers`) + Refresh printers, Copies, Two-sided printing, Grayscale, Save these pages as PDF, Pages scope & Odd/Even filter, Auto/Portrait/Landscape Orientation, Pages per sheet (1/2/4/6/9 N-up), Scale to paper size (No Scaling, Fit, A4/Letter/A3/A5/Legal), and live multi-sheet preview (`render_pages_svg`).

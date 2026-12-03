@@ -212,7 +212,7 @@ pub fn export_svg(path: &Path, doc: &Document, opts: &ExportOptions) -> Result<(
                 let cy = ly - oy;
                 let r = (fov.range_meters * 12.0).clamp(24.0, 500.0);
                 let half = (fov.angle_deg * 0.5).to_radians();
-                let hd = fov.heading_deg.to_radians();
+                let hd = (fov.heading_deg + s.rotation_deg).to_radians();
                 let a0 = hd - half;
                 let a1 = hd + half;
                 let x0 = cx + a0.cos() * r;
