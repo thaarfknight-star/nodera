@@ -1,7 +1,9 @@
 name: CI & Release
 
-# Matches Nexora's CI & Release pipeline: CI on every push/PR,
-# automatic versioned tag + Windows NSIS build + GitHub Release + rolling update-feed on main.
+# Unified Custom Setup + Updater CI & Release pipeline for Nodera:
+# 1. CI on every PR/push (manifest sync, frontend tests/build, rustfmt, clippy -D warnings, cargo test across all 6 crates)
+# 2. Tag + Windows release build (nodera.exe -> nodera-pack -> nodera-setup.exe with embedded sealed payload -> minisign + SHA-256)
+# 3. Publish GitHub Release + rolling update-feed/latest.json with signature & sha256
 on:
   push:
     branches:
@@ -40,6 +42,8 @@ jobs:
         with:
           components: rustfmt, clippy
 
+      - uses: swatinem/rust-cache@v2
+
       - name: Check formatting
         run: cargo fmt --all -- --check
 
@@ -73,7 +77,7 @@ jobs:
             if [ "$(git rev-parse "${TAG}^{commit}" 2>/dev/null)" = "$(git rev-parse HEAD)" ]; then
               echo "should_release=true" >> "$GITHUB_OUTPUT"
             else
-              echo "Tag $TAG already published on an earlier commit; skipping release for non-versioned commit."
+              echo "Tag $TAG already published on an earlier commit; skipping release."
               echo "should_release=false" >> "$GITHUB_OUTPUT"
             fi
           else
@@ -91,7 +95,7 @@ jobs:
     permissions:
       contents: write
     outputs:
-      signed: ${{ steps.signing.outputs.signed }}
+      signed: ${{ steps.build.outputs.signed }}
 
     steps:
       - uses: actions/checkout@v4
@@ -107,33 +111,26 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - name: Detect updater signing key
-        id: signing
+      - uses: swatinem/rust-cache@v2
+
+      - name: Build app, pack sealed payload, build custom setup & sign
+        id: build
         shell: pwsh
         env:
-          SIGN_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
-          if ([string]::IsNullOrWhiteSpace($env:SIGN_KEY)) {
+          ./scripts/build_release.ps1
+          if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
             echo "signed=false" >> $env:GITHUB_OUTPUT
-            echo "args=--config tauri.unsigned.json" >> $env:GITHUB_OUTPUT
-            '{"bundle":{"createUpdaterArtifacts":false}}' | Out-File -Encoding ascii crates/nodera-app/tauri.unsigned.json
           } else {
             echo "signed=true" >> $env:GITHUB_OUTPUT
-            echo "args=" >> $env:GITHUB_OUTPUT
           }
 
-      - uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
         with:
-          projectPath: crates/nodera-app
-          args: ${{ steps.signing.outputs.args }}
-          tagName: ${{ needs.prepare-tag.outputs.tag }}
-          releaseName: "Nodera v__VERSION__"
-          releaseDraft: true
-          prerelease: false
+          name: nodera-windows-release
+          path: dist-release/*
 
   publish:
     if: github.event_name != 'pull_request' && needs.prepare-tag.outputs.should_release == 'true'
@@ -145,7 +142,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Publish release & update feed
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: nodera-windows-release
+          path: dist-release
+
+      - name: Publish GitHub Release & update-feed
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.prepare-tag.outputs.tag }}

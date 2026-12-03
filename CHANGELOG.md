@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.6.0] - 2026-12-03
+### Added
+- **Unified Custom Setup + Updater (`nodera-installer-core` + `nodera-setup`):** Replaces NSIS and `tauri-plugin-updater` with a single custom Tauri v2 setup/updater matching Nodera's exact UI, sealed zstd block payload with SHA-256 verification & rollback, Ed25519+SHA-256 verified updates, silent CLI, and NSIS migration.
+
 ## [1.5.0] - 2026-12-02
 ### Added
 - **Zoom Controls:** Floating Zoom In/Out HUD (`25%–400%` presets), Fit to View, cursor-centered smooth wheel/pinch zoom, and keyboard shortcuts (`Ctrl+±/0`, `Shift+1/2`) with Persian display digits.

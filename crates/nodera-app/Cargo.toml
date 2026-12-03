@@ -19,9 +19,9 @@ tauri-build = { version = "2", features = [] }
 nodera-core = { path = "../nodera-core" }
 nodera-render = { path = "../nodera-render" }
 nodera-io = { path = "../nodera-io" }
+nodera-installer-core = { path = "../nodera-installer-core" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 rfd = { workspace = true }
-# Tauri v2 without common-controls-v6 (same safe CI config as Nexora)
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "json"] }
 tauri = { version = "2", default-features = false, features = ["wry", "compression", "dynamic-acl", "x11", "dbus", "image-png"] }
-tauri-plugin-updater = "2"

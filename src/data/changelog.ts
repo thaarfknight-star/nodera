@@ -20,6 +20,36 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.6.0",
+    date: "2026-12-03",
+    title: {
+      en: "Custom Unified Nodera Setup & Verified Auto-Updater",
+      fa: "نصب‌کننده و آپدیتر یکپارچه و اختصاصی Nodera",
+    },
+    features: {
+      en: [
+        "Replaced NSIS and tauri-plugin-updater with one unified custom Nodera Setup & Updater window matching Nodera's exact dark glass UI, logo, and EN/FA RTL support.",
+        "Sealed zstd block payload with per-file SHA-256 and whole-payload seal verification, atomic replacement, and automatic rollback.",
+        "Custom updater verifies both Ed25519 minisign signature and SHA-256 before launching the unified setup in --update mode.",
+        "Full per-user HKCU installation, IShellLink shortcuts, .nodera file association, silent CLI flags (/S, --update, --uninstall), and automatic NSIS migration.",
+      ],
+      fa: [
+        "جایگزینی کامل NSIS و tauri-plugin-updater با نصب‌کننده و آپدیتر اختصاصی یکپارچه هم‌ظاهر با خود Nodera (پوسته تیره شیشه‌ای، لوگوی متحرک و پشتیبانی کامل فارسی/انگلیسی).",
+        "پکیج فشرده zstd مُهرشده با بررسی SHA-256 کل بسته و تک‌تک فایل‌ها، جایگزینی اتمیک و بازگشت خودکار (Rollback) در صورت خطا.",
+        "آپدیتر اختصاصی با بررسی هم‌زمان امضای Ed25519 و SHA-256 پیش از اجرا در حالت --update.",
+        "نصب بدون نیاز به ادمین، میانبرهای IShellLink، ثبت پسوند .nodera، پشتیبانی کامل CLI و مهاجرت خودکار از نسخه NSIS.",
+      ],
+    },
+    fixes: {
+      en: [
+        "Refreshes Windows Explorer shell icon cache automatically on install/update/uninstall via SHChangeNotify.",
+      ],
+      fa: [
+        "به‌روزرسانی خودکار کش آیکون‌های دسکتاپ ویندوز هنگام نصب و آپدیت از طریق SHChangeNotify.",
+      ],
+    },
+  },
+  {
     version: "1.5.0",
     date: "2026-12-02",
     title: {
