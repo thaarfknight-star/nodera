@@ -7,7 +7,7 @@ Write-Host "=== Building Nodera v$version (Unified Custom Setup + Updater) ==="
 npm run build
 
 # 2. Build nodera.exe & nodera-pack.exe in release profile
-cargo build --release -p nodera-app --bin nodera
+cargo build --release -p nodera-app --bin nodera --features custom-protocol
 cargo build --release -p nodera-installer-core --bin nodera-pack
 
 $appExe = "target\release\nodera.exe"
@@ -19,7 +19,7 @@ $payloadPath = "target\release\nodera-payload.bin"
 
 # 4. Build nodera-setup.exe embedding the sealed payload
 $env:NODERA_PAYLOAD_PATH = (Resolve-Path $payloadPath).Path
-cargo build --release -p nodera-setup --bin nodera-setup
+cargo build --release -p nodera-setup --bin nodera-setup --features custom-protocol
 
 # 5. Stage release output
 New-Item -ItemType Directory -Force -Path "dist-release" | Out-Null

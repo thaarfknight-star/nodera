@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.1] — Fix Embedded Frontend Bundle in Release Build
+### English
+- Enabled `custom-protocol` feature on `nodera-app` and `nodera-setup` in `scripts/build_release.ps1` so `nodera.exe` embeds the production `dist/` frontend instead of pointing to `localhost:1420`.
+
+### فارسی
+- فعال‌سازی ویژگی `custom-protocol` هنگام بیلد ریلیز در `scripts/build_release.ps1` تا فایل‌های رابط کاربری داخل `nodera.exe` جاسازی شوند و برنامه به `localhost:1420` متصل نشود.
+
 ## [1.6.0] - 2026-12-03
 ### Added
 - **Unified Custom Setup + Updater (`nodera-installer-core` + `nodera-setup`):** Replaces NSIS and `tauri-plugin-updater` with a single custom Tauri v2 setup/updater matching Nodera's exact UI, sealed zstd block payload with SHA-256 verification & rollback, Ed25519+SHA-256 verified updates, silent CLI, and NSIS migration.
