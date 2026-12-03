@@ -18,7 +18,6 @@ use nodera_io::{
     import_vsdx, load_nodera, save_nodera, BomRow, ExportOptions,
 };
 use serde::Serialize;
-use tauri::Manager;
 mod custom_updater;
 
 #[derive(Default)]
