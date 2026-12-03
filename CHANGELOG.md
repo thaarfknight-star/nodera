@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.8.0] — Complete Office Print Studio
+### English
+- Added full Print Studio controls matching Office/Windows print workflows: Print Markup, real Windows printer discovery (`list_system_printers`) + Refresh printers, Copies, Two-sided printing, Grayscale, Save these pages as PDF, Pages scope & Odd/Even filter, Auto/Portrait/Landscape Orientation, Pages per sheet (1/2/4/6/9 N-up), Scale to paper size (No Scaling, Fit, A4/Letter/A3/A5/Legal), and live multi-sheet preview (`render_pages_svg`).
+
+### فارسی
+- تکمیل تنظیمات استودیوی چاپ شامل انتخاب چاپگرهای سیستم و تازه‌سازی، تعداد نسخه‌ها، چاپ دورو، سیاه‌وسفید، Print Markup، بازه صفحات و فرد/زوج، جهت خودکار، چند صفحه در هر برگ (۱ تا ۹)، مقیاس کاغذ و پیش‌نمایش زنده چندصفحه‌ای.
+
 ## [1.7.0] — Office-Style File/Home Backstage, Print Studio & Version Sync
 ### English
 - Added a full Office-style File & Home Backstage (`src/components/FileBackstage.tsx`) with Home, New/Templates, Open, Recent Files (search + pin), Save/Save As, Export, and Document Info.
