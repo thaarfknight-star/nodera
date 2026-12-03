@@ -20,6 +20,26 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.6.1",
+    date: "2026-12-03",
+    title: {
+      en: "Release Frontend Bundle Fix",
+      fa: "رفع خطای جاسازی رابط کاربری در نسخه ریلیز",
+    },
+    features: {
+      en: [],
+      fa: [],
+    },
+    fixes: {
+      en: [
+        "Enabled custom-protocol in release builds so Nodera embeds the production dist/ frontend instead of connecting to localhost:1420.",
+      ],
+      fa: [
+        "فعال‌سازی custom-protocol در بیلد ریلیز تا رابط کاربری داخل فایل اجرایی جاسازی شود و خطای اتصال به localhost برطرف گردد.",
+      ],
+    },
+  },
+  {
     version: "1.6.0",
     date: "2026-12-03",
     title: {
