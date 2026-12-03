@@ -20,6 +20,26 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.8.2",
+    date: "2026-12-03",
+    title: {
+      en: "New Minimalist Network-N Brand Icon",
+      fa: "لوگوی جدید، مینیمال و مدرن Nodera",
+    },
+    features: {
+      en: [
+        "Updated Nodera's desktop, taskbar, titlebar, File Backstage, and unified Setup icon pack with the new ultra-minimalist continuous Network-N brand emblem.",
+      ],
+      fa: [
+        "جایگزینی کامل پک لوگوی Nodera (آیکون دسکتاپ، تسک‌بار، نوار بالا، صفحه فایل و نصاب اختصاصی) با لوگوی جدید و فوق‌مینیمال ترکیبی از حرف N و مسیر شبکه.",
+      ],
+    },
+    fixes: {
+      en: [],
+      fa: [],
+    },
+  },
+  {
     version: "1.8.1",
     date: "2026-12-03",
     title: {

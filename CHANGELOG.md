@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.8.2] — New Minimalist Network-N Brand Icon
+### English
+- Replaced Nodera's icon pack (`.ico`, `512/1024` PNG, app titlebar, Backstage, and unified Setup UI) with the new ultra-minimalist continuous Network-N emblem.
+
+### فارسی
+- جایگزینی کامل پک لوگوی Nodera با لوگوی جدید و مینیمال ترکیبی از حرف N و شبکه.
+
 ## [1.8.1] — Camera FOV Cone Rotation Fix
 ### English
 - Fixed camera Field-of-View (FOV) cone orientation so rotating a camera smoothly rotates its FOV cone on both the live canvas and SVG/PNG/PDF exports & print previews.
