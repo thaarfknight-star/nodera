@@ -40,6 +40,8 @@ interface FileBackstageProps {
   onSaveAs: () => Promise<boolean>;
   onImportVsdx: () => Promise<void>;
   onExportVsdx: () => Promise<void>;
+  onExportNoderaView: () => Promise<void>;
+  onExportInteractiveHtml: () => Promise<void>;
   onExportDiagram: (format: "svg" | "png" | "pdf", background: "dark" | "light" | "transparent") => Promise<void>;
   onOpenBom: () => Promise<void>;
   onLoadTemplate: (templateId: string) => Promise<void>;
@@ -111,6 +113,8 @@ export const FileBackstage: React.FC<FileBackstageProps> = ({
   onSaveAs,
   onImportVsdx,
   onExportVsdx,
+  onExportNoderaView,
+  onExportInteractiveHtml,
   onExportDiagram,
   onOpenBom,
   onLoadTemplate,
@@ -1004,7 +1008,33 @@ export const FileBackstage: React.FC<FileBackstageProps> = ({
             </div>
 
             <div className="backstage-action-cards">
-              <button className="backstage-action-card primary" onClick={() => void onExportDiagram("pdf", themeMode)}>
+              <button className="backstage-action-card primary" onClick={() => void onExportNoderaView()}>
+                <span className="bs-ac-ico">🔒</span>
+                <div>
+                  <div className="bs-ac-title">
+                    {isFa ? "نمایشگر فقط‌خواندنی Nodera (.noderaview)" : "Nodera Read-Only Viewer (.noderaview)"}
+                  </div>
+                  <div className="bs-ac-desc">
+                    {isFa
+                      ? "مشاهده کامل نقشه، لایه‌ها، IP/مشخصات تجهیزات و تست پینگ در Nodera بدون امکان ویرایش"
+                      : "View full map, layers, equipment IP/specs & live Ping inside Nodera — editing locked"}
+                  </div>
+                </div>
+              </button>
+              <button className="backstage-action-card primary" onClick={() => void onExportInteractiveHtml()}>
+                <span className="bs-ac-ico">🌐</span>
+                <div>
+                  <div className="bs-ac-title">
+                    {isFa ? "نمایشگر تعاملی تحت وب (.html)" : "Interactive Web Viewer (.html)"}
+                  </div>
+                  <div className="bs-ac-desc">
+                    {isFa
+                      ? "فایل مستقل فقط‌خواندنی با لایه‌ها، مشخصات تجهیزات و تست پینگ — بازشدن در هر مرورگر بدون نصب Nodera"
+                      : "Standalone offline read-only viewer with layers, equipment specs & Ping — opens in any browser"}
+                  </div>
+                </div>
+              </button>
+              <button className="backstage-action-card" onClick={() => void onExportDiagram("pdf", themeMode)}>
                 <span className="bs-ac-ico">📄</span>
                 <div>
                   <div className="bs-ac-title">PDF ({themeMode})</div>

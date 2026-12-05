@@ -325,6 +325,7 @@ export default function App() {
   });
 
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const [readOnlyMode, setReadOnlyMode] = useState<boolean>(false);
   const [touchMode, setTouchMode] = useState<boolean>(() => {
     if (typeof window === "undefined") return false;
     return (
@@ -804,6 +805,7 @@ export default function App() {
   // File Actions
   const handleNewDoc = useCallback(() => {
     setOpenMenu(null);
+    setReadOnlyMode(false);
     if (!confirmDiscardIfDirty()) return;
     replaceDocument(createBlankDocument(doc.grid), null);
     setStatusMsg(lang === "fa" ? "سند جدید ایجاد شد" : "Created new document");
@@ -815,8 +817,23 @@ export default function App() {
     try {
       const res = await invoke<[string, DocumentModel] | null>("open_nodera_dialog");
       if (res) {
-        replaceDocument(res[1], res[0]);
-        setStatusMsg(lang === "fa" ? `باز شد: ${res[0]}` : `Opened: ${res[0]}`);
+        const isRo = await invoke<boolean>("is_nodera_readonly", { path: res[0] }).catch(() =>
+          res[0].toLowerCase().endsWith(".noderaview")
+        );
+        setReadOnlyMode(isRo);
+        replaceDocument(res[1], isRo ? null : res[0]);
+        if (isRo) {
+          setTool("select");
+        }
+        setStatusMsg(
+          isRo
+            ? lang === "fa"
+              ? `حالت نمایش فقط‌خواندنی (Read-Only): ${res[0]}`
+              : `Read-Only Viewer Mode: ${res[0]}`
+            : lang === "fa"
+            ? `باز شد: ${res[0]}`
+            : `Opened: ${res[0]}`
+        );
       }
     } catch (err) {
       setErrorBanner(`Open failed: ${String(err)}`);
@@ -829,8 +846,21 @@ export default function App() {
       if (!confirmDiscardIfDirty()) return;
       try {
         const loaded = await invoke<DocumentModel>("open_nodera_path", { path });
-        replaceDocument(loaded, path);
-        setStatusMsg(lang === "fa" ? `باز شد: ${path}` : `Opened: ${path}`);
+        const isRo = await invoke<boolean>("is_nodera_readonly", { path }).catch(() =>
+          path.toLowerCase().endsWith(".noderaview")
+        );
+        setReadOnlyMode(isRo);
+        replaceDocument(loaded, isRo ? null : path);
+        if (isRo) setTool("select");
+        setStatusMsg(
+          isRo
+            ? lang === "fa"
+              ? `حالت نمایش فقط‌خواندنی (Read-Only): ${path}`
+              : `Read-Only Viewer Mode: ${path}`
+            : lang === "fa"
+            ? `باز شد: ${path}`
+            : `Opened: ${path}`
+        );
       } catch (err) {
         setErrorBanner(`Failed to open ${path}: ${String(err)}`);
       }
@@ -885,6 +915,10 @@ export default function App() {
 
   const handleSave = useCallback(async (): Promise<boolean> => {
     setOpenMenu(null);
+    if (readOnlyMode) {
+      setStatusMsg(lang === "fa" ? "این فایل فقط‌خواندنی است و قابل ذخیره/ویرایش نیست." : "Read-Only file cannot be modified or saved.");
+      return false;
+    }
     if (!currentFilePath) {
       return handleSaveAs();
     }
@@ -1139,6 +1173,38 @@ export default function App() {
       setErrorBanner(`VSDX export failed: ${String(err)}`);
     }
   }, [doc]);
+
+  const handleExportNoderaView = useCallback(async () => {
+    setOpenMenu(null);
+    try {
+      const out = await invoke<string | null>("export_noderaview_dialog", { doc });
+      if (out) {
+        setStatusMsg(
+          lang === "fa"
+            ? `فایل فقط‌خواندنی (.noderaview) ذخیره شد: ${out}`
+            : `Exported Read-Only Viewer (.noderaview): ${out}`
+        );
+      }
+    } catch (err) {
+      setErrorBanner(`Read-Only export failed: ${String(err)}`);
+    }
+  }, [doc, lang]);
+
+  const handleExportInteractiveHtml = useCallback(async () => {
+    setOpenMenu(null);
+    try {
+      const out = await invoke<string | null>("export_interactive_html_dialog", { doc });
+      if (out) {
+        setStatusMsg(
+          lang === "fa"
+            ? `نمایشگر تعاملی وب (.html) ذخیره شد: ${out}`
+            : `Exported Interactive Web Viewer (.html): ${out}`
+        );
+      }
+    } catch (err) {
+      setErrorBanner(`Interactive HTML export failed: ${String(err)}`);
+    }
+  }, [doc, lang]);
 
   const handleExportDiagram = useCallback(
     async (format: "svg" | "png" | "pdf", background: "dark" | "light" | "transparent") => {
@@ -1853,7 +1919,7 @@ export default function App() {
       return;
     }
 
-    if (tool === "rect" || tool === "ellipse" || tool === "diamond" || tool === "text" || tool === "stencil") {
+    if (!readOnlyMode && (tool === "rect" || tool === "ellipse" || tool === "diamond" || tool === "text" || tool === "stencil")) {
       createShapeAt(worldPt);
       return;
     }
@@ -1888,7 +1954,7 @@ export default function App() {
     if (e.pointerType === "pen") {
       activePenIdRef.current = e.pointerId;
       // Surface Pen eraser button deletes the tapped shape cleanly with undo support
-      if (e.button === 5 || e.buttons === 32) {
+      if (!readOnlyMode && (e.button === 5 || e.buttons === 32)) {
         setHistory((h) => {
           const nextDoc: DocumentModel = {
             ...h.present,
@@ -1910,6 +1976,20 @@ export default function App() {
         setStatusMsg(lang === "fa" ? "حذف با پاک‌کن قلم Surface" : "Erased with Surface Pen");
         return;
       }
+    }
+    if (readOnlyMode) {
+      setSelectedIds(new Set([shape.id]));
+      setSelectedConnId(null);
+      if (editorMode === "network" && pingMode) {
+        if (pingSourceId === null) {
+          setPingSourceId(shape.id);
+          setStatusMsg(lang === "fa" ? "مقصد پینگ را انتخاب کنید..." : "Select Ping destination device...");
+        } else {
+          void runPingBetween(pingSourceId, shape.id);
+          setPingSourceId(null);
+        }
+      }
+      return;
     }
     const layer = activePage.layers.find((l) => l.id === shape.layer_id);
     if (layer?.locked) return;
@@ -2329,7 +2409,7 @@ export default function App() {
   };
 
   return (
-    <div className={`app-shell${touchMode ? " touch-mode" : ""}`} data-theme={themeMode} data-style={themeStyle}>
+    <div className={`app-shell${touchMode ? " touch-mode" : ""}${readOnlyMode ? " readonly-mode" : ""}`} data-theme={themeMode} data-style={themeStyle}>
       {/* Frameless Windows 8-direction resize borders */}
       <div className="resize-edge resize-n" onPointerDown={() => startResize("North")} />
       <div className="resize-edge resize-s" onPointerDown={() => startResize("South")} />
@@ -2588,6 +2668,8 @@ export default function App() {
           onSaveAs={handleSaveAs}
           onImportVsdx={handleImportVsdx}
           onExportVsdx={handleExportVsdx}
+          onExportNoderaView={handleExportNoderaView}
+          onExportInteractiveHtml={handleExportInteractiveHtml}
           onExportDiagram={handleExportDiagram}
           onOpenBom={handleOpenBom}
           onLoadTemplate={handleLoadTemplate}
@@ -2822,6 +2904,38 @@ export default function App() {
         </div>
       ) : (
         <>
+          {readOnlyMode && (
+            <div className="readonly-banner">
+              <span>
+                🔒{" "}
+                {lang === "fa"
+                  ? "حالت نمایش فقط‌خواندنی (Read-Only Viewer) — مشاهده لایه‌ها، مشخصات IP/تجهیزات و تست پینگ فعال است، ویرایش قفل شده است."
+                  : "Read-Only Viewer Mode — Inspect layers, equipment IP/specs & run Ping/Diagnostics (editing locked)."}
+              </span>
+              <div style={{ display: "flex", gap: 6 }}>
+                <button
+                  className={`btn btn-xs ${editorMode === "network" && pingMode ? "active" : ""}`}
+                  onClick={() => {
+                    setEditorMode("network");
+                    setPingMode((v) => !v);
+                    setPingSourceId(null);
+                  }}
+                >
+                  📡 {lang === "fa" ? "تست پینگ (Ping)" : "Ping Test"}
+                </button>
+                <button
+                  className="btn btn-xs"
+                  onClick={() => {
+                    setEditorMode("network");
+                    void runValidateNetwork(true);
+                  }}
+                >
+                  ✓ {lang === "fa" ? "بررسی شبکه" : "Validate"}
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Compact Tool Strip (Diagram vs Network) */}
           <div className="toolbar">
             {editorMode === "network" ? (

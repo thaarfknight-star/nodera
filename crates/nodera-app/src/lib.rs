@@ -14,8 +14,9 @@ use nodera_core::{
     Point, Rect, Shape, StencilDef, TemplateInfo,
 };
 use nodera_io::{
-    build_bom, export_bom_csv, export_bom_xlsx, export_pdf, export_png, export_svg, export_vsdx,
-    import_floorplan_from_path, import_vsdx, load_nodera, save_nodera, BomRow, ExportOptions,
+    build_bom, export_bom_csv, export_bom_xlsx, export_interactive_html, export_pdf, export_png,
+    export_svg, export_vsdx, import_floorplan_from_path, import_vsdx, is_nodera_file_readonly,
+    load_nodera, save_nodera, save_nodera_readonly, BomRow, ExportOptions,
 };
 use serde::Serialize;
 mod custom_updater;
@@ -111,7 +112,7 @@ fn extract_launch_nodera_arg() -> Option<String> {
             && PathBuf::from(arg)
                 .extension()
                 .and_then(|e| e.to_str())
-                .map(|e| e.eq_ignore_ascii_case("nodera"))
+                .map(|e| e.eq_ignore_ascii_case("nodera") || e.eq_ignore_ascii_case("noderaview"))
                 .unwrap_or(false)
     })
 }
@@ -231,6 +232,47 @@ async fn open_nodera_path(path: String) -> Result<Document, String> {
 }
 
 #[tauri::command]
+async fn is_nodera_readonly(path: String) -> bool {
+    tauri::async_runtime::spawn_blocking(move || is_nodera_file_readonly(&PathBuf::from(path)))
+        .await
+        .unwrap_or(false)
+}
+
+#[tauri::command]
+async fn export_noderaview_dialog(doc: Document) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("Nodera Read-Only Viewer", &["noderaview"])
+            .set_file_name("diagram-readonly.noderaview")
+            .save_file()
+        else {
+            return Ok(None);
+        };
+        save_nodera_readonly(&path, &doc)?;
+        Ok(Some(path.display().to_string()))
+    })
+    .await
+    .map_err(|e| format!("task join error: {e}"))?
+}
+
+#[tauri::command]
+async fn export_interactive_html_dialog(doc: Document) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("Interactive Read-Only Web Viewer (HTML)", &["html"])
+            .set_file_name("nodera-interactive-viewer.html")
+            .save_file()
+        else {
+            return Ok(None);
+        };
+        export_interactive_html(&path, &doc)?;
+        Ok(Some(path.display().to_string()))
+    })
+    .await
+    .map_err(|e| format!("task join error: {e}"))?
+}
+
+#[tauri::command]
 async fn import_floorplan_dialog() -> Result<Option<FloorPlanUnderlay>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let Some(path) = rfd::FileDialog::new()
@@ -273,7 +315,7 @@ async fn save_nodera_dialog(doc: Document) -> Result<Option<String>, String> {
 async fn open_nodera_dialog() -> Result<Option<(String, Document)>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let Some(path) = rfd::FileDialog::new()
-            .add_filter("Nodera Diagram", &["nodera"])
+            .add_filter("Nodera Diagram & Read-Only Viewer", &["nodera", "noderaview"])
             .pick_file()
         else {
             return Ok(None);
@@ -602,6 +644,9 @@ pub fn run() {
             open_nodera_path,
             save_nodera_dialog,
             open_nodera_dialog,
+            is_nodera_readonly,
+            export_noderaview_dialog,
+            export_interactive_html_dialog,
             import_floorplan_dialog,
             import_vsdx_dialog,
             export_vsdx_dialog,
