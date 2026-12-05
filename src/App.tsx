@@ -2782,14 +2782,39 @@ export default function App() {
                   <span>Copyright © 2026 Taha Arefi</span>
                 </div>
                 <div className="toggle-row">
+                  <span>{lang === "fa" ? "تلگرام" : "Telegram"}</span>
+                  <a
+                    href="https://t.me/tha_arf"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ direction: "ltr", fontFamily: "Exo 2, monospace", color: "var(--cyan)", textDecoration: "none" }}
+                  >
+                    @tha_arf
+                  </a>
+                </div>
+                <div className="toggle-row">
+                  <span>{lang === "fa" ? "ایمیل" : "Email"}</span>
+                  <a
+                    href="mailto:thaarfknight@gmail.com"
+                    style={{ direction: "ltr", fontFamily: "Exo 2, monospace", color: "var(--accent)", textDecoration: "none" }}
+                  >
+                    thaarfknight@gmail.com
+                  </a>
+                </div>
+                <div className="toggle-row">
                   <span>{lang === "fa" ? "مجوز" : "License"}</span>
                   <span>MIT OR Apache-2.0</span>
                 </div>
                 <div className="toggle-row">
                   <span>{lang === "fa" ? "مخزن گیت‌هاب" : "GitHub"}</span>
-                  <span style={{ direction: "ltr", fontFamily: "Exo 2, monospace", color: "var(--accent)" }}>
+                  <a
+                    href="https://github.com/thaarfknight-star/nodera"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ direction: "ltr", fontFamily: "Exo 2, monospace", color: "var(--accent)", textDecoration: "none" }}
+                  >
                     github.com/thaarfknight-star/nodera
-                  </span>
+                  </a>
                 </div>
               </div>
             )}
