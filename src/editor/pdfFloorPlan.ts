@@ -63,7 +63,7 @@ export async function renderPdfFloorPlanPage(
   const baseViewport = page.getViewport({ scale: 1.0 });
   // Render at crisp architectural DPI (target ~2400px on longest edge, capped at 3200px)
   const longest = Math.max(baseViewport.width, baseViewport.height, 1);
-  const renderScale = Math.max(1.5, Math.min(3.0, 2400 / longest));
+  const renderScale = Math.max(1.25, Math.min(2.4, 1920 / longest));
   const viewport = page.getViewport({ scale: renderScale });
 
   const canvas = document.createElement("canvas");
@@ -80,7 +80,10 @@ export async function renderPdfFloorPlanPage(
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
   await page.render({ canvasContext: ctx, canvas, viewport }).promise;
-  const pngDataUrl = canvas.toDataURL("image/png");
+  let pngDataUrl = canvas.toDataURL("image/webp", 0.90);
+  if (!pngDataUrl.startsWith("data:image/webp")) {
+    pngDataUrl = canvas.toDataURL("image/png");
+  }
   await loadingTask.destroy();
 
   // Normalize canvas underlay width to ~1600 world units preserving exact PDF aspect ratio
