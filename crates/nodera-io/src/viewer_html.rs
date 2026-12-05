@@ -383,7 +383,7 @@ pub fn export_interactive_html(path: &Path, doc: &Document) -> Result<(), String
     for conn in &page.connectors {
         if let Some(pts) = routes.get(&conn.id) {
             if pts.len() >= 2 {
-                let effective = resolve_effective_cable_type(page, conn);
+                let effective = resolve_effective_cable_type(conn, page);
                 let style = cable_visual_style(effective);
                 let col = rgba_css(style.color);
                 let dash = if style.dash_pattern.is_empty() {
@@ -409,7 +409,7 @@ pub fn export_interactive_html(path: &Path, doc: &Document) -> Result<(), String
                     })
                     .collect();
                 let opacity_attr = if conn.enabled { "1" } else { "0.35" };
-                let label = format_connector_label_with_cable(conn, effective, false);
+                let label = format_connector_label_with_cable(conn, effective);
                 svg_layers.push_str(&format!(
                     r##"<g class="nd-conn" data-conn-id="{}"><path d="{d}" fill="none" stroke="{col}" stroke-width="{:.1}" stroke-linecap="round" stroke-linejoin="round" opacity="{opacity_attr}"{dash}/><path d="{d}" fill="none" stroke="transparent" stroke-width="10"/></g>"##,
                     conn.id,
@@ -498,7 +498,7 @@ pub fn export_interactive_html(path: &Path, doc: &Document) -> Result<(), String
         .connectors
         .iter()
         .map(|c| {
-            let eff = resolve_effective_cable_type(page, c);
+            let eff = resolve_effective_cable_type(c, page);
             ViewerConnectorDto {
                 id: c.id,
                 from_id: c.from.shape_id,
