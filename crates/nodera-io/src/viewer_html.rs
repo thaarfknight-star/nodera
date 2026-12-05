@@ -1,11 +1,13 @@
-//! Standalone, offline-capable Read-Only Interactive HTML Viewer exporter.
+//! Standalone, offline-capable Client Read-Only Interactive HTML Viewer exporter.
 //!
 //! Produces a single `.html` file that opens in any desktop or mobile browser
-//! with zero external dependencies and provides:
-//! - Full diagram rendering with per-layer Visibility & Opacity controls (including CAD/PDF maps)
+//! with zero Nodera installation and zero editing capability:
+//! - Dark / Light theme toggle (auto-adjusting CAD/PDF floor-plan inversion)
+//! - Full diagram rendering with per-layer Visibility & Opacity controls
 //! - Smooth Pan & Zoom (mouse wheel, drag, and touch pinch-to-zoom)
-//! - Read-Only Equipment & Cable Inspector (IP, MAC, Subnet, Gateway, VLAN, Model, Brand, Power, Notes)
-//! - Built-in Interactive Ping & Path Tracer simulator over the actual topology
+//! - Clickable Devices AND Cables with glowing selection highlight & full read-only specs
+//! - Live Search by Name, IP, MAC, Location, or Cable Type + Zoom-to-Device
+//! - Built-in Interactive Ping & Path Tracer + One-Click Camera->NVR Test + BOM Summary
 
 use std::fs;
 use std::path::Path;
@@ -25,6 +27,7 @@ struct ViewerLayerDto {
     locked: bool,
     opacity: f32,
     is_map: bool,
+    invert_in_dark: bool,
 }
 
 #[derive(Serialize)]
@@ -66,6 +69,7 @@ struct ViewerConnectorDto {
     vlan: String,
     length_meters: Option<f32>,
     enabled: bool,
+    color: String,
 }
 
 fn xml_esc(s: &str) -> String {
@@ -171,7 +175,6 @@ fn render_shape_svg(s: &Shape) -> String {
         s.id, s.layer_id
     ));
 
-    // FOV cone if enabled
     if let Some(fov) = s.fov.as_ref().filter(|f| f.enabled) {
         let range_px = (fov.range_meters * 5.0).clamp(36.0, 360.0);
         let fill = rgba_css(fov.color_rgba);
@@ -313,13 +316,12 @@ fn render_shape_svg(s: &Shape) -> String {
         ));
     }
 
-    // Label beneath shape
     if !s.text.trim().is_empty() {
         let label_y = y + h + 14.0;
         for (idx, line) in s.text.lines().take(2).enumerate() {
             let ly = label_y + idx as f32 * 13.0;
             out.push_str(&format!(
-                r##"<text x="{cx:.1}" y="{ly:.1}" text-anchor="middle" fill="#F4F7FB" stroke="#050609" stroke-width="2.6" paint-order="stroke" font-size="10.5" font-weight="600">{}</text>"##,
+                r##"<text class="nd-label" x="{cx:.1}" y="{ly:.1}" text-anchor="middle" font-size="10.5" font-weight="600">{}</text>"##,
                 xml_esc(line)
             ));
         }
@@ -329,7 +331,7 @@ fn render_shape_svg(s: &Shape) -> String {
     out
 }
 
-/// Export the active page of `doc` as a standalone, offline Read-Only Interactive HTML Viewer.
+/// Export the active page of `doc` as a standalone, offline Client Read-Only Interactive HTML Viewer.
 pub fn export_interactive_html(path: &Path, doc: &Document) -> Result<(), String> {
     let page = doc.active_page();
     let (vx, vy, vw, vh) = compute_bounds(page);
@@ -337,17 +339,17 @@ pub fn export_interactive_html(path: &Path, doc: &Document) -> Result<(), String
 
     let mut svg_layers = String::new();
 
-    // 1. Floor plan layers (per-layer group with opacity & visibility)
+    // 1. Floor plan layers (per-layer group with opacity, visibility & dark-invert class)
     for layer in &page.layers {
         if let Some(fp) = layer.floor_plan.as_ref() {
             let disp = if layer.visible { "inline" } else { "none" };
-            let filter_css = if fp.invert_in_dark {
-                "filter:invert(0.88) hue-rotate(180deg);"
+            let inv_cls = if fp.invert_in_dark {
+                "nd-map-img invert-dark"
             } else {
-                ""
+                "nd-map-img"
             };
             svg_layers.push_str(&format!(
-                r##"<g class="nd-layer" data-layer-id="{}" style="display:{disp};opacity:{:.3};"><image href="{}" x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" preserveAspectRatio="none" style="{filter_css}"/></g>"##,
+                r##"<g class="nd-layer" data-layer-id="{}" style="display:{disp};opacity:{:.3};"><image class="{inv_cls}" href="{}" x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" preserveAspectRatio="none"/></g>"##,
                 layer.id,
                 layer.opacity.clamp(0.05, 1.0),
                 xml_esc(&fp.data_url),
@@ -361,13 +363,13 @@ pub fn export_interactive_html(path: &Path, doc: &Document) -> Result<(), String
     }
     if let Some(fp) = page.floor_plan.as_ref() {
         let disp = if fp.visible { "inline" } else { "none" };
-        let filter_css = if fp.invert_in_dark {
-            "filter:invert(0.88) hue-rotate(180deg);"
+        let inv_cls = if fp.invert_in_dark {
+            "nd-map-img invert-dark"
         } else {
-            ""
+            "nd-map-img"
         };
         svg_layers.push_str(&format!(
-            r##"<g class="nd-layer" data-layer-id="0" style="display:{disp};opacity:{:.3};"><image href="{}" x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" preserveAspectRatio="none" style="{filter_css}"/></g>"##,
+            r##"<g class="nd-layer" data-layer-id="0" style="display:{disp};opacity:{:.3};"><image class="{inv_cls}" href="{}" x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" preserveAspectRatio="none"/></g>"##,
             fp.opacity.clamp(0.05, 1.0),
             xml_esc(&fp.data_url),
             fp.x,
@@ -378,7 +380,7 @@ pub fn export_interactive_html(path: &Path, doc: &Document) -> Result<(), String
         svg_layers.push('\n');
     }
 
-    // 2. Cables / connectors
+    // 2. Cables / connectors (generous 14px transparent hit-area so clicking cables is effortless!)
     svg_layers.push_str(r##"<g id="nd-cables">"##);
     for conn in &page.connectors {
         if let Some(pts) = routes.get(&conn.id) {
@@ -411,19 +413,20 @@ pub fn export_interactive_html(path: &Path, doc: &Document) -> Result<(), String
                 let opacity_attr = if conn.enabled { "1" } else { "0.35" };
                 let label = format_connector_label_with_cable(conn, effective);
                 svg_layers.push_str(&format!(
-                    r##"<g class="nd-conn" data-conn-id="{}"><path d="{d}" fill="none" stroke="{col}" stroke-width="{:.1}" stroke-linecap="round" stroke-linejoin="round" opacity="{opacity_attr}"{dash}/><path d="{d}" fill="none" stroke="transparent" stroke-width="10"/></g>"##,
+                    r##"<g class="nd-conn" data-conn-id="{}"><path class="nd-conn-line" d="{d}" fill="none" stroke="{col}" stroke-width="{:.1}" stroke-linecap="round" stroke-linejoin="round" opacity="{opacity_attr}"{dash}/><path class="nd-conn-hit" d="{d}" fill="none" stroke="transparent" stroke-width="14"/>"##,
                     conn.id,
-                    style.stroke_width.max(1.5)
+                    style.stroke_width.max(1.7)
                 ));
                 if !label.is_empty() {
                     let mid = &pts[pts.len() / 2];
                     svg_layers.push_str(&format!(
-                        r##"<text x="{:.1}" y="{:.1}" text-anchor="middle" fill="#E2E8F0" stroke="#050609" stroke-width="2.5" paint-order="stroke" font-size="9.5" pointer-events="none">{}</text>"##,
+                        r##"<text class="nd-clabel" x="{:.1}" y="{:.1}" text-anchor="middle" font-size="9.5" pointer-events="none">{}</text>"##,
                         mid.x,
                         mid.y - 5.0,
                         xml_esc(&label)
                     ));
                 }
+                svg_layers.push_str("</g>\n");
             }
         }
     }
@@ -443,7 +446,6 @@ pub fn export_interactive_html(path: &Path, doc: &Document) -> Result<(), String
         svg_layers.push_str("</g>\n");
     }
 
-    // Build JSON payload for interactive Inspector, Layers, and Ping/Trace
     let layers_dto: Vec<ViewerLayerDto> = page
         .layers
         .iter()
@@ -454,6 +456,11 @@ pub fn export_interactive_html(path: &Path, doc: &Document) -> Result<(), String
             locked: l.locked,
             opacity: l.opacity,
             is_map: l.floor_plan.is_some(),
+            invert_in_dark: l
+                .floor_plan
+                .as_ref()
+                .map(|fp| fp.invert_in_dark)
+                .unwrap_or(false),
         })
         .collect();
 
@@ -499,6 +506,7 @@ pub fn export_interactive_html(path: &Path, doc: &Document) -> Result<(), String
         .iter()
         .map(|c| {
             let eff = resolve_effective_cable_type(c, page);
+            let style = cable_visual_style(eff);
             ViewerConnectorDto {
                 id: c.id,
                 from_id: c.from.shape_id,
@@ -511,6 +519,7 @@ pub fn export_interactive_html(path: &Path, doc: &Document) -> Result<(), String
                 vlan: c.vlan.clone(),
                 length_meters: c.length_meters,
                 enabled: c.enabled,
+                color: rgba_css(style.color),
             }
         })
         .collect();
@@ -530,46 +539,64 @@ pub fn export_interactive_html(path: &Path, doc: &Document) -> Result<(), String
 
     let html = format!(
         r##"<!DOCTYPE html>
-<html lang="fa" dir="rtl">
+<html lang="fa" dir="rtl" data-theme="dark">
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"/>
-<title>{title_esc} — Nodera Read-Only Viewer</title>
+<title>{title_esc} — Nodera Client Viewer</title>
 <style>
-:root{{--bg:#060912;--panel:#0f172a;--panel2:#1e293b;--border:rgba(148,163,184,0.22);--text:#f1f5f9;--muted:#94a3b8;--accent:#38bdf8;--cyan:#00e5e5;--green:#22c55e;--red:#ef4444;}}
+:root{{--bg:#060912;--canvas-bg:radial-gradient(circle at 50% 40%,#0b1224,#050609);--panel:#0f172a;--panel2:#1e293b;--card:rgba(30,41,59,0.72);--border:rgba(148,163,184,0.22);--text:#f1f5f9;--muted:#94a3b8;--accent:#38bdf8;--cyan:#00e5e5;--green:#22c55e;--red:#ef4444;--term-bg:#020617;--label-fill:#f4f7fb;--label-stroke:#050609;}}
+[data-theme="light"]{{--bg:#f1f5f9;--canvas-bg:radial-gradient(circle at 50% 40%,#ffffff,#e2e8f0);--panel:#ffffff;--panel2:#e2e8f0;--card:rgba(248,250,252,0.92);--border:rgba(15,23,42,0.14);--text:#0f172a;--muted:#475569;--accent:#0284c7;--cyan:#0891b2;--green:#16a34a;--red:#dc2626;--term-bg:#f8fafc;--label-fill:#0f172a;--label-stroke:#ffffff;}}
 *{{box-sizing:border-box;margin:0;padding:0;}}
 html,body{{width:100%;height:100%;overflow:hidden;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;}}
 .shell{{display:flex;flex-direction:column;height:100vh;}}
-.topbar{{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 14px;background:var(--panel);border-bottom:1px solid var(--border);flex-wrap:wrap;}}
+.topbar{{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 14px;background:var(--panel);border-bottom:1px solid var(--border);flex-wrap:wrap;z-index:10;}}
 .brand{{display:flex;align-items:center;gap:10px;font-weight:700;font-size:14px;}}
 .ro-badge{{background:rgba(56,189,248,0.16);color:var(--cyan);border:1px solid rgba(0,229,229,0.35);padding:3px 9px;border-radius:999px;font-size:11px;font-weight:600;}}
 .controls{{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}}
-.btn{{background:var(--panel2);color:var(--text);border:1px solid var(--border);border-radius:7px;padding:5px 10px;font-size:12px;cursor:pointer;}}
+.btn{{background:var(--panel2);color:var(--text);border:1px solid var(--border);border-radius:7px;padding:5px 10px;font-size:12px;cursor:pointer;transition:0.15s;}}
 .btn:hover{{border-color:var(--accent);}}
-.btn.active{{background:rgba(56,189,248,0.22);border-color:var(--cyan);color:var(--cyan);}}
+.btn.active{{background:rgba(56,189,248,0.22);border-color:var(--cyan);color:var(--cyan);font-weight:600;}}
 .main{{flex:1;display:flex;min-height:0;position:relative;}}
-.sidebar{{width:300px;max-width:85vw;background:var(--panel);border-inline-start:1px solid var(--border);display:flex;flex-direction:column;overflow:auto;padding:12px;gap:12px;}}
-.card{{background:rgba(30,41,59,0.65);border:1px solid var(--border);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px;}}
+.sidebar{{width:330px;max-width:90vw;background:var(--panel);border-inline-start:1px solid var(--border);display:flex;flex-direction:column;overflow:hidden;}}
+.tabs{{display:flex;border-bottom:1px solid var(--border);background:var(--panel2);}}
+.tab-btn{{flex:1;border:none;background:transparent;color:var(--muted);padding:9px 6px;font-size:12px;font-weight:600;cursor:pointer;border-bottom:2px solid transparent;}}
+.tab-btn.active{{color:var(--cyan);border-bottom-color:var(--cyan);background:var(--panel);}}
+.side-body{{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:10px;}}
+.card{{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px;}}
 .card h3{{font-size:12.5px;color:var(--cyan);display:flex;justify-content:space-between;align-items:center;}}
-.canvas-wrap{{flex:1;position:relative;overflow:hidden;background:radial-gradient(circle at 50% 40%,#0b1224,#050609);touch-action:none;}}
+.canvas-wrap{{flex:1;position:relative;overflow:hidden;background:var(--canvas-bg);touch-action:none;}}
 .canvas-wrap svg{{width:100%;height:100%;display:block;cursor:grab;}}
 .canvas-wrap svg:active{{cursor:grabbing;}}
+[data-theme="dark"] .nd-map-img.invert-dark{{filter:invert(0.88) hue-rotate(180deg);}}
+[data-theme="light"] .nd-map-img.invert-dark{{filter:none;}}
+.nd-label{{fill:var(--label-fill);stroke:var(--label-stroke);stroke-width:2.6;paint-order:stroke;}}
+.nd-clabel{{fill:var(--label-fill);stroke:var(--label-stroke);stroke-width:2.2;paint-order:stroke;}}
 .nd-shape{{cursor:pointer;}}
 .nd-shape.selected{{filter:drop-shadow(0 0 8px #00e5e5);}}
-.nd-conn.highlight path:first-child{{stroke:#22c55e !important;stroke-width:4 !important;filter:drop-shadow(0 0 6px #22c55e);}}
-.row{{display:flex;justify-content:space-between;gap:8px;font-size:12px;border-bottom:1px solid rgba(148,163,184,0.1);padding:4px 0;}}
+.nd-conn{{cursor:pointer;}}
+.nd-conn:hover .nd-conn-line{{stroke-width:3.5 !important;}}
+.nd-conn.selected .nd-conn-line{{stroke:#00e5e5 !important;stroke-width:4 !important;filter:drop-shadow(0 0 6px #00e5e5);}}
+.nd-conn.highlight .nd-conn-line{{stroke:#22c55e !important;stroke-width:4.5 !important;filter:drop-shadow(0 0 7px #22c55e);}}
+.row{{display:flex;justify-content:space-between;gap:8px;font-size:12px;border-bottom:1px solid var(--border);padding:4px 0;}}
 .row span:first-child{{color:var(--muted);}}
 .row strong{{direction:ltr;text-align:left;word-break:break-word;}}
-.layer-item{{background:rgba(15,23,42,0.7);border:1px solid var(--border);border-radius:8px;padding:7px 8px;display:flex;flex-direction:column;gap:5px;}}
+.search-in{{width:100%;padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--term-bg);color:var(--text);font-size:12px;}}
+.list-item{{display:flex;justify-content:space-between;align-items:center;gap:6px;padding:6px 8px;border-radius:7px;background:var(--term-bg);border:1px solid var(--border);font-size:11.5px;cursor:pointer;}}
+.list-item:hover{{border-color:var(--cyan);}}
+.dot{{width:9px;height:9px;border-radius:50%;flex-shrink:0;}}
+.layer-item{{background:var(--term-bg);border:1px solid var(--border);border-radius:8px;padding:7px 8px;display:flex;flex-direction:column;gap:5px;}}
 .layer-top{{display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;}}
 .op-row{{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted);}}
 .op-row input{{flex:1;}}
-.ping-box{{font-family:monospace;font-size:11.5px;background:#020617;border:1px solid var(--border);border-radius:8px;padding:8px;direction:ltr;white-space:pre-wrap;min-height:66px;color:#cbd5e1;}}
+.ping-box{{font-family:ui-monospace,Consolas,monospace;font-size:11.5px;background:var(--term-bg);border:1px solid var(--border);border-radius:8px;padding:8px;direction:ltr;white-space:pre-wrap;min-height:72px;color:var(--text);max-height:200px;overflow:auto;}}
 .ping-ok{{color:var(--green);}}
 .ping-fail{{color:var(--red);}}
-.footer{{font-size:11px;color:var(--muted);text-align:center;padding-top:6px;border-top:1px solid var(--border);}}
+.sel-row{{display:flex;flex-direction:column;gap:5px;}}
+.sel-row select{{padding:6px;border-radius:7px;border:1px solid var(--border);background:var(--term-bg);color:var(--text);font-size:12px;}}
+.footer{{font-size:11px;color:var(--muted);text-align:center;padding:8px;border-top:1px solid var(--border);background:var(--panel);}}
 .footer a{{color:var(--cyan);text-decoration:none;}}
-@media(max-width:780px){{.main{{flex-direction:column;}}.sidebar{{width:100%;max-width:100%;height:38vh;border-inline-start:none;border-top:1px solid var(--border);}}}}
+@media(max-width:820px){{.main{{flex-direction:column;}}.sidebar{{width:100%;max-width:100%;height:42vh;border-inline-start:none;border-top:1px solid var(--border);}}}}
 </style>
 </head>
 <body>
@@ -577,9 +604,10 @@ html,body{{width:100%;height:100%;overflow:hidden;background:var(--bg);color:var
   <header class="topbar">
     <div class="brand">
       <span>{title_esc}</span>
-      <span class="ro-badge">🔒 فقط‌خواندنی · Read-Only Viewer</span>
+      <span class="ro-badge">🔒 فقط‌خواندنی · بدون نیاز به نصب</span>
     </div>
     <div class="controls">
+      <button class="btn" id="btnTheme">☀️ تم روشن</button>
       <button class="btn" id="btnZoomIn">＋</button>
       <button class="btn" id="btnZoomOut">－</button>
       <button class="btn" id="btnFit">⤢ تطبیق نما</button>
@@ -593,18 +621,49 @@ html,body{{width:100%;height:100%;overflow:hidden;background:var(--bg);color:var
       </svg>
     </div>
     <aside class="sidebar">
-      <div class="card" id="pingCard">
-        <h3><span>📡 تست پینگ و مسیریابی (Ping)</span></h3>
-        <div style="font-size:11.5px;color:var(--muted)" id="pingHint">روی «تست پینگ» بزنید و دو تجهیز (مبدا و مقصد) را روی نقشه انتخاب کنید.</div>
-        <div class="ping-box" id="pingOut">Ready. Select Ping mode to test connectivity.</div>
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="inspect">📋 مشخصات</button>
+        <button class="tab-btn" data-tab="cables">🔌 کابل‌ها</button>
+        <button class="tab-btn" data-tab="layers">🗂 لایه‌ها</button>
+        <button class="tab-btn" data-tab="ping">📡 پینگ</button>
       </div>
-      <div class="card">
-        <h3><span>📋 مشخصات تجهیز / کابل (فقط‌خواندنی)</span></h3>
-        <div id="inspectorBody" style="font-size:12px;color:var(--muted)">برای مشاهده IP، MAC، مدل و مشخصات، روی هر تجهیز روی نقشه کلیک کنید.</div>
-      </div>
-      <div class="card">
-        <h3><span>🗂 لایه‌ها (نمایش و شفافیت)</span></h3>
-        <div id="layersBody" style="display:flex;flex-direction:column;gap:6px;"></div>
+      <div class="side-body">
+        <div id="tab-inspect" class="tab-pane" style="display:flex;flex-direction:column;gap:10px;">
+          <input class="search-in" id="searchInput" placeholder="🔍 جستجوی تجهیز، IP، مدل یا محل نصب..."/>
+          <div id="searchResults" style="display:none;flex-direction:column;gap:4px;max-height:160px;overflow:auto;"></div>
+          <div class="card">
+            <h3><span id="inspTitle">📋 مشخصات تجهیز / کابل</span></h3>
+            <div id="inspectorBody" style="font-size:12px;color:var(--muted)">برای مشاهده IP، MAC، مدل، پورت‌ها و طول مسیر، روی هر تجهیز یا کابل روی نقشه کلیک کنید.</div>
+          </div>
+          <div class="card">
+            <h3><span>📊 خلاصه پروژه (BOM)</span></h3>
+            <div id="bomSummary"></div>
+          </div>
+        </div>
+
+        <div id="tab-cables" class="tab-pane" style="display:none;flex-direction:column;gap:8px;">
+          <input class="search-in" id="cableSearch" placeholder="🔍 فیلتر کابل (Fiber, PoE, Cat6, VLAN...)"/>
+          <div id="cablesList" style="display:flex;flex-direction:column;gap:5px;"></div>
+        </div>
+
+        <div id="tab-layers" class="tab-pane" style="display:none;flex-direction:column;gap:8px;">
+          <div id="layersBody" style="display:flex;flex-direction:column;gap:6px;"></div>
+        </div>
+
+        <div id="tab-ping" class="tab-pane" style="display:none;flex-direction:column;gap:10px;">
+          <div class="card">
+            <h3><span>📡 تست پینگ و مسیریابی (Ping &amp; Trace)</span></h3>
+            <div class="sel-row">
+              <select id="pingSrcSel"></select>
+              <select id="pingDstSel"></select>
+              <div style="display:flex;gap:6px;">
+                <button class="btn active" id="btnRunPing" style="flex:1;">اجرای پینگ</button>
+                <button class="btn" id="btnTestCams" style="flex:1;">تست همه دوربین‌ها به NVR</button>
+              </div>
+            </div>
+            <div class="ping-box" id="pingOut">Ready. Pick devices above or click «تست پینگ» on the top bar.</div>
+          </div>
+        </div>
       </div>
       <div class="footer">
         Nodera Read-Only Viewer · Copyright © 2026 Taha Arefi ·
@@ -622,18 +681,29 @@ const wrap = document.getElementById('canvasWrap');
 let cam = {{ x: 0, y: 0, z: 1 }};
 let pingMode = false, pingSrc = null;
 
-function applyCam() {{
-  world.setAttribute('transform', `translate(${{cam.x}} ${{cam.y}}) scale(${{cam.z}})`);
+// Theme switcher (Dark <-> Light)
+const btnTheme = document.getElementById('btnTheme');
+btnTheme.onclick = () => {{
+  const cur = document.documentElement.getAttribute('data-theme') || 'dark';
+  const next = cur === 'dark' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', next);
+  btnTheme.textContent = next === 'dark' ? '☀️ تم روشن' : '🌙 تم تاریک';
+}};
+
+// Sidebar Tabs
+function activateTab(name) {{
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+  document.querySelectorAll('.tab-pane').forEach(p => p.style.display = p.id === 'tab-' + name ? 'flex' : 'none');
 }}
-function fitView() {{
-  cam = {{ x: 0, y: 0, z: 1 }};
-  applyCam();
-}}
+document.querySelectorAll('.tab-btn').forEach(b => b.onclick = () => activateTab(b.dataset.tab));
+
+// Camera pan & zoom
+function applyCam() {{ world.setAttribute('transform', `translate(${{cam.x}} ${{cam.y}}) scale(${{cam.z}})`); }}
+function fitView() {{ cam = {{ x: 0, y: 0, z: 1 }}; applyCam(); }}
 document.getElementById('btnZoomIn').onclick = () => {{ cam.z = Math.min(6, cam.z * 1.25); applyCam(); }};
 document.getElementById('btnZoomOut').onclick = () => {{ cam.z = Math.max(0.2, cam.z / 1.25); applyCam(); }};
 document.getElementById('btnFit').onclick = fitView;
 
-// Mouse wheel zoom
 wrap.addEventListener('wheel', (e) => {{
   e.preventDefault();
   const f = e.deltaY < 0 ? 1.15 : 1 / 1.15;
@@ -641,7 +711,6 @@ wrap.addEventListener('wheel', (e) => {{
   applyCam();
 }}, {{ passive: false }});
 
-// Pointer pan + 2-finger pinch zoom
 let dragging = false, lastX = 0, lastY = 0;
 const touches = new Map();
 let pinchStart = null;
@@ -672,16 +741,17 @@ wrap.addEventListener('pointermove', (e) => {{
   if (!dragging) return;
   const vb = DATA.viewBox;
   const rect = wrap.getBoundingClientRect();
-  const scaleX = vb[2] / Math.max(1, rect.width);
-  const scaleY = vb[3] / Math.max(1, rect.height);
-  cam.x += (e.clientX - lastX) * scaleX;
-  cam.y += (e.clientY - lastY) * scaleY;
+  cam.x += (e.clientX - lastX) * (vb[2] / Math.max(1, rect.width));
+  cam.y += (e.clientY - lastY) * (vb[3] / Math.max(1, rect.height));
   lastX = e.clientX; lastY = e.clientY;
   applyCam();
 }});
 const endPtr = (e) => {{ touches.delete(e.pointerId); if (touches.size < 2) pinchStart = null; dragging = false; }};
 wrap.addEventListener('pointerup', endPtr);
 wrap.addEventListener('pointercancel', endPtr);
+
+const shapeMap = new Map(DATA.shapes.map(s => [s.id, s]));
+const connMap = new Map(DATA.connectors.map(c => [c.id, c]));
 
 // Layers panel
 const layersBody = document.getElementById('layersBody');
@@ -707,12 +777,25 @@ DATA.layers.forEach((l) => {{
   }};
 }});
 
-// Read-only inspector
-const shapeMap = new Map(DATA.shapes.map(s => [s.id, s]));
-const connMap = new Map(DATA.connectors.map(c => [c.id, c]));
+// BOM Summary
+const totalWatts = DATA.shapes.reduce((acc, s) => acc + (s.power_watts || 0), 0);
+const totalMeters = DATA.connectors.reduce((acc, c) => acc + (c.length_meters || 0), 0);
+document.getElementById('bomSummary').innerHTML = [
+  ['تعداد تجهیزات', DATA.shapes.length],
+  ['تعداد کابل‌ها', DATA.connectors.length],
+  ['مجموع طول کابل', totalMeters > 0 ? totalMeters.toFixed(0) + ' m' : '—'],
+  ['مجموع توان مصرفی', totalWatts > 0 ? totalWatts + ' W' : '—'],
+].map(([k,v]) => `<div class="row"><span>${{k}}</span><strong>${{v}}</strong></div>`).join('');
+
+function clearSelection() {{
+  document.querySelectorAll('.nd-shape.selected,.nd-conn.selected').forEach(e => e.classList.remove('selected'));
+}}
+
 function showShape(s) {{
-  document.querySelectorAll('.nd-shape.selected').forEach(e => e.classList.remove('selected'));
+  clearSelection();
   document.querySelector(`.nd-shape[data-shape-id="${{s.id}}"]`)?.classList.add('selected');
+  document.getElementById('inspTitle').textContent = '📦 مشخصات تجهیز (فقط‌خواندنی)';
+  const linked = DATA.connectors.filter(c => c.from_id === s.id || c.to_id === s.id);
   const rows = [
     ['نام تجهیز', s.name],
     ['IP Address', s.ip || '—'],
@@ -724,45 +807,91 @@ function showShape(s) {{
     ['محل نصب', s.location || '—'],
     ['توان مصرفی', s.power_watts != null ? s.power_watts + ' W' : '—'],
     ['نقش', s.role],
+    ['اتصالات فعال', linked.length + ' لینک'],
     ['وضعیت', s.active ? '🟢 روشن (Active)' : '🔴 خاموش'],
     ['یادداشت', s.notes || '—'],
   ];
   document.getElementById('inspectorBody').innerHTML = rows.map(([k,v]) => `<div class="row"><span>${{k}}</span><strong>${{v}}</strong></div>`).join('');
+  activateTab('inspect');
 }}
+
 function showConn(c) {{
+  clearSelection();
+  document.querySelector(`.nd-conn[data-conn-id="${{c.id}}"]`)?.classList.add('selected');
+  document.getElementById('inspTitle').textContent = '🔌 مشخصات کابل (فقط‌خواندنی)';
   const a = shapeMap.get(c.from_id)?.name || c.from_id;
   const b = shapeMap.get(c.to_id)?.name || c.to_id;
   const rows = [
-    ['مبدا', `${{a}} (${{c.from_port}})`],
-    ['مقصد', `${{b}} (${{c.to_port}})`],
+    ['برچسب کابل', c.label || '—'],
+    ['مبدا', `${{a}} [${{c.from_port}}]`],
+    ['مقصد', `${{b}} [${{c.to_port}}]`],
     ['نوع کابل', c.cable_type],
-    ['سرعت', c.speed || '—'],
+    ['سرعت لینک', c.speed || '—'],
     ['VLAN', c.vlan || '—'],
     ['طول مسیر', c.length_meters != null ? c.length_meters + ' m' : '—'],
-    ['وضعیت لینک', c.enabled ? '🟢 فعال' : '🔴 قطع'],
+    ['وضعیت لینک', c.enabled ? '🟢 فعال (Up)' : '🔴 قطع (Down)'],
   ];
   document.getElementById('inspectorBody').innerHTML = rows.map(([k,v]) => `<div class="row"><span>${{k}}</span><strong>${{v}}</strong></div>`).join('');
+  activateTab('inspect');
 }}
+
+// Search devices
+const searchIn = document.getElementById('searchInput');
+const searchRes = document.getElementById('searchResults');
+searchIn.oninput = () => {{
+  const q = searchIn.value.trim().toLowerCase();
+  if (!q) {{ searchRes.style.display = 'none'; searchRes.innerHTML = ''; return; }}
+  const matches = DATA.shapes.filter(s =>
+    (s.name + ' ' + s.ip + ' ' + s.mac + ' ' + s.model + ' ' + s.location).toLowerCase().includes(q)
+  ).slice(0, 15);
+  searchRes.style.display = 'flex';
+  searchRes.innerHTML = matches.length ? '' : '<div style="font-size:11px;color:var(--muted)">موردی یافت نشد</div>';
+  matches.forEach(s => {{
+    const div = document.createElement('div');
+    div.className = 'list-item';
+    div.innerHTML = `<span>${{s.name}}</span><strong style="direction:ltr;color:var(--cyan)">${{s.ip || s.role}}</strong>`;
+    div.onclick = () => showShape(s);
+    searchRes.appendChild(div);
+  }});
+}};
+
+// Cables list tab
+const cablesList = document.getElementById('cablesList');
+const cableSearch = document.getElementById('cableSearch');
+function renderCables(filter = '') {{
+  const q = filter.trim().toLowerCase();
+  cablesList.innerHTML = '';
+  DATA.connectors.filter(c => {{
+    if (!q) return true;
+    const a = shapeMap.get(c.from_id)?.name || '';
+    const b = shapeMap.get(c.to_id)?.name || '';
+    return (c.label + ' ' + c.cable_type + ' ' + c.speed + ' ' + c.vlan + ' ' + a + ' ' + b).toLowerCase().includes(q);
+  }}).forEach(c => {{
+    const a = shapeMap.get(c.from_id)?.name || c.from_id;
+    const b = shapeMap.get(c.to_id)?.name || c.to_id;
+    const item = document.createElement('div');
+    item.className = 'list-item';
+    item.innerHTML = `<div style="display:flex;align-items:center;gap:6px;overflow:hidden;"><span class="dot" style="background:${{c.color}}"></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${{c.label || (a + ' → ' + b)}}</span></div><strong style="direction:ltr;flex-shrink:0;">${{c.cable_type}}${{c.length_meters ? ' · ' + c.length_meters + 'm' : ''}}</strong>`;
+    item.onclick = () => showConn(c);
+    cablesList.appendChild(item);
+  }});
+}}
+renderCables();
+cableSearch.oninput = () => renderCables(cableSearch.value);
 
 // Ping & BFS Path Tracer
 const btnPing = document.getElementById('btnPingMode');
 const pingOut = document.getElementById('pingOut');
-btnPing.onclick = () => {{
-  pingMode = !pingMode; pingSrc = null;
-  btnPing.classList.toggle('active', pingMode);
-  document.querySelectorAll('.nd-conn.highlight').forEach(e => e.classList.remove('highlight'));
-  pingOut.textContent = pingMode ? 'Ping Mode ON: Click source device on map...' : 'Ping Mode OFF.';
-}};
+const srcSel = document.getElementById('pingSrcSel');
+const dstSel = document.getElementById('pingDstSel');
+DATA.shapes.forEach(s => {{
+  const label = `${{s.name}}${{s.ip ? ' (' + s.ip + ')' : ''}}`;
+  srcSel.add(new Option(label, String(s.id)));
+  dstSel.add(new Option(label, String(s.id)));
+}});
+if (DATA.shapes.length > 1) dstSel.selectedIndex = DATA.shapes.length - 1;
 
-function runPing(srcId, dstId) {{
-  document.querySelectorAll('.nd-conn.highlight').forEach(e => e.classList.remove('highlight'));
-  const src = shapeMap.get(srcId), dst = shapeMap.get(dstId);
-  if (!src || !dst) return;
-  if (!src.active || !dst.active) {{
-    pingOut.innerHTML = `<span class="ping-fail">Request timed out — one of the devices is powered off.</span>`;
-    return;
-  }}
-  // BFS over enabled connectors
+function findPath(srcId, dstId) {{
   const adj = new Map();
   DATA.connectors.filter(c => c.enabled).forEach(c => {{
     if (!adj.has(c.from_id)) adj.set(c.from_id, []);
@@ -771,10 +900,9 @@ function runPing(srcId, dstId) {{
     adj.get(c.to_id).push({{ next: c.from_id, conn: c }});
   }});
   const q = [[srcId, []]], vis = new Set([srcId]);
-  let found = null;
   while (q.length) {{
     const [cur, path] = q.shift();
-    if (cur === dstId) {{ found = path; break; }}
+    if (cur === dstId) return path;
     for (const edge of (adj.get(cur) || [])) {{
       if (!vis.has(edge.next)) {{
         const dev = shapeMap.get(edge.next);
@@ -784,6 +912,19 @@ function runPing(srcId, dstId) {{
       }}
     }}
   }}
+  return null;
+}}
+
+function runPing(srcId, dstId) {{
+  document.querySelectorAll('.nd-conn.highlight').forEach(e => e.classList.remove('highlight'));
+  const src = shapeMap.get(srcId), dst = shapeMap.get(dstId);
+  if (!src || !dst) return;
+  activateTab('ping');
+  if (!src.active || !dst.active) {{
+    pingOut.innerHTML = `<span class="ping-fail">Request timed out — one of the devices is powered off.</span>`;
+    return;
+  }}
+  const found = findPath(srcId, dstId);
   if (!found) {{
     pingOut.innerHTML = `<span class="ping-fail">PING ${{src.ip || src.name}} -> ${{dst.ip || dst.name}}\nDestination host unreachable (no active physical path).</span>`;
     return;
@@ -791,9 +932,35 @@ function runPing(srcId, dstId) {{
   found.forEach(e => document.querySelector(`.nd-conn[data-conn-id="${{e.conn.id}}"]`)?.classList.add('highlight'));
   const hops = found.length;
   const rtt = (0.4 + hops * 0.35).toFixed(2);
-  const pathNames = [src.name, ...found.map(e => shapeMap.get(e.next)?.name || e.next)].join(' -> ');
-  pingOut.innerHTML = `<span class="ping-ok">PING ${{dst.ip || dst.name}} from ${{src.ip || src.name}}:\nReply from ${{dst.ip || dst.name}}: bytes=32 time=${{rtt}}ms TTL=${{64 - hops}}\nHops: ${{hops}} | VLAN: ${{dst.vlan || 'default'}}\nPath: ${{pathNames}}</span>`;
+  const pathNames = [src.name, ...found.map(e => `${{shapeMap.get(e.next)?.name || e.next}} [${{e.conn.cable_type}}]`)].join(' -> ');
+  pingOut.innerHTML = `<span class="ping-ok">PING ${{dst.ip || dst.name}} from ${{src.ip || src.name}}:\nReply from ${{dst.ip || dst.name}}: bytes=32 time=${{rtt}}ms TTL=${{64 - hops}}\nHops: ${{hops}} | VLAN: ${{dst.vlan || 'default'}}\nRoute: ${{pathNames}}</span>`;
 }}
+
+document.getElementById('btnRunPing').onclick = () => runPing(Number(srcSel.value), Number(dstSel.value));
+document.getElementById('btnTestCams').onclick = () => {{
+  const nvrs = DATA.shapes.filter(s => s.role === 'NvrServer' || (s.stencil_id || '').includes('nvr'));
+  const cams = DATA.shapes.filter(s => s.role === 'Camera' || (s.stencil_id || '').startsWith('cam_'));
+  if (!nvrs.length || !cams.length) {{
+    pingOut.textContent = 'No Camera or NVR devices found on this page.';
+    return;
+  }}
+  const nvr = nvrs[0];
+  let ok = 0;
+  const lines = cams.map(cam => {{
+    const p = findPath(cam.id, nvr.id);
+    if (p) {{ ok++; return `[OK]   ${{cam.name}} (${{cam.ip || '-'}}) -> ${{nvr.name}} (${{p.length}} hops)`; }}
+    return `[FAIL] ${{cam.name}} (${{cam.ip || '-'}}) -> unreachable`;
+  }});
+  pingOut.innerHTML = `<span class="${{ok === cams.length ? 'ping-ok' : 'ping-fail'}}">Camera -> NVR Test: ${{ok}}/${{cams.length}} OK</span>\n` + lines.join('\n');
+}};
+
+btnPing.onclick = () => {{
+  pingMode = !pingMode; pingSrc = null;
+  btnPing.classList.toggle('active', pingMode);
+  document.querySelectorAll('.nd-conn.highlight').forEach(e => e.classList.remove('highlight'));
+  activateTab('ping');
+  pingOut.textContent = pingMode ? 'Ping Mode ON: Click source device on map...' : 'Ping Mode OFF.';
+}};
 
 svg.addEventListener('click', (e) => {{
   const shEl = e.target.closest('.nd-shape');
@@ -801,7 +968,6 @@ svg.addEventListener('click', (e) => {{
     const id = Number(shEl.getAttribute('data-shape-id'));
     const s = shapeMap.get(id);
     if (!s) return;
-    showShape(s);
     if (pingMode) {{
       if (pingSrc === null) {{
         pingSrc = id;
@@ -810,7 +976,9 @@ svg.addEventListener('click', (e) => {{
         runPing(pingSrc, id);
         pingSrc = null;
       }}
+      return;
     }}
+    showShape(s);
     return;
   }}
   const cEl = e.target.closest('.nd-conn');

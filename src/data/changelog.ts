@@ -20,6 +20,28 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.11.2",
+    date: "2026-12-05",
+    title: {
+      en: "Enhanced Zero-Install HTML Client Viewer (Dark/Light, Cable Inspector, Search & Cam->NVR Test)",
+      fa: "ارتقای نمایشگر کلاینت بدون نصب HTML (تم تاریک/روشن، انتخاب کابل‌ها، جستجو و تست دوربین‌ها)",
+    },
+    features: {
+      en: [
+        "Added Dark/Light theme switcher to the standalone zero-install HTML Client Viewer (auto-adjusting CAD/PDF floor plan inversion).",
+        "Added clickable cable selection with glowing highlight, dedicated Cables list tab with live filtering, equipment/IP search, BOM summary, and one-click Camera->NVR Ping reachability test.",
+      ],
+      fa: [
+        "افزودن دکمه تغییر تم تاریک/روشن در فایل خروجی کلاینت بدون نصب (.html) با تنظیم خودکار رنگ نقشه‌های CAD/PDF.",
+        "افزودن قابلیت کلیک و انتخاب مستقیم کابل‌ها با هایلایت، تب اختصاصی لیست و فیلتر کابل‌ها، جستجوی سریع تجهیز/IP، خلاصه BOM و تست یک‌کلیک اتصال همه دوربین‌ها به NVR.",
+      ],
+    },
+    fixes: {
+      en: [],
+      fa: [],
+    },
+  },
+  {
     version: "1.11.1",
     date: "2026-12-05",
     title: {
