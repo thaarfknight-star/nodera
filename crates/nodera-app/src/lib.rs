@@ -10,12 +10,12 @@ use std::sync::Mutex;
 use nodera_core::{
     builtin_stencils, cable_visual_style, create_from_template, detect_cable_type, find_stencil,
     list_templates, snap_unit_to_rack, summarize_rack, CableType, CameraNvrTestRow, Document,
-    LinkMedia, NetworkValidationReport, Page, PathTraceResult, PingResult, Point, Rect, Shape,
-    StencilDef, TemplateInfo,
+    FloorPlanUnderlay, LinkMedia, NetworkValidationReport, Page, PathTraceResult, PingResult,
+    Point, Rect, Shape, StencilDef, TemplateInfo,
 };
 use nodera_io::{
     build_bom, export_bom_csv, export_bom_xlsx, export_pdf, export_png, export_svg, export_vsdx,
-    import_vsdx, load_nodera, save_nodera, BomRow, ExportOptions,
+    import_floorplan_from_path, import_vsdx, load_nodera, save_nodera, BomRow, ExportOptions,
 };
 use serde::Serialize;
 mod custom_updater;
@@ -228,6 +228,27 @@ async fn open_nodera_path(path: String) -> Result<Document, String> {
     tauri::async_runtime::spawn_blocking(move || load_nodera(&PathBuf::from(path)))
         .await
         .map_err(|e| format!("task join error: {e}"))?
+}
+
+#[tauri::command]
+async fn import_floorplan_dialog() -> Result<Option<FloorPlanUnderlay>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter(
+                "CAD & Floor Plans (DXF, SVG, PNG, JPG, WEBP)",
+                &["dxf", "svg", "png", "jpg", "jpeg", "webp"],
+            )
+            .add_filter("AutoCAD DXF", &["dxf"])
+            .add_filter("Images & SVG", &["svg", "png", "jpg", "jpeg", "webp"])
+            .pick_file()
+        else {
+            return Ok(None);
+        };
+        let underlay = import_floorplan_from_path(&path)?;
+        Ok(Some(underlay))
+    })
+    .await
+    .map_err(|e| format!("task join error: {e}"))?
 }
 
 #[tauri::command]
@@ -580,6 +601,7 @@ pub fn run() {
             open_nodera_path,
             save_nodera_dialog,
             open_nodera_dialog,
+            import_floorplan_dialog,
             import_vsdx_dialog,
             export_vsdx_dialog,
             export_diagram_dialog,

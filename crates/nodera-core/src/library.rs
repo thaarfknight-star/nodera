@@ -1099,6 +1099,1168 @@ fn port(
     }
 }
 
+/// Hardware-accurate Fiber Optic & FTTH equipment library (10 devices):
+/// OLT, ONT/ONU, ODF 24P/48P, Splice Closure, FAT/NAP Box, PLC 1:8 Splitter,
+/// Media Converter, 24P 10G SFP+ Fiber Core Switch, and ATB Wall Rosette.
+fn build_fiber_optic_stencils() -> Vec<StencilDef> {
+    let mut out = Vec::with_capacity(10);
+
+    // 1. GPON / XGS-PON OLT (16-Port, 1U Rackmount)
+    {
+        let mut prims = vec![
+            VectorPrimitive::Rect {
+                nx: 0.0,
+                ny: 0.08,
+                nw: 0.035,
+                nh: 0.84,
+                radius: 1.5,
+                fill_token: Some("surface_alt".into()),
+                stroke_token: Some("muted".into()),
+                min_zoom: 0.0,
+            },
+            VectorPrimitive::Rect {
+                nx: 0.965,
+                ny: 0.08,
+                nw: 0.035,
+                nh: 0.84,
+                radius: 1.5,
+                fill_token: Some("surface_alt".into()),
+                stroke_token: Some("muted".into()),
+                min_zoom: 0.0,
+            },
+            VectorPrimitive::RackScrew {
+                ncx: 0.018,
+                ncy: 0.25,
+                min_zoom: 0.5,
+            },
+            VectorPrimitive::RackScrew {
+                ncx: 0.018,
+                ncy: 0.75,
+                min_zoom: 0.5,
+            },
+            VectorPrimitive::RackScrew {
+                ncx: 0.982,
+                ncy: 0.25,
+                min_zoom: 0.5,
+            },
+            VectorPrimitive::RackScrew {
+                ncx: 0.982,
+                ncy: 0.75,
+                min_zoom: 0.5,
+            },
+            VectorPrimitive::Rect {
+                nx: 0.035,
+                ny: 0.0,
+                nw: 0.93,
+                nh: 1.0,
+                radius: 3.0,
+                fill_token: Some("surface".into()),
+                stroke_token: Some("amber".into()),
+                min_zoom: 0.0,
+            },
+            VectorPrimitive::LedDot {
+                ncx: 0.06,
+                ncy: 0.28,
+                min_zoom: 0.45,
+            },
+            VectorPrimitive::LedDot {
+                ncx: 0.06,
+                ncy: 0.50,
+                min_zoom: 0.45,
+            },
+            VectorPrimitive::LedDot {
+                ncx: 0.06,
+                ncy: 0.72,
+                min_zoom: 0.45,
+            },
+            VectorPrimitive::PortRow {
+                nx: 0.12,
+                ny: 0.16,
+                nw: 0.56,
+                nh: 0.28,
+                count: 8,
+                kind: PortKind::Fiber,
+                min_zoom: 0.35,
+            },
+            VectorPrimitive::PortRow {
+                nx: 0.12,
+                ny: 0.56,
+                nw: 0.56,
+                nh: 0.28,
+                count: 8,
+                kind: PortKind::Fiber,
+                min_zoom: 0.35,
+            },
+            VectorPrimitive::PortRow {
+                nx: 0.72,
+                ny: 0.28,
+                nw: 0.22,
+                nh: 0.44,
+                count: 4,
+                kind: PortKind::Sfp,
+                min_zoom: 0.35,
+            },
+        ];
+        let mut ports = vec![
+            port(
+                "CON",
+                "CON",
+                0.085,
+                0.30,
+                PortDirection::Top,
+                PortKind::Serial,
+            ),
+            port(
+                "MGMT",
+                "MGMT",
+                0.085,
+                0.70,
+                PortDirection::Bottom,
+                PortKind::Rj45,
+            ),
+        ];
+        for i in 0..8u16 {
+            let nx = 0.12 + (i as f32 + 0.5) / 8.0 * 0.56;
+            ports.push(port(
+                &format!("PON{}", i * 2 + 1),
+                &format!("P{}", i * 2 + 1),
+                nx,
+                0.30,
+                PortDirection::Top,
+                PortKind::Fiber,
+            ));
+            ports.push(port(
+                &format!("PON{}", i * 2 + 2),
+                &format!("P{}", i * 2 + 2),
+                nx,
+                0.70,
+                PortDirection::Bottom,
+                PortKind::Fiber,
+            ));
+        }
+        for i in 0..4u16 {
+            let nx = 0.72 + (i as f32 + 0.5) / 4.0 * 0.22;
+            ports.push(port(
+                &format!("UPLINK{}", i + 1),
+                &format!("10G-{}", i + 1),
+                nx,
+                0.50,
+                PortDirection::Bottom,
+                PortKind::Sfp,
+            ));
+        }
+        prims.push(VectorPrimitive::Line {
+            nx1: 0.70,
+            ny1: 0.12,
+            nx2: 0.70,
+            ny2: 0.88,
+            stroke_token: "amber".into(),
+            width: 1.0,
+            min_zoom: 0.4,
+        });
+        out.push(make_custom_device(
+            "fiber_olt_16",
+            "GPON OLT 16-Port (1U)",
+            "OLT فیبر نوری ۱۶ پورت",
+            StencilCategory::FiberOptic,
+            &[
+                "fiber",
+                "olt",
+                "gpon",
+                "xgs-pon",
+                "ftth",
+                "optical",
+                "فیبر",
+                "نوری",
+                "ترمینال",
+            ],
+            400.0,
+            56.0,
+            Some(1),
+            Some(65),
+            prims,
+            ports,
+        ));
+    }
+
+    // 2. ONT / ONU Fiber Modem (4-Port + Wi-Fi)
+    {
+        let prims = vec![
+            VectorPrimitive::Line {
+                nx1: 0.22,
+                ny1: 0.02,
+                nx2: 0.22,
+                ny2: 0.30,
+                stroke_token: "muted".into(),
+                width: 2.2,
+                min_zoom: 0.0,
+            },
+            VectorPrimitive::Line {
+                nx1: 0.78,
+                ny1: 0.02,
+                nx2: 0.78,
+                ny2: 0.30,
+                stroke_token: "muted".into(),
+                width: 2.2,
+                min_zoom: 0.0,
+            },
+            VectorPrimitive::Rect {
+                nx: 0.06,
+                ny: 0.28,
+                nw: 0.88,
+                nh: 0.64,
+                radius: 8.0,
+                fill_token: Some("surface".into()),
+                stroke_token: Some("amber".into()),
+                min_zoom: 0.0,
+            },
+            VectorPrimitive::Rect {
+                nx: 0.12,
+                ny: 0.36,
+                nw: 0.76,
+                nh: 0.16,
+                radius: 3.0,
+                fill_token: Some("surface_alt".into()),
+                stroke_token: None,
+                min_zoom: 0.35,
+            },
+            VectorPrimitive::LedDot {
+                ncx: 0.18,
+                ncy: 0.44,
+                min_zoom: 0.45,
+            },
+            VectorPrimitive::LedDot {
+                ncx: 0.27,
+                ncy: 0.44,
+                min_zoom: 0.45,
+            },
+            VectorPrimitive::LedDot {
+                ncx: 0.36,
+                ncy: 0.44,
+                min_zoom: 0.45,
+            },
+            VectorPrimitive::PortRow {
+                nx: 0.12,
+                ny: 0.60,
+                nw: 0.16,
+                nh: 0.22,
+                count: 1,
+                kind: PortKind::Fiber,
+                min_zoom: 0.35,
+            },
+            VectorPrimitive::PortRow {
+                nx: 0.34,
+                ny: 0.60,
+                nw: 0.50,
+                nh: 0.22,
+                count: 4,
+                kind: PortKind::Rj45,
+                min_zoom: 0.35,
+            },
+        ];
+        let ports = vec![
+            port(
+                "PON",
+                "PON (SC/APC)",
+                0.20,
+                0.86,
+                PortDirection::Bottom,
+                PortKind::Fiber,
+            ),
+            port(
+                "LAN1",
+                "LAN1",
+                0.40,
+                0.86,
+                PortDirection::Bottom,
+                PortKind::Rj45,
+            ),
+            port(
+                "LAN2",
+                "LAN2",
+                0.52,
+                0.86,
+                PortDirection::Bottom,
+                PortKind::Rj45,
+            ),
+            port(
+                "LAN3",
+                "LAN3",
+                0.65,
+                0.86,
+                PortDirection::Bottom,
+                PortKind::Rj45,
+            ),
+            port(
+                "LAN4",
+                "LAN4",
+                0.78,
+                0.86,
+                PortDirection::Bottom,
+                PortKind::Rj45,
+            ),
+            port(
+                "WIFI",
+                "Wi-Fi",
+                0.50,
+                0.14,
+                PortDirection::Top,
+                PortKind::Wireless,
+            ),
+            port(
+                "PWR",
+                "12V DC",
+                0.94,
+                0.60,
+                PortDirection::Right,
+                PortKind::Power,
+            ),
+        ];
+        out.push(make_custom_device(
+            "fiber_ont_4p",
+            "Fiber ONT / ONU Modem",
+            "مودم فیبر نوری ONT",
+            StencilCategory::FiberOptic,
+            &[
+                "fiber", "ont", "onu", "ftth", "gpon", "modem", "فیبر", "مودم", "نوری",
+            ],
+            156.0,
+            92.0,
+            None,
+            Some(12),
+            prims,
+            ports,
+        ));
+    }
+
+    // 3. 24-Port Fiber ODF / Patch Panel (1U)
+    {
+        let mut prims = vec![
+            VectorPrimitive::Rect {
+                nx: 0.0,
+                ny: 0.06,
+                nw: 0.032,
+                nh: 0.88,
+                radius: 1.5,
+                fill_token: Some("surface_alt".into()),
+                stroke_token: Some("muted".into()),
+                min_zoom: 0.0,
+            },
+            VectorPrimitive::Rect {
+                nx: 0.968,
+                ny: 0.06,
+                nw: 0.032,
+                nh: 0.88,
+                radius: 1.5,
+                fill_token: Some("surface_alt".into()),
+                stroke_token: Some("muted".into()),
+                min_zoom: 0.0,
+            },
+            VectorPrimitive::RackScrew {
+                ncx: 0.016,
+                ncy: 0.50,
+                min_zoom: 0.5,
+            },
+            VectorPrimitive::RackScrew {
+                ncx: 0.984,
+                ncy: 0.50,
+                min_zoom: 0.5,
+            },
+            VectorPrimitive::Rect {
+                nx: 0.032,
+                ny: 0.0,
+                nw: 0.936,
+                nh: 1.0,
+                radius: 3.0,
+                fill_token: Some("surface".into()),
+                stroke_token: Some("amber".into()),
+                min_zoom: 0.0,
+            },
+            VectorPrimitive::Rect {
+                nx: 0.06,
+                ny: 0.10,
+                nw: 0.88,
+                nh: 0.14,
+                radius: 1.0,
+                fill_token: Some("surface_alt".into()),
+                stroke_token: None,
+                min_zoom: 0.4,
+            },
+        ];
+        let mut ports = Vec::with_capacity(24);
+        for g in 0..4u16 {
+            let gx = 0.065 + g as f32 * 0.222;
+            prims.push(VectorPrimitive::PortRow {
+                nx: gx,
+                ny: 0.34,
+                nw: 0.205,
+                nh: 0.48,
+                count: 6,
+                kind: PortKind::Fiber,
+                min_zoom: 0.35,
+            });
+            for i in 0..6u16 {
+                let num = g * 6 + i + 1;
+                let nx = gx + (i as f32 + 0.5) / 6.0 * 0.205;
+                ports.push(port(
+                    &format!("ODF{num}"),
+                    &format!("{num}"),
+                    nx,
+                    0.58,
+                    PortDirection::Bottom,
+                    PortKind::Fiber,
+                ));
+            }
+        }
+        out.push(make_custom_device(
+            "fiber_odf_24",
+            "24-Port Fiber ODF (1U)",
+            "پچ پنل فیبر نوری ۲۴ پورت (ODF)",
+            StencilCategory::FiberOptic,
+            &[
+                "fiber",
+                "odf",
+                "patch",
+                "panel",
+                "lc",
+                "sc",
+                "rack",
+                "فیبر",
+                "پچ پنل",
+            ],
+            380.0,
+            48.0,
+            Some(1),
+            Some(0),
+            prims,
+            ports,
+        ));
+    }
+
+    // 4. 48-Port Fiber ODF / Patch Panel (2U)
+    {
+        let mut prims = vec![
+            VectorPrimitive::Rect {
+                nx: 0.0,
+                ny: 0.05,
+                nw: 0.032,
+                nh: 0.90,
+                radius: 1.5,
+                fill_token: Some("surface_alt".into()),
+                stroke_token: Some("muted".into()),
+                min_zoom: 0.0,
+            },
+            VectorPrimitive::Rect {
+                nx: 0.968,
+                ny: 0.05,
+                nw: 0.032,
+                nh: 0.90,
+                radius: 1.5,
+                fill_token: Some("surface_alt".into()),
+                stroke_token: Some("muted".into()),
+                min_zoom: 0.0,
+            },
+            VectorPrimitive::RackScrew {
+                ncx: 0.016,
+                ncy: 0.22,
+                min_zoom: 0.5,
+            },
+            VectorPrimitive::RackScrew {
+                ncx: 0.016,
+                ncy: 0.78,
+                min_zoom: 0.5,
+            },
+            VectorPrimitive::RackScrew {
+                ncx: 0.984,
+                ncy: 0.22,
+                min_zoom: 0.5,
+            },
+            VectorPrimitive::RackScrew {
+                ncx: 0.984,
+                ncy: 0.78,
+                min_zoom: 0.5,
+            },
+            VectorPrimitive::Rect {
+                nx: 0.032,
+                ny: 0.0,
+                nw: 0.936,
+                nh: 1.0,
+                radius: 3.0,
+                fill_token: Some("surface".into()),
+                stroke_token: Some("amber".into()),
+                min_zoom: 0.0,
+            },
+        ];
+        let mut ports = Vec::with_capacity(24);
+        for row in 0..2u16 {
+            let ny = if row == 0 { 0.16 } else { 0.56 };
+            let port_ny = if row == 0 { 0.30 } else { 0.70 };
+            let dir = if row == 0 {
+                PortDirection::Top
+            } else {
+                PortDirection::Bottom
+            };
+            for g in 0..2u16 {
+                let gx = 0.065 + g as f32 * 0.455;
+                prims.push(VectorPrimitive::PortRow {
+                    nx: gx,
+                    ny,
+                    nw: 0.42,
+                    nh: 0.28,
+                    count: 6,
+                    kind: PortKind::Fiber,
+                    min_zoom: 0.35,
+                });
+                for i in 0..6u16 {
+                    let pair = row * 12 + g * 6 + i + 1;
+                    let nx = gx + (i as f32 + 0.5) / 6.0 * 0.42;
+                    ports.push(port(
+                        &format!("ODF{pair}"),
+                        &format!("D{pair}"),
+                        nx,
+                        port_ny,
+                        dir,
+                        PortKind::Fiber,
+                    ));
+                }
+            }
+        }
+        out.push(make_custom_device(
+            "fiber_odf_48",
+            "48-Port Fiber ODF (2U)",
+            "پچ پنل فیبر نوری ۴۸ پورت (ODF)",
+            StencilCategory::FiberOptic,
+            &[
+                "fiber",
+                "odf",
+                "48",
+                "patch",
+                "panel",
+                "duplex",
+                "rack",
+                "فیبر",
+                "پچ پنل",
+            ],
+            400.0,
+            82.0,
+            Some(2),
+            Some(0),
+            prims,
+            ports,
+        ));
+    }
+
+    // 5. Outdoor Fiber Splice Closure (IP68 Dome/Inline)
+    {
+        let prims = vec![
+            VectorPrimitive::Rect {
+                nx: 0.08,
+                ny: 0.14,
+                nw: 0.84,
+                nh: 0.72,
+                radius: 18.0,
+                fill_token: Some("surface".into()),
+                stroke_token: Some("amber".into()),
+                min_zoom: 0.0,
+            },
+            VectorPrimitive::Rect {
+                nx: 0.22,
+                ny: 0.26,
+                nw: 0.56,
+                nh: 0.48,
+                radius: 6.0,
+                fill_token: Some("surface_alt".into()),
+                stroke_token: Some("muted".into()),
+                min_zoom: 0.35,
+            },
+            VectorPrimitive::Line {
+                nx1: 0.28,
+                ny1: 0.42,
+                nx2: 0.72,
+                ny2: 0.42,
+                stroke_token: "amber".into(),
+                width: 1.6,
+                min_zoom: 0.4,
+            },
+            VectorPrimitive::Line {
+                nx1: 0.28,
+                ny1: 0.58,
+                nx2: 0.72,
+                ny2: 0.58,
+                stroke_token: "cyan".into(),
+                width: 1.6,
+                min_zoom: 0.4,
+            },
+            VectorPrimitive::Circle {
+                ncx: 0.50,
+                ncy: 0.50,
+                nr: 0.10,
+                fill_token: Some("amber".into()),
+                stroke_token: None,
+                min_zoom: 0.45,
+            },
+        ];
+        let ports = vec![
+            port(
+                "TRUNK_IN",
+                "Trunk In",
+                0.06,
+                0.38,
+                PortDirection::Left,
+                PortKind::Fiber,
+            ),
+            port(
+                "TRUNK_OUT",
+                "Trunk Out",
+                0.94,
+                0.38,
+                PortDirection::Right,
+                PortKind::Fiber,
+            ),
+            port(
+                "BRANCH_1",
+                "Branch 1",
+                0.06,
+                0.64,
+                PortDirection::Left,
+                PortKind::Fiber,
+            ),
+            port(
+                "BRANCH_2",
+                "Branch 2",
+                0.94,
+                0.64,
+                PortDirection::Right,
+                PortKind::Fiber,
+            ),
+        ];
+        out.push(make_custom_device(
+            "fiber_splice_closure",
+            "Fiber Splice Closure (IP68)",
+            "مفصل فیبر نوری (Splice Closure)",
+            StencilCategory::FiberOptic,
+            &[
+                "fiber", "splice", "closure", "joint", "box", "outdoor", "مفصل", "فیبر",
+            ],
+            150.0,
+            80.0,
+            None,
+            Some(0),
+            prims,
+            ports,
+        ));
+    }
+
+    // 6. FAT / NAP Fiber Distribution Box (16-Port)
+    {
+        let mut prims = vec![
+            VectorPrimitive::Rect {
+                nx: 0.08,
+                ny: 0.06,
+                nw: 0.84,
+                nh: 0.88,
+                radius: 8.0,
+                fill_token: Some("surface".into()),
+                stroke_token: Some("amber".into()),
+                min_zoom: 0.0,
+            },
+            VectorPrimitive::Rect {
+                nx: 0.16,
+                ny: 0.14,
+                nw: 0.68,
+                nh: 0.28,
+                radius: 4.0,
+                fill_token: Some("surface_alt".into()),
+                stroke_token: Some("muted".into()),
+                min_zoom: 0.35,
+            },
+            VectorPrimitive::PortRow {
+                nx: 0.16,
+                ny: 0.52,
+                nw: 0.68,
+                nh: 0.26,
+                count: 8,
+                kind: PortKind::Fiber,
+                min_zoom: 0.35,
+            },
+            VectorPrimitive::Circle {
+                ncx: 0.84,
+                ncy: 0.28,
+                nr: 0.04,
+                fill_token: Some("amber".into()),
+                stroke_token: None,
+                min_zoom: 0.4,
+            },
+        ];
+        prims.push(VectorPrimitive::Line {
+            nx1: 0.22,
+            ny1: 0.28,
+            nx2: 0.76,
+            ny2: 0.28,
+            stroke_token: "amber".into(),
+            width: 1.5,
+            min_zoom: 0.4,
+        });
+        let mut ports = vec![
+            port(
+                "FEEDER",
+                "Feeder",
+                0.50,
+                0.06,
+                PortDirection::Top,
+                PortKind::Fiber,
+            ),
+            port(
+                "EXPRESS",
+                "Express",
+                0.92,
+                0.28,
+                PortDirection::Right,
+                PortKind::Fiber,
+            ),
+        ];
+        for i in 0..8u16 {
+            let nx = 0.16 + (i as f32 + 0.5) / 8.0 * 0.68;
+            ports.push(port(
+                &format!("DROP{}", i + 1),
+                &format!("D{}", i + 1),
+                nx,
+                0.90,
+                PortDirection::Bottom,
+                PortKind::Fiber,
+            ));
+        }
+        out.push(make_custom_device(
+            "fiber_fat_box",
+            "FAT / NAP Distribution Box",
+            "جعبه تقسیم فیبر نوری (FAT/NAP)",
+            StencilCategory::FiberOptic,
+            &[
+                "fiber",
+                "fat",
+                "nap",
+                "ftth",
+                "distribution",
+                "box",
+                "جعبه تقسیم",
+                "فیبر",
+            ],
+            150.0,
+            120.0,
+            None,
+            Some(0),
+            prims,
+            ports,
+        ));
+    }
+
+    // 7. PLC Optical Splitter 1:8
+    {
+        let mut prims = vec![
+            VectorPrimitive::Rect {
+                nx: 0.10,
+                ny: 0.12,
+                nw: 0.80,
+                nh: 0.76,
+                radius: 6.0,
+                fill_token: Some("surface".into()),
+                stroke_token: Some("amber".into()),
+                min_zoom: 0.0,
+            },
+            VectorPrimitive::Line {
+                nx1: 0.10,
+                ny1: 0.50,
+                nx2: 0.42,
+                ny2: 0.50,
+                stroke_token: "amber".into(),
+                width: 2.0,
+                min_zoom: 0.0,
+            },
+            VectorPrimitive::Rect {
+                nx: 0.40,
+                ny: 0.34,
+                nw: 0.20,
+                nh: 0.32,
+                radius: 3.0,
+                fill_token: Some("surface_alt".into()),
+                stroke_token: Some("amber".into()),
+                min_zoom: 0.25,
+            },
+        ];
+        let mut ports = vec![port(
+            "IN",
+            "IN (1)",
+            0.08,
+            0.50,
+            PortDirection::Left,
+            PortKind::Fiber,
+        )];
+        for i in 0..8u16 {
+            let ny = 0.18 + (i as f32) * (0.64 / 7.0);
+            prims.push(VectorPrimitive::Line {
+                nx1: 0.60,
+                ny1: 0.50,
+                nx2: 0.90,
+                ny2: ny,
+                stroke_token: "cyan".into(),
+                width: 1.0,
+                min_zoom: 0.35,
+            });
+            ports.push(port(
+                &format!("OUT{}", i + 1),
+                &format!("O{}", i + 1),
+                0.92,
+                ny,
+                PortDirection::Right,
+                PortKind::Fiber,
+            ));
+        }
+        out.push(make_custom_device(
+            "fiber_splitter_1x8",
+            "PLC Optical Splitter 1:8",
+            "اسپلیتر نوری PLC 1:8",
+            StencilCategory::FiberOptic,
+            &[
+                "fiber",
+                "splitter",
+                "plc",
+                "1:8",
+                "ftth",
+                "gpon",
+                "اسپلیتر",
+                "فیبر",
+            ],
+            148.0,
+            96.0,
+            None,
+            Some(0),
+            prims,
+            ports,
+        ));
+    }
+
+    // 8. Gigabit Fiber Media Converter
+    {
+        let prims = vec![
+            VectorPrimitive::Rect {
+                nx: 0.06,
+                ny: 0.12,
+                nw: 0.88,
+                nh: 0.76,
+                radius: 6.0,
+                fill_token: Some("surface".into()),
+                stroke_token: Some("amber".into()),
+                min_zoom: 0.0,
+            },
+            VectorPrimitive::LedDot {
+                ncx: 0.20,
+                ncy: 0.28,
+                min_zoom: 0.4,
+            },
+            VectorPrimitive::LedDot {
+                ncx: 0.32,
+                ncy: 0.28,
+                min_zoom: 0.4,
+            },
+            VectorPrimitive::PortRow {
+                nx: 0.14,
+                ny: 0.44,
+                nw: 0.30,
+                nh: 0.32,
+                count: 1,
+                kind: PortKind::Sfp,
+                min_zoom: 0.3,
+            },
+            VectorPrimitive::Line {
+                nx1: 0.47,
+                ny1: 0.60,
+                nx2: 0.53,
+                ny2: 0.60,
+                stroke_token: "cyan".into(),
+                width: 2.0,
+                min_zoom: 0.3,
+            },
+            VectorPrimitive::PortRow {
+                nx: 0.56,
+                ny: 0.44,
+                nw: 0.30,
+                nh: 0.32,
+                count: 1,
+                kind: PortKind::Rj45,
+                min_zoom: 0.3,
+            },
+        ];
+        let ports = vec![
+            port(
+                "FIBER",
+                "SFP / FX",
+                0.06,
+                0.60,
+                PortDirection::Left,
+                PortKind::Sfp,
+            ),
+            port(
+                "ETH",
+                "RJ45 TX",
+                0.94,
+                0.60,
+                PortDirection::Right,
+                PortKind::Rj45,
+            ),
+            port(
+                "PWR",
+                "5V DC",
+                0.50,
+                0.92,
+                PortDirection::Bottom,
+                PortKind::Power,
+            ),
+        ];
+        out.push(make_custom_device(
+            "fiber_media_converter",
+            "Fiber Media Converter",
+            "مبدل فیبر نوری (Media Converter)",
+            StencilCategory::FiberOptic,
+            &["fiber", "media", "converter", "sfp", "rj45", "مبدل", "فیبر"],
+            132.0,
+            74.0,
+            None,
+            Some(5),
+            prims,
+            ports,
+        ));
+    }
+
+    // 9. 24-Port 10G SFP+ Fiber Core Switch (1U)
+    {
+        let mut prims = vec![
+            VectorPrimitive::Rect {
+                nx: 0.0,
+                ny: 0.08,
+                nw: 0.035,
+                nh: 0.84,
+                radius: 1.5,
+                fill_token: Some("surface_alt".into()),
+                stroke_token: Some("muted".into()),
+                min_zoom: 0.0,
+            },
+            VectorPrimitive::Rect {
+                nx: 0.965,
+                ny: 0.08,
+                nw: 0.035,
+                nh: 0.84,
+                radius: 1.5,
+                fill_token: Some("surface_alt".into()),
+                stroke_token: Some("muted".into()),
+                min_zoom: 0.0,
+            },
+            VectorPrimitive::RackScrew {
+                ncx: 0.018,
+                ncy: 0.25,
+                min_zoom: 0.5,
+            },
+            VectorPrimitive::RackScrew {
+                ncx: 0.018,
+                ncy: 0.75,
+                min_zoom: 0.5,
+            },
+            VectorPrimitive::RackScrew {
+                ncx: 0.982,
+                ncy: 0.25,
+                min_zoom: 0.5,
+            },
+            VectorPrimitive::RackScrew {
+                ncx: 0.982,
+                ncy: 0.75,
+                min_zoom: 0.5,
+            },
+            VectorPrimitive::Rect {
+                nx: 0.035,
+                ny: 0.0,
+                nw: 0.93,
+                nh: 1.0,
+                radius: 3.0,
+                fill_token: Some("surface".into()),
+                stroke_token: Some("amber".into()),
+                min_zoom: 0.0,
+            },
+            VectorPrimitive::LedDot {
+                ncx: 0.06,
+                ncy: 0.30,
+                min_zoom: 0.45,
+            },
+            VectorPrimitive::LedDot {
+                ncx: 0.06,
+                ncy: 0.70,
+                min_zoom: 0.45,
+            },
+        ];
+        let mut ports = vec![port(
+            "CON",
+            "CON",
+            0.09,
+            0.50,
+            PortDirection::Top,
+            PortKind::Serial,
+        )];
+        for g in 0..2u16 {
+            let gx = 0.13 + g as f32 * 0.31;
+            prims.push(VectorPrimitive::PortRow {
+                nx: gx,
+                ny: 0.16,
+                nw: 0.29,
+                nh: 0.28,
+                count: 6,
+                kind: PortKind::Sfp,
+                min_zoom: 0.35,
+            });
+            prims.push(VectorPrimitive::PortRow {
+                nx: gx,
+                ny: 0.56,
+                nw: 0.29,
+                nh: 0.28,
+                count: 6,
+                kind: PortKind::Sfp,
+                min_zoom: 0.35,
+            });
+            for i in 0..6u16 {
+                let odd = g * 12 + i * 2 + 1;
+                let even = odd + 1;
+                let nx = gx + (i as f32 + 0.5) / 6.0 * 0.29;
+                ports.push(port(
+                    &format!("Te1/0/{odd}"),
+                    &format!("{odd}"),
+                    nx,
+                    0.30,
+                    PortDirection::Top,
+                    PortKind::Sfp,
+                ));
+                ports.push(port(
+                    &format!("Te1/0/{even}"),
+                    &format!("{even}"),
+                    nx,
+                    0.70,
+                    PortDirection::Bottom,
+                    PortKind::Sfp,
+                ));
+            }
+        }
+        prims.push(VectorPrimitive::PortRow {
+            nx: 0.76,
+            ny: 0.24,
+            nw: 0.18,
+            nh: 0.52,
+            count: 4,
+            kind: PortKind::Fiber,
+            min_zoom: 0.35,
+        });
+        for i in 0..4u16 {
+            let nx = 0.76 + (i as f32 + 0.5) / 4.0 * 0.18;
+            ports.push(port(
+                &format!("QSFP{}", i + 1),
+                &format!("40G-{}", i + 1),
+                nx,
+                0.50,
+                PortDirection::Bottom,
+                PortKind::Fiber,
+            ));
+        }
+        out.push(make_custom_device(
+            "fiber_core_switch",
+            "24-Port 10G SFP+ Fiber Switch",
+            "سوئیچ هسته فیبر ۲۴ پورت SFP+",
+            StencilCategory::FiberOptic,
+            &[
+                "fiber",
+                "switch",
+                "sfp+",
+                "10g",
+                "qsfp",
+                "core",
+                "aggregation",
+                "سوئیچ",
+                "فیبر",
+            ],
+            420.0,
+            56.0,
+            Some(1),
+            Some(75),
+            prims,
+            ports,
+        ));
+    }
+
+    // 10. Fiber Wall Outlet (ATB / Rosette)
+    {
+        let prims = vec![
+            VectorPrimitive::Rect {
+                nx: 0.10,
+                ny: 0.10,
+                nw: 0.80,
+                nh: 0.80,
+                radius: 8.0,
+                fill_token: Some("surface".into()),
+                stroke_token: Some("amber".into()),
+                min_zoom: 0.0,
+            },
+            VectorPrimitive::Rect {
+                nx: 0.22,
+                ny: 0.22,
+                nw: 0.56,
+                nh: 0.56,
+                radius: 4.0,
+                fill_token: Some("surface_alt".into()),
+                stroke_token: Some("muted".into()),
+                min_zoom: 0.35,
+            },
+            VectorPrimitive::PortRow {
+                nx: 0.30,
+                ny: 0.38,
+                nw: 0.40,
+                nh: 0.26,
+                count: 2,
+                kind: PortKind::Fiber,
+                min_zoom: 0.3,
+            },
+        ];
+        let ports = vec![
+            port(
+                "SC1",
+                "SC/APC 1",
+                0.40,
+                0.86,
+                PortDirection::Bottom,
+                PortKind::Fiber,
+            ),
+            port(
+                "SC2",
+                "SC/APC 2",
+                0.60,
+                0.86,
+                PortDirection::Bottom,
+                PortKind::Fiber,
+            ),
+        ];
+        out.push(make_custom_device(
+            "fiber_wall_outlet",
+            "Fiber Wall Outlet (ATB)",
+            "پریز فیبر نوری دیواری (ATB)",
+            StencilCategory::FiberOptic,
+            &[
+                "fiber", "atb", "rosette", "outlet", "wall", "ftth", "پریز", "فیبر",
+            ],
+            88.0,
+            88.0,
+            None,
+            Some(0),
+            prims,
+            ports,
+        ));
+    }
+
+    out
+}
+
 fn build_builtin_stencils() -> Vec<StencilDef> {
     let mut patch_ports = Vec::with_capacity(24);
     let mut patch_prims = vec![
@@ -1157,7 +2319,7 @@ fn build_builtin_stencils() -> Vec<StencilDef> {
         }
     }
 
-    vec![
+    let base = vec![
         // A. Rack & Infrastructure
         make_rack("rack_6u_wall", 6, true),
         make_rack("rack_9u_wall", 9, true),
@@ -4750,7 +5912,10 @@ fn build_builtin_stencils() -> Vec<StencilDef> {
                 ),
             ],
         ),
-    ]
+    ];
+    let mut all = base;
+    all.extend(build_fiber_optic_stencils());
+    all
 }
 
 #[cfg(test)]
@@ -4883,5 +6048,36 @@ mod tests {
         let en_results = search_stencils("mesh", Some(StencilCategory::Wireless));
         assert_eq!(en_results.len(), 1);
         assert_eq!(en_results[0].id, "wifi_mesh_node");
+    }
+
+    #[test]
+    fn fiber_optic_stencils_are_registered_with_fiber_ports_and_bilingual_search() {
+        let required_ids = [
+            "fiber_olt_16",
+            "fiber_ont_4p",
+            "fiber_odf_24",
+            "fiber_odf_48",
+            "fiber_splice_closure",
+            "fiber_fat_box",
+            "fiber_splitter_1x8",
+            "fiber_media_converter",
+            "fiber_core_switch",
+            "fiber_wall_outlet",
+        ];
+        for id in required_ids {
+            let st = find_stencil(id).unwrap_or_else(|| panic!("missing fiber stencil {id}"));
+            assert_eq!(st.category, StencilCategory::FiberOptic);
+            assert!(
+                st.ports
+                    .iter()
+                    .any(|p| matches!(p.kind, PortKind::Fiber | PortKind::Sfp)),
+                "fiber stencil {id} must have at least one Fiber or SFP port"
+            );
+        }
+        let fa = search_stencils("فیبر", Some(StencilCategory::FiberOptic));
+        assert_eq!(fa.len(), 10);
+        let en = search_stencils("olt", Some(StencilCategory::FiberOptic));
+        assert_eq!(en.len(), 1);
+        assert_eq!(en[0].id, "fiber_olt_16");
     }
 }

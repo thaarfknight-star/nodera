@@ -51,13 +51,20 @@ fn coverage_radius_px(s: &Shape) -> Option<f32> {
 }
 
 fn page_bounds(page: &Page, pad: f32) -> (f32, f32, f32, f32) {
-    if page.shapes.is_empty() {
+    let has_fp = page.floor_plan.as_ref().is_some_and(|fp| fp.visible);
+    if page.shapes.is_empty() && !has_fp {
         return (0.0, 0.0, 800.0, 500.0);
     }
     let mut min_x = f32::MAX;
     let mut min_y = f32::MAX;
     let mut max_x = f32::MIN;
     let mut max_y = f32::MIN;
+    if let Some(fp) = page.floor_plan.as_ref().filter(|fp| fp.visible) {
+        min_x = min_x.min(fp.x);
+        min_y = min_y.min(fp.y);
+        max_x = max_x.max(fp.x + fp.width);
+        max_y = max_y.max(fp.y + fp.height);
+    }
     for s in &page.shapes {
         min_x = min_x.min(s.rect.x);
         min_y = min_y.min(s.rect.y);
@@ -181,6 +188,25 @@ pub fn export_svg(path: &Path, doc: &Document, opts: &ExportOptions) -> Result<(
             "<rect x=\"0\" y=\"0\" width=\"{w:.1}\" height=\"{h:.1}\" fill=\"#F4F7FB\"/>\n"
         )),
         ExportBackground::Transparent => {}
+    }
+
+    // Optional CAD / architectural floor-plan underlay
+    if let Some(fp) = page.floor_plan.as_ref().filter(|fp| fp.visible) {
+        let fx = fp.x - ox;
+        let fy = fp.y - oy;
+        let filter_attr = if dark_bg && fp.invert_in_dark {
+            r#" style="filter:invert(0.88) hue-rotate(180deg)""#
+        } else {
+            ""
+        };
+        body.push_str(&format!(
+            r#"<image href="{}" x="{fx:.1}" y="{fy:.1}" width="{:.1}" height="{:.1}" opacity="{:.3}" preserveAspectRatio="none"{filter_attr}/>"#,
+            xml_esc(&fp.data_url),
+            fp.width,
+            fp.height,
+            fp.opacity.clamp(0.05, 1.0)
+        ));
+        body.push('\n');
     }
 
     // Wireless signal coverage rings

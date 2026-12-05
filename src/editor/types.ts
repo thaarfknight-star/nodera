@@ -42,6 +42,7 @@ export type PortKind =
 export type StencilCategory =
   | "RackInfrastructure"
   | "ActiveNetwork"
+  | "FiberOptic"
   | "Wireless"
   | "CctvSecurity"
   | "AccessControl"
@@ -167,6 +168,22 @@ export interface Layer {
   locked: boolean;
 }
 
+export interface FloorPlanUnderlay {
+  name: string;
+  format: string;
+  data_url: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  opacity: number;
+  visible: boolean;
+  locked: boolean;
+  invert_in_dark: boolean;
+  pixels_per_meter: number;
+  entity_count?: number | null;
+}
+
 export interface Page {
   id: number;
   name: string;
@@ -174,6 +191,7 @@ export interface Page {
   shapes: Shape[];
   connectors: Connector[];
   camera: Camera;
+  floor_plan?: FloorPlanUnderlay | null;
 }
 
 export interface DocumentModel {
