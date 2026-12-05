@@ -20,6 +20,26 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.9.1",
+    date: "2026-12-05",
+    title: {
+      en: "PDF Architectural Floor Plan Import (Multi-Page High-DPI)",
+      fa: "پشتیبانی از ورود نقشه‌های ساختمانی PDF (تک‌صفحه و چندصفحه)",
+    },
+    features: {
+      en: [
+        "Added high-DPI PDF floor plan import directly inside the CAD / PDF Plan tool, with automatic dark-mode line inversion and multi-page floor switching (◀ 1/N ▶).",
+      ],
+      fa: [
+        "افزودن امکان ورود مستقیم فایل‌های PDF نقشه ساختمان با کیفیت بالا (High-DPI) در ابزار «نقشه CAD/PDF»، به همراه معکوس‌سازی رنگ در تم تاریک و جابه‌جایی بین صفحات برای فایل‌های PDF چندطبقه.",
+      ],
+    },
+    fixes: {
+      en: [],
+      fa: [],
+    },
+  },
+  {
     version: "1.9.0",
     date: "2026-12-05",
     title: {

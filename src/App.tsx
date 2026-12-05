@@ -9,6 +9,7 @@ import { ConnectedPortVisual, getCameraLensOrigin, StencilRenderer } from "./com
 import { ChangelogChangesView, WhatsNewModal } from "./components/WhatsNewModal";
 import { markVersionSeen, parseRemoteReleaseNotes, shouldShowWhatsNew } from "./data/changelog";
 import { ZoomControls } from "./components/ZoomControls";
+import { clearCachedPdf, hasCachedPdf, renderPdfFloorPlanPage } from "./editor/pdfFloorPlan";
 import {
   alignShapes,
   CABLE_TYPE_OPTIONS,
@@ -938,8 +939,21 @@ export default function App() {
   const handleImportFloorPlan = useCallback(async () => {
     setOpenMenu(null);
     try {
-      const fp = await invoke<FloorPlanUnderlay | null>("import_floorplan_dialog");
-      if (!fp) return;
+      const rawFp = await invoke<FloorPlanUnderlay | null>("import_floorplan_dialog");
+      if (!rawFp) return;
+      let fp: FloorPlanUnderlay = rawFp;
+      if (rawFp.format === "pdf") {
+        setStatusMsg(lang === "fa" ? "در حال رندر نقشه PDF با کیفیت بالا..." : "Rendering high-DPI PDF floor plan...");
+        const rendered = await renderPdfFloorPlanPage({ dataUrl: rawFp.data_url, cacheKey: rawFp.name }, 1);
+        fp = {
+          ...rawFp,
+          data_url: rendered.pngDataUrl,
+          width: rendered.width,
+          height: rendered.height,
+          pdf_page: rendered.pageNumber,
+          pdf_total_pages: rendered.numPages,
+        };
+      }
       setHistory((h) => {
         const nextDoc: DocumentModel = {
           ...h.present,
@@ -950,20 +964,65 @@ export default function App() {
         return commitChange(h, nextDoc);
       });
       setTimeout(() => fitViewToFloorPlan(fp), 30);
-      const countNote = fp.entity_count ? ` (${fp.entity_count} CAD entities)` : "";
+      const extraNote = fp.entity_count
+        ? ` (${fp.entity_count} CAD entities)`
+        : fp.pdf_total_pages && fp.pdf_total_pages > 1
+        ? ` (${fp.pdf_total_pages} pages)`
+        : "";
       setStatusMsg(
         lang === "fa"
-          ? `نقشه ساختمانی بارگذاری شد: ${fp.name}${countNote}`
-          : `Loaded floor plan: ${fp.name}${countNote}`
+          ? `نقشه ساختمانی بارگذاری شد: ${fp.name}${extraNote}`
+          : `Loaded floor plan: ${fp.name}${extraNote}`
       );
     } catch (err) {
       setErrorBanner(
         lang === "fa"
-          ? `خطا در ورود نقشه CAD: ${String(err)}`
-          : `CAD / Floor plan import failed: ${String(err)}`
+          ? `خطا در ورود نقشه CAD / PDF: ${String(err)}`
+          : `CAD / PDF floor plan import failed: ${String(err)}`
       );
     }
   }, [fitViewToFloorPlan, lang]);
+
+  const switchPdfFloorPlanPage = useCallback(
+    async (delta: number) => {
+      const fp = activePage.floor_plan;
+      if (!fp || fp.format !== "pdf" || !fp.pdf_total_pages) return;
+      const nextPage = Math.max(1, Math.min(fp.pdf_total_pages, (fp.pdf_page ?? 1) + delta));
+      if (nextPage === (fp.pdf_page ?? 1)) return;
+      if (!hasCachedPdf(fp.name)) {
+        setErrorBanner(
+          lang === "fa"
+            ? "برای تغییر صفحه، فایل PDF را مجدداً وارد کنید."
+            : "Please re-import the PDF file to switch pages."
+        );
+        return;
+      }
+      try {
+        const rendered = await renderPdfFloorPlanPage({ cacheKey: fp.name }, nextPage);
+        setHistory((h) => {
+          const pages = h.present.pages.map((p, idx) =>
+            idx === h.present.active_page_index && p.floor_plan
+              ? {
+                  ...p,
+                  floor_plan: {
+                    ...p.floor_plan,
+                    data_url: rendered.pngDataUrl,
+                    width: rendered.width,
+                    height: rendered.height,
+                    pdf_page: rendered.pageNumber,
+                    pdf_total_pages: rendered.numPages,
+                  },
+                }
+              : p
+          );
+          return { ...h, present: { ...h.present, pages } };
+        });
+      } catch (err) {
+        setErrorBanner(String(err));
+      }
+    },
+    [activePage.floor_plan, lang]
+  );
 
   const updateFloorPlan = useCallback((patch: Partial<FloorPlanUnderlay>) => {
     setHistory((h) => {
@@ -976,6 +1035,9 @@ export default function App() {
   }, []);
 
   const removeFloorPlan = useCallback(() => {
+    if (activePage.floor_plan?.format === "pdf") {
+      clearCachedPdf(activePage.floor_plan.name);
+    }
     setHistory((h) => {
       const nextDoc: DocumentModel = {
         ...h.present,
@@ -2753,11 +2815,11 @@ export default function App() {
                 onClick={handleImportFloorPlan}
                 title={
                   lang === "fa"
-                    ? "ورود نقشه CAD (.dxf) یا پلان ساختمانی (.svg, .png, .jpg)"
-                    : "Import CAD (.dxf) or Building Floor Plan (.svg, .png, .jpg)"
+                    ? "ورود نقشه CAD (.dxf)، فایل PDF یا پلان ساختمانی (.svg, .png, .jpg)"
+                    : "Import CAD (.dxf), PDF, or Building Floor Plan (.svg, .png, .jpg)"
                 }
               >
-                {lang === "fa" ? "📐 نقشه CAD" : "📐 CAD Plan"}
+                {lang === "fa" ? "📐 نقشه CAD/PDF" : "📐 CAD / PDF"}
               </button>
               <button
                 className={`btn ${touchMode ? "active" : ""}`}
@@ -3518,6 +3580,33 @@ export default function App() {
                       ? ` (${activePage.floor_plan.entity_count})`
                       : ""}
                   </span>
+                  {activePage.floor_plan.format === "pdf" &&
+                    (activePage.floor_plan.pdf_total_pages ?? 1) > 1 && (
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>
+                        <button
+                          className="btn btn-xs"
+                          disabled={(activePage.floor_plan.pdf_page ?? 1) <= 1}
+                          onClick={() => void switchPdfFloorPlanPage(-1)}
+                          title={lang === "fa" ? "صفحه قبل PDF" : "Previous PDF page"}
+                        >
+                          ◀
+                        </button>
+                        <span style={{ fontSize: 11 }}>
+                          {activePage.floor_plan.pdf_page ?? 1}/{activePage.floor_plan.pdf_total_pages}
+                        </span>
+                        <button
+                          className="btn btn-xs"
+                          disabled={
+                            (activePage.floor_plan.pdf_page ?? 1) >=
+                            (activePage.floor_plan.pdf_total_pages ?? 1)
+                          }
+                          onClick={() => void switchPdfFloorPlanPage(1)}
+                          title={lang === "fa" ? "صفحه بعد PDF" : "Next PDF page"}
+                        >
+                          ▶
+                        </button>
+                      </span>
+                    )}
                   <button
                     className={`btn btn-xs ${activePage.floor_plan.visible ? "active" : ""}`}
                     onClick={() => updateFloorPlan({ visible: !activePage.floor_plan!.visible })}
