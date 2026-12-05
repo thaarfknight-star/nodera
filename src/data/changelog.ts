@@ -20,6 +20,26 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.11.1",
+    date: "2026-12-05",
+    title: {
+      en: "Header Export Menu Shortcuts for Read-Only Viewers",
+      fa: "افزودن دو خروجی فقط‌خواندنی به منوی خروجی هدر",
+    },
+    features: {
+      en: [
+        "Added Read-Only Viewer (.noderaview) and Interactive Web Viewer (.html) directly to the top header Export dropdown menu.",
+      ],
+      fa: [
+        "افزودن مستقیم گزینه‌های «نمایشگر فقط‌خواندنی (.noderaview)» و «نمایشگر تعاملی وب (.html)» به منوی کشویی خروجی در هدر بالا.",
+      ],
+    },
+    fixes: {
+      en: [],
+      fa: [],
+    },
+  },
+  {
     version: "1.11.0",
     date: "2026-12-05",
     title: {
