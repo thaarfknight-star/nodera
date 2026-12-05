@@ -344,6 +344,7 @@ export default function App() {
     resizeShapeId?: number;
     rotateShapeId?: number;
     rotateCenter?: Point;
+    floorLayerId?: number;
     origFloorX?: number;
     origFloorY?: number;
   }>({
@@ -955,10 +956,22 @@ export default function App() {
         };
       }
       setHistory((h) => {
+        const newLayerId = h.present.next_id;
+        const newLayer = {
+          id: newLayerId,
+          name: `📐 ${fp.name}`,
+          visible: true,
+          locked: true,
+          opacity: fp.opacity,
+          floor_plan: fp,
+        };
         const nextDoc: DocumentModel = {
           ...h.present,
+          next_id: newLayerId + 1,
           pages: h.present.pages.map((p, idx) =>
-            idx === h.present.active_page_index ? { ...p, floor_plan: fp } : p
+            idx === h.present.active_page_index
+              ? { ...p, layers: [...p.layers, newLayer] }
+              : p
           ),
         };
         return commitChange(h, nextDoc);
@@ -982,6 +995,52 @@ export default function App() {
       );
     }
   }, [fitViewToFloorPlan, lang]);
+
+  const updateLayerFloorPlan = useCallback((layerId: number, patch: Partial<FloorPlanUnderlay>) => {
+    setHistory((h) => {
+      const pages = h.present.pages.map((p, idx) => {
+        if (idx !== h.present.active_page_index) return p;
+        return {
+          ...p,
+          layers: p.layers.map((l) =>
+            l.id === layerId && l.floor_plan
+              ? { ...l, floor_plan: { ...l.floor_plan, ...patch } }
+              : l
+          ),
+        };
+      });
+      return { ...h, present: { ...h.present, pages } };
+    });
+  }, []);
+
+  const switchLayerPdfPage = useCallback(
+    async (layerId: number, fp: FloorPlanUnderlay, delta: number) => {
+      if (fp.format !== "pdf" || !fp.pdf_total_pages) return;
+      const nextPage = Math.max(1, Math.min(fp.pdf_total_pages, (fp.pdf_page ?? 1) + delta));
+      if (nextPage === (fp.pdf_page ?? 1)) return;
+      if (!hasCachedPdf(fp.name)) {
+        setErrorBanner(
+          lang === "fa"
+            ? "برای تغییر صفحه، فایل PDF را مجدداً وارد کنید."
+            : "Please re-import the PDF file to switch pages."
+        );
+        return;
+      }
+      try {
+        const rendered = await renderPdfFloorPlanPage({ cacheKey: fp.name }, nextPage);
+        updateLayerFloorPlan(layerId, {
+          data_url: rendered.pngDataUrl,
+          width: rendered.width,
+          height: rendered.height,
+          pdf_page: rendered.pageNumber,
+          pdf_total_pages: rendered.numPages,
+        });
+      } catch (err) {
+        setErrorBanner(String(err));
+      }
+    },
+    [lang, updateLayerFloorPlan]
+  );
 
   const switchPdfFloorPlanPage = useCallback(
     async (delta: number) => {
@@ -1964,9 +2023,21 @@ export default function App() {
       const dyWorld = (screenPt.y - st.startScreen.y) / activePage.camera.zoom;
       const nx = (st.origFloorX ?? 0) + dxWorld;
       const ny = (st.origFloorY ?? 0) + dyWorld;
-      mutateActivePage((p) =>
-        p.floor_plan ? { ...p, floor_plan: { ...p.floor_plan, x: nx, y: ny } } : p
-      );
+      if (st.floorLayerId !== undefined) {
+        const lid = st.floorLayerId;
+        mutateActivePage((p) => ({
+          ...p,
+          layers: p.layers.map((l) =>
+            l.id === lid && l.floor_plan
+              ? { ...l, floor_plan: { ...l.floor_plan, x: nx, y: ny } }
+              : l
+          ),
+        }));
+      } else {
+        mutateActivePage((p) =>
+          p.floor_plan ? { ...p, floor_plan: { ...p.floor_plan, x: nx, y: ny } } : p
+        );
+      }
       return;
     }
     const worldPt = screenToWorld(screenPt, activePage.camera);
@@ -2811,7 +2882,7 @@ export default function App() {
 
             <div className="tool-group">
               <button
-                className={`btn ${activePage.floor_plan ? "active" : ""}`}
+                className={`btn ${activePage.floor_plan || activePage.layers.some((l) => l.floor_plan) ? "active" : ""}`}
                 onClick={handleImportFloorPlan}
                 title={
                   lang === "fa"
@@ -2971,7 +3042,7 @@ export default function App() {
                                 ...p,
                                 layers: [
                                   ...p.layers,
-                                  { id, name: `Layer ${p.layers.length + 1}`, visible: true, locked: false },
+                                  { id, name: `Layer ${p.layers.length + 1}`, visible: true, locked: false, opacity: 1.0, floor_plan: null },
                                 ],
                               }
                             : p
@@ -2982,59 +3053,198 @@ export default function App() {
                   >
                     + {lang === "fa" ? "افزودن لایه" : "Add Layer"}
                   </button>
-                  {activePage.layers.map((layer) => (
-                    <div
-                      key={layer.id}
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        background: "var(--panel-alt)",
-                        padding: "6px 8px",
-                        borderRadius: 6,
-                        border: "1px solid var(--border)",
-                      }}
-                    >
-                      <span>{layer.name}</span>
-                      <div style={{ display: "flex", gap: 4 }}>
-                        <button
-                          className="btn"
-                          onClick={() =>
-                            mutateActivePage((p) => ({
-                              ...p,
-                              layers: p.layers.map((l) => (l.id === layer.id ? { ...l, visible: !l.visible } : l)),
-                            }))
-                          }
+                  <button
+                    className="btn"
+                    style={{ width: "100%", marginTop: 4 }}
+                    onClick={handleImportFloorPlan}
+                  >
+                    + 📐 {lang === "fa" ? "ورود نقشه CAD / PDF به‌عنوان لایه" : "Import CAD / PDF as Layer"}
+                  </button>
+                  {activePage.layers.map((layer) => {
+                    const layerOpacity = layer.opacity ?? (layer.floor_plan ? layer.floor_plan.opacity : 1.0);
+                    return (
+                      <div
+                        key={layer.id}
+                        style={{
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 6,
+                          background: "var(--panel-alt)",
+                          padding: "7px 8px",
+                          borderRadius: 6,
+                          border: layer.floor_plan ? "1px solid rgba(56,189,248,0.45)" : "1px solid var(--border)",
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 4 }}>
+                          <span
+                            style={{
+                              fontSize: 12,
+                              fontWeight: layer.floor_plan ? 600 : 500,
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              whiteSpace: "nowrap",
+                            }}
+                            title={layer.name}
+                          >
+                            {layer.name}
+                          </span>
+                          <div style={{ display: "flex", gap: 4, flexShrink: 0 }}>
+                            <button
+                              className={`btn btn-xs ${layer.visible ? "active" : ""}`}
+                              title={lang === "fa" ? "نمایش / مخفی کردن لایه" : "Show / Hide layer"}
+                              onClick={() =>
+                                mutateActivePage((p) => ({
+                                  ...p,
+                                  layers: p.layers.map((l) => (l.id === layer.id ? { ...l, visible: !l.visible } : l)),
+                                }))
+                              }
+                            >
+                              {layer.visible ? "👁" : "🚫"}
+                            </button>
+                            <button
+                              className={`btn btn-xs ${layer.locked ? "active" : ""}`}
+                              title={lang === "fa" ? "قفل / آزاد کردن لایه" : "Lock / Unlock layer"}
+                              onClick={() =>
+                                mutateActivePage((p) => ({
+                                  ...p,
+                                  layers: p.layers.map((l) => (l.id === layer.id ? { ...l, locked: !l.locked } : l)),
+                                }))
+                              }
+                            >
+                              {layer.locked ? "🔒" : "🔓"}
+                            </button>
+                            {(activePage.layers.length > 1 || layer.floor_plan) && (
+                              <button
+                                className="btn btn-xs danger"
+                                title={lang === "fa" ? "حذف لایه" : "Delete layer"}
+                                onClick={() => {
+                                  if (layer.floor_plan?.format === "pdf") {
+                                    clearCachedPdf(layer.floor_plan.name);
+                                  }
+                                  mutateActivePage((p) => ({
+                                    ...p,
+                                    layers: p.layers.filter((l) => l.id !== layer.id),
+                                  }));
+                                }}
+                              >
+                                🗑
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <label
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: 8,
+                            fontSize: 11,
+                            color: "var(--muted)",
+                          }}
                         >
-                          {layer.visible ? "👁" : "✕"}
-                        </button>
-                        <button
-                          className="btn"
-                          onClick={() =>
-                            mutateActivePage((p) => ({
-                              ...p,
-                              layers: p.layers.map((l) => (l.id === layer.id ? { ...l, locked: !l.locked } : l)),
-                            }))
-                          }
-                        >
-                          {layer.locked ? "🔒" : "🔓"}
-                        </button>
-                        {activePage.layers.length > 1 && (
-                          <button
-                            className="btn danger"
-                            onClick={() =>
+                          <span>{lang === "fa" ? "شفافیت" : "Opacity"}</span>
+                          <input
+                            type="range"
+                            min={5}
+                            max={100}
+                            style={{ flex: 1 }}
+                            value={Math.round(layerOpacity * 100)}
+                            onChange={(e) => {
+                              const nextOp = Number(e.target.value) / 100;
                               mutateActivePage((p) => ({
                                 ...p,
-                                layers: p.layers.filter((l) => l.id !== layer.id),
-                              }))
-                            }
-                          >
-                            🗑
-                          </button>
+                                layers: p.layers.map((l) =>
+                                  l.id === layer.id
+                                    ? {
+                                        ...l,
+                                        opacity: nextOp,
+                                        floor_plan: l.floor_plan ? { ...l.floor_plan, opacity: nextOp } : l.floor_plan,
+                                      }
+                                    : l
+                                ),
+                              }));
+                            }}
+                          />
+                          <span style={{ minWidth: 32, textAlign: "end" }}>{Math.round(layerOpacity * 100)}%</span>
+                        </label>
+
+                        {layer.floor_plan && (
+                          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 4 }}>
+                            {layer.floor_plan.format === "pdf" &&
+                              (layer.floor_plan.pdf_total_pages ?? 1) > 1 && (
+                                <>
+                                  <button
+                                    className="btn btn-xs"
+                                    disabled={(layer.floor_plan.pdf_page ?? 1) <= 1}
+                                    onClick={() => void switchLayerPdfPage(layer.id, layer.floor_plan!, -1)}
+                                  >
+                                    ◀
+                                  </button>
+                                  <span style={{ fontSize: 11 }}>
+                                    {layer.floor_plan.pdf_page ?? 1}/{layer.floor_plan.pdf_total_pages}
+                                  </span>
+                                  <button
+                                    className="btn btn-xs"
+                                    disabled={
+                                      (layer.floor_plan.pdf_page ?? 1) >=
+                                      (layer.floor_plan.pdf_total_pages ?? 1)
+                                    }
+                                    onClick={() => void switchLayerPdfPage(layer.id, layer.floor_plan!, 1)}
+                                  >
+                                    ▶
+                                  </button>
+                                </>
+                              )}
+                            <button
+                              className="btn btn-xs"
+                              onClick={() =>
+                                updateLayerFloorPlan(layer.id, {
+                                  width: layer.floor_plan!.width * 1.15,
+                                  height: layer.floor_plan!.height * 1.15,
+                                })
+                              }
+                              title={lang === "fa" ? "بزرگ‌نمایی مقیاس نقشه" : "Scale up +15%"}
+                            >
+                              +15%
+                            </button>
+                            <button
+                              className="btn btn-xs"
+                              onClick={() =>
+                                updateLayerFloorPlan(layer.id, {
+                                  width: Math.max(120, layer.floor_plan!.width * 0.87),
+                                  height: Math.max(120, layer.floor_plan!.height * 0.87),
+                                })
+                              }
+                              title={lang === "fa" ? "کوچک‌نمایی مقیاس نقشه" : "Scale down -13%"}
+                            >
+                              -13%
+                            </button>
+                            {themeMode === "dark" && (
+                              <button
+                                className={`btn btn-xs ${layer.floor_plan.invert_in_dark ? "active" : ""}`}
+                                onClick={() =>
+                                  updateLayerFloorPlan(layer.id, {
+                                    invert_in_dark: !layer.floor_plan!.invert_in_dark,
+                                  })
+                                }
+                                title={lang === "fa" ? "معکوس‌سازی رنگ در تم تاریک" : "Invert in dark mode"}
+                              >
+                                ◐
+                              </button>
+                            )}
+                            <button
+                              className="btn btn-xs"
+                              onClick={() => fitViewToFloorPlan(layer.floor_plan!)}
+                              title={lang === "fa" ? "تطبیق نما با نقشه" : "Fit view"}
+                            >
+                              ⤢
+                            </button>
+                          </div>
                         )}
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
 
@@ -3104,6 +3314,68 @@ export default function App() {
                 {doc.grid.visible && <rect width="100%" height="100%" fill="url(#nodera-grid)" />}
 
                 <g transform={`translate(${activePage.camera.pan_x} ${activePage.camera.pan_y}) scale(${activePage.camera.zoom})`}>
+                  {activePage.layers.map((layer) => {
+                    if (!layer.visible || !layer.floor_plan) return null;
+                    const fp = layer.floor_plan;
+                    const op = layer.opacity ?? fp.opacity;
+                    return (
+                      <g
+                        key={`fp-layer-${layer.id}`}
+                        style={{
+                          pointerEvents: layer.locked ? "none" : "auto",
+                          cursor: layer.locked ? "default" : "move",
+                        }}
+                        onPointerDown={(e) => {
+                          if (layer.locked) return;
+                          e.stopPropagation();
+                          const screenPt = getScreenPt(e);
+                          const worldPt = screenToWorld(screenPt, activePage.camera);
+                          svgRef.current?.setPointerCapture(e.pointerId);
+                          dragStateRef.current = {
+                            kind: "floorplan",
+                            pointerId: e.pointerId,
+                            startScreen: screenPt,
+                            startWorld: worldPt,
+                            moved: false,
+                            origPanX: activePage.camera.pan_x,
+                            origPanY: activePage.camera.pan_y,
+                            origRects: new Map(),
+                            floorLayerId: layer.id,
+                            origFloorX: fp.x,
+                            origFloorY: fp.y,
+                          };
+                        }}
+                      >
+                        <image
+                          href={fp.data_url}
+                          x={fp.x}
+                          y={fp.y}
+                          width={fp.width}
+                          height={fp.height}
+                          opacity={op}
+                          preserveAspectRatio="none"
+                          style={
+                            themeMode === "dark" && fp.invert_in_dark
+                              ? { filter: "invert(0.88) hue-rotate(180deg)" }
+                              : undefined
+                          }
+                        />
+                        {!layer.locked && (
+                          <rect
+                            x={fp.x}
+                            y={fp.y}
+                            width={fp.width}
+                            height={fp.height}
+                            fill="none"
+                            stroke="#00E5E5"
+                            strokeWidth={2 / activePage.camera.zoom}
+                            strokeDasharray="8 6"
+                          />
+                        )}
+                      </g>
+                    );
+                  })}
+
                   {activePage.floor_plan && activePage.floor_plan.visible && (
                     <g
                       style={{
@@ -3427,6 +3699,7 @@ export default function App() {
                     return (
                       <g
                         key={shape.id}
+                        opacity={layer?.opacity ?? 1}
                         onPointerDown={(e) => handleShapePointerDown(e, shape)}
                         onPointerEnter={() => editorMode === "network" && setHoveredDeviceId(shape.id)}
                         onPointerLeave={() => setHoveredDeviceId((cur) => (cur === shape.id ? null : cur))}
