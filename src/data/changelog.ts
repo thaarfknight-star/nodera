@@ -20,6 +20,26 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.10.2",
+    date: "2026-12-05",
+    title: {
+      en: "About & Copyright Contact Links",
+      fa: "افزودن لینک تلگرام و ایمیل در بخش درباره و کپی‌رایت",
+    },
+    features: {
+      en: [
+        "Added clickable Telegram (@tha_arf) and Email (thaarfknight@gmail.com) links to the About & Copyright section.",
+      ],
+      fa: [
+        "افزودن لینک مستقیم تلگرام (@tha_arf) و ایمیل (thaarfknight@gmail.com) در بخش درباره و کپی‌رایت برنامه.",
+      ],
+    },
+    fixes: {
+      en: [],
+      fa: [],
+    },
+  },
+  {
     version: "1.10.1",
     date: "2026-12-05",
     title: {
