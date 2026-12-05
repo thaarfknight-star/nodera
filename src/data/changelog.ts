@@ -20,6 +20,28 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.11.0",
+    date: "2026-12-05",
+    title: {
+      en: "Read-Only Interactive Viewer Formats (.noderaview & Standalone .html)",
+      fa: "فرمت‌های خروجی فقط‌خواندنی و تعاملی (.noderaview و نمایشگر وب .html)",
+    },
+    features: {
+      en: [
+        "Added locked Read-Only Nodera Viewer export (.noderaview): opens in strict Read-Only Viewer Mode with full access to all layers (visibility & opacity), equipment IP/MAC/model inspection, and live Ping/Path Trace/Validation — with all editing disabled.",
+        "Added Standalone Interactive Web Viewer export (.html): self-contained offline HTML file that opens in any desktop or mobile browser with pan/zoom, layer visibility & opacity sliders, read-only equipment & cable specs, and built-in Ping & Path Trace simulator.",
+      ],
+      fa: [
+        "افزودن فرمت خروجی فقط‌خواندنی (.noderaview): هنگام باز شدن در Nodera برنامه در حالت قفل‌شده (Read-Only Viewer) باز می‌شود و امکان مشاهده همه لایه‌ها و شفافیت، بررسی IP و مشخصات تجهیزات و اجرای تست پینگ و مسیریابی بدون امکان ویرایش فراهم است.",
+        "افزودن خروجی نمایشگر تعاملی تحت وب (.html): یک فایل مستقل آفلاین که در هر مرورگری (ویندوز، مک، موبایل) بدون نصب Nodera باز می‌شود و شامل زوم/پن، کنترل لایه‌ها و شفافیت، مشخصات فقط‌خواندنی تجهیزات/کابل‌ها و شبیه‌ساز تست پینگ است.",
+      ],
+    },
+    fixes: {
+      en: [],
+      fa: [],
+    },
+  },
+  {
     version: "1.10.2",
     date: "2026-12-05",
     title: {

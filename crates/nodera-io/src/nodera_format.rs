@@ -18,10 +18,21 @@ pub struct NoderaManifest {
     pub format_version: u32,
     pub page_count: usize,
     pub title: String,
+    #[serde(default)]
+    pub read_only: bool,
 }
 
 /// Save `doc` atomically to a `.nodera` ZIP container.
 pub fn save_nodera(path: &Path, doc: &Document) -> Result<(), String> {
+    save_nodera_internal(path, doc, false)
+}
+
+/// Save `doc` atomically to a locked Read-Only `.noderaview` ZIP container.
+pub fn save_nodera_readonly(path: &Path, doc: &Document) -> Result<(), String> {
+    save_nodera_internal(path, doc, true)
+}
+
+fn save_nodera_internal(path: &Path, doc: &Document, read_only: bool) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent).map_err(|e| format!("create dir: {e}"))?;
@@ -37,6 +48,7 @@ pub fn save_nodera(path: &Path, doc: &Document) -> Result<(), String> {
         format_version: FORMAT_VERSION,
         page_count: doc.pages.len(),
         title: doc.title.clone(),
+        read_only,
     };
     let manifest_bytes =
         serde_json::to_vec_pretty(&manifest).map_err(|e| format!("serialize manifest: {e}"))?;
@@ -91,6 +103,34 @@ pub fn load_nodera(path: &Path) -> Result<Document, String> {
     }
     let _ = migrate_legacy_connector_ports(&mut doc);
     Ok(doc)
+}
+
+/// Returns `true` if `path` has a `.noderaview` extension or `manifest.read_only == true`.
+pub fn is_nodera_file_readonly(path: &Path) -> bool {
+    if path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("noderaview"))
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    let Ok(file) = File::open(path) else {
+        return false;
+    };
+    let Ok(mut archive) = ZipArchive::new(file) else {
+        return false;
+    };
+    let Ok(mut entry) = archive.by_name("manifest.json") else {
+        return false;
+    };
+    let mut s = String::new();
+    if entry.read_to_string(&mut s).is_err() {
+        return false;
+    }
+    serde_json::from_str::<NoderaManifest>(&s)
+        .map(|m| m.read_only)
+        .unwrap_or(false)
 }
 
 #[cfg(test)]
