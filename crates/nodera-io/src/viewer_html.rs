@@ -821,7 +821,7 @@ svg.addEventListener('click', (e) => {{
 }});
 </script>
 </body>
-</html>"###
+</html>"##
     );
 
     fs::write(path, html.as_bytes()).map_err(|e| format!("write interactive HTML viewer: {e}"))
