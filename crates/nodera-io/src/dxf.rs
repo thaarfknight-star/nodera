@@ -302,7 +302,8 @@ pub fn parse_dxf_to_underlay(name: &str, dxf_text: &str) -> Result<FloorPlanUnde
                 }
             }
             "ELLIPSE" => {
-                let (mut cx, mut cy, mut mx, mut my, mut ratio) = (0.0, 0.0, 1.0, 0.0, 1.0);
+                let (mut cx, mut cy, mut mx, mut my, mut ratio): (f64, f64, f64, f64, f64) =
+                    (0.0, 0.0, 1.0, 0.0, 1.0);
                 let mut aci = 7;
                 for &(c, v) in fields {
                     match c {

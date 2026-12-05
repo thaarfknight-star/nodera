@@ -195,18 +195,18 @@ pub fn export_svg(path: &Path, doc: &Document, opts: &ExportOptions) -> Result<(
         let fx = fp.x - ox;
         let fy = fp.y - oy;
         let filter_attr = if dark_bg && fp.invert_in_dark {
-            " style=\"filter:invert(0.88) hue-rotate(180deg)\""
+            r#" style="filter:invert(0.88) hue-rotate(180deg)""#
         } else {
             ""
         };
         body.push_str(&format!(
-            "<image href="{}" x="{fx:.1}" y="{fy:.1}" width="{:.1}" height="{:.1}" opacity="{:.3}" preserveAspectRatio="none"{filter_attr}/>
-",
+            r#"<image href="{}" x="{fx:.1}" y="{fy:.1}" width="{:.1}" height="{:.1}" opacity="{:.3}" preserveAspectRatio="none"{filter_attr}/>"#,
             xml_esc(&fp.data_url),
             fp.width,
             fp.height,
             fp.opacity.clamp(0.05, 1.0)
         ));
+        body.push('\n');
     }
 
     // Wireless signal coverage rings
