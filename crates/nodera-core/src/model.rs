@@ -228,6 +228,39 @@ pub struct Layer {
     pub locked: bool,
 }
 
+fn default_underlay_opacity() -> f32 {
+    0.55
+}
+
+fn default_pixels_per_meter() -> f32 {
+    40.0
+}
+
+/// Optional CAD (`.dxf`) or architectural floor plan (`.svg`, `.png`, `.jpg`, `.webp`)
+/// attached beneath a page's shapes and cables.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FloorPlanUnderlay {
+    pub name: String,
+    pub format: String,
+    pub data_url: String,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    #[serde(default = "default_underlay_opacity")]
+    pub opacity: f32,
+    #[serde(default = "default_true")]
+    pub visible: bool,
+    #[serde(default = "default_true")]
+    pub locked: bool,
+    #[serde(default = "default_true")]
+    pub invert_in_dark: bool,
+    #[serde(default = "default_pixels_per_meter")]
+    pub pixels_per_meter: f32,
+    #[serde(default)]
+    pub entity_count: Option<u32>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Page {
     pub id: PageId,
@@ -236,6 +269,8 @@ pub struct Page {
     pub shapes: Vec<Shape>,
     pub connectors: Vec<Connector>,
     pub camera: Camera,
+    #[serde(default)]
+    pub floor_plan: Option<FloorPlanUnderlay>,
 }
 
 impl Page {
@@ -252,6 +287,7 @@ impl Page {
             shapes: Vec::new(),
             connectors: Vec::new(),
             camera: Camera::default(),
+            floor_plan: None,
         }
     }
 

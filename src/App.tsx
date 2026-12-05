@@ -68,6 +68,7 @@ import type {
   PingResult,
   ConnectorKind,
   DocumentModel,
+  FloorPlanUnderlay,
   GridConfig,
   LinkMedia,
   Page,
@@ -209,6 +210,7 @@ const CATEGORIES: { key: StencilCategory | "All"; labelFa: string; labelEn: stri
   { key: "All", labelFa: "همه", labelEn: "All" },
   { key: "RackInfrastructure", labelFa: "رک و زیرساخت", labelEn: "Rack" },
   { key: "ActiveNetwork", labelFa: "شبکه اکتیو", labelEn: "Network" },
+  { key: "FiberOptic", labelFa: "فیبر نوری", labelEn: "Fiber Optic" },
   { key: "Wireless", labelFa: "وایرلس و بی‌سیم", labelEn: "Wireless" },
   { key: "CctvSecurity", labelFa: "دوربین و امنیت", labelEn: "CCTV" },
   { key: "AccessControl", labelFa: "کنترل تردد", labelEn: "Access" },
@@ -310,8 +312,26 @@ export default function App() {
   });
 
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const [touchMode, setTouchMode] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    return (
+      window.matchMedia?.("(pointer: coarse)")?.matches ||
+      (navigator.maxTouchPoints ?? 0) > 1
+    );
+  });
+  const activeTouchPointersRef = useRef<Map<number, Point>>(new Map());
+  const activePenIdRef = useRef<number | null>(null);
+  const pinchStateRef = useRef<{
+    active: boolean;
+    startDist: number;
+    startMidScreen: Point;
+    startZoom: number;
+    startPanX: number;
+    startPanY: number;
+  } | null>(null);
+
   const dragStateRef = useRef<{
-    kind: "none" | "pan" | "move" | "resize" | "rotate" | "rubber";
+    kind: "none" | "pan" | "move" | "resize" | "rotate" | "rubber" | "floorplan";
     pointerId: number;
     startScreen: Point;
     startWorld: Point;
@@ -323,6 +343,8 @@ export default function App() {
     resizeShapeId?: number;
     rotateShapeId?: number;
     rotateCenter?: Point;
+    origFloorX?: number;
+    origFloorY?: number;
   }>({
     kind: "none",
     pointerId: -1,
@@ -893,6 +915,78 @@ export default function App() {
       setErrorBanner(`VSDX import failed: ${String(err)}`);
     }
   }, [confirmDiscardIfDirty, replaceDocument]);
+
+  const fitViewToFloorPlan = useCallback((fp: FloorPlanUnderlay) => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const rect = svg.getBoundingClientRect();
+    const pad = 48;
+    const zoom = Math.max(
+      0.15,
+      Math.min(2.5, Math.min((rect.width - pad * 2) / Math.max(100, fp.width), (rect.height - pad * 2) / Math.max(100, fp.height)))
+    );
+    const panX = (rect.width - fp.width * zoom) * 0.5 - fp.x * zoom;
+    const panY = (rect.height - fp.height * zoom) * 0.5 - fp.y * zoom;
+    setHistory((h) => {
+      const pages = h.present.pages.map((p, idx) =>
+        idx === h.present.active_page_index ? { ...p, camera: { pan_x: panX, pan_y: panY, zoom } } : p
+      );
+      return { ...h, present: { ...h.present, pages } };
+    });
+  }, []);
+
+  const handleImportFloorPlan = useCallback(async () => {
+    setOpenMenu(null);
+    try {
+      const fp = await invoke<FloorPlanUnderlay | null>("import_floorplan_dialog");
+      if (!fp) return;
+      setHistory((h) => {
+        const nextDoc: DocumentModel = {
+          ...h.present,
+          pages: h.present.pages.map((p, idx) =>
+            idx === h.present.active_page_index ? { ...p, floor_plan: fp } : p
+          ),
+        };
+        return commitChange(h, nextDoc);
+      });
+      setTimeout(() => fitViewToFloorPlan(fp), 30);
+      const countNote = fp.entity_count ? ` (${fp.entity_count} CAD entities)` : "";
+      setStatusMsg(
+        lang === "fa"
+          ? `نقشه ساختمانی بارگذاری شد: ${fp.name}${countNote}`
+          : `Loaded floor plan: ${fp.name}${countNote}`
+      );
+    } catch (err) {
+      setErrorBanner(
+        lang === "fa"
+          ? `خطا در ورود نقشه CAD: ${String(err)}`
+          : `CAD / Floor plan import failed: ${String(err)}`
+      );
+    }
+  }, [fitViewToFloorPlan, lang]);
+
+  const updateFloorPlan = useCallback((patch: Partial<FloorPlanUnderlay>) => {
+    setHistory((h) => {
+      const pages = h.present.pages.map((p, idx) => {
+        if (idx !== h.present.active_page_index || !p.floor_plan) return p;
+        return { ...p, floor_plan: { ...p.floor_plan, ...patch } };
+      });
+      return { ...h, present: { ...h.present, pages } };
+    });
+  }, []);
+
+  const removeFloorPlan = useCallback(() => {
+    setHistory((h) => {
+      const nextDoc: DocumentModel = {
+        ...h.present,
+        pages: h.present.pages.map((p, idx) =>
+          idx === h.present.active_page_index ? { ...p, floor_plan: null } : p
+        ),
+      };
+      return commitChange(h, nextDoc);
+    });
+    setStatusMsg(lang === "fa" ? "نقشه پس‌زمینه حذف شد" : "Floor plan underlay removed");
+  }, [lang]);
 
   const handleExportVsdx = useCallback(async () => {
     setOpenMenu(null);
@@ -1573,7 +1667,36 @@ export default function App() {
     const screenPt = getScreenPt(e);
     const worldPt = screenToWorld(screenPt, activePage.camera);
 
-    if (e.button === 1 || tool === "pan" || spacePressed) {
+    // Track Surface Pen vs Touch for palm rejection & auto touch mode
+    if (e.pointerType === "pen") {
+      activePenIdRef.current = e.pointerId;
+    } else if (e.pointerType === "touch") {
+      // Palm rejection: ignore stray touch contacts while Surface Pen is actively down
+      if (activePenIdRef.current !== null) return;
+      if (!touchMode) setTouchMode(true);
+      activeTouchPointersRef.current.set(e.pointerId, screenPt);
+      if (activeTouchPointersRef.current.size === 2) {
+        const pts = Array.from(activeTouchPointersRef.current.values());
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        const mid = { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 };
+        pinchStateRef.current = {
+          active: true,
+          startDist: Math.max(10, dist),
+          startMidScreen: mid,
+          startZoom: activePage.camera.zoom,
+          startPanX: activePage.camera.pan_x,
+          startPanY: activePage.camera.pan_y,
+        };
+        dragStateRef.current.kind = "none";
+        setRubberBand(null);
+        return;
+      }
+    }
+
+    const isPenBarrelPan = e.pointerType === "pen" && (e.button === 2 || e.buttons === 2);
+    const isSingleTouchPan = e.pointerType === "touch" && tool === "select" && !e.shiftKey;
+
+    if (e.button === 1 || tool === "pan" || spacePressed || isPenBarrelPan || isSingleTouchPan) {
       e.currentTarget.setPointerCapture(e.pointerId);
       dragStateRef.current = {
         kind: "pan",
@@ -1619,6 +1742,33 @@ export default function App() {
   const handleShapePointerDown = (e: React.PointerEvent, shape: Shape) => {
     e.stopPropagation();
     setOpenMenu(null);
+    if (e.pointerType === "touch" && activePenIdRef.current !== null) return;
+    if (e.pointerType === "pen") {
+      activePenIdRef.current = e.pointerId;
+      // Surface Pen eraser button deletes the tapped shape cleanly with undo support
+      if (e.button === 5 || e.buttons === 32) {
+        setHistory((h) => {
+          const nextDoc: DocumentModel = {
+            ...h.present,
+            pages: h.present.pages.map((p, idx) =>
+              idx === h.present.active_page_index
+                ? {
+                    ...p,
+                    shapes: p.shapes.filter((sh) => sh.id !== shape.id),
+                    connectors: p.connectors.filter(
+                      (c) => c.from.shape_id !== shape.id && c.to.shape_id !== shape.id
+                    ),
+                  }
+                : p
+            ),
+          };
+          return commitChange(h, nextDoc);
+        });
+        setSelectedIds(new Set());
+        setStatusMsg(lang === "fa" ? "حذف با پاک‌کن قلم Surface" : "Erased with Surface Pen");
+        return;
+      }
+    }
     const layer = activePage.layers.find((l) => l.id === shape.layer_id);
     if (layer?.locked) return;
 
@@ -1719,9 +1869,44 @@ export default function App() {
   };
 
   const handleCanvasPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    const screenPt = getScreenPt(e);
+
+    if (e.pointerType === "touch") {
+      if (activePenIdRef.current !== null) return;
+      if (activeTouchPointersRef.current.has(e.pointerId)) {
+        activeTouchPointersRef.current.set(e.pointerId, screenPt);
+      }
+      if (pinchStateRef.current?.active && activeTouchPointersRef.current.size >= 2) {
+        const pts = Array.from(activeTouchPointersRef.current.values());
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        const mid = { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 };
+        const ps = pinchStateRef.current;
+        const scaleFactor = dist / ps.startDist;
+        const nextZoom = Math.max(0.15, Math.min(4.0, ps.startZoom * scaleFactor));
+        const worldMidX = (ps.startMidScreen.x - ps.startPanX) / ps.startZoom;
+        const worldMidY = (ps.startMidScreen.y - ps.startPanY) / ps.startZoom;
+        const nextPanX = mid.x - worldMidX * nextZoom;
+        const nextPanY = mid.y - worldMidY * nextZoom;
+        mutateActivePage((p) => ({
+          ...p,
+          camera: { pan_x: nextPanX, pan_y: nextPanY, zoom: nextZoom },
+        }));
+        return;
+      }
+    }
+
     const st = dragStateRef.current;
     if (st.kind === "none") return;
-    const screenPt = getScreenPt(e);
+    if (st.kind === "floorplan") {
+      const dxWorld = (screenPt.x - st.startScreen.x) / activePage.camera.zoom;
+      const dyWorld = (screenPt.y - st.startScreen.y) / activePage.camera.zoom;
+      const nx = (st.origFloorX ?? 0) + dxWorld;
+      const ny = (st.origFloorY ?? 0) + dyWorld;
+      mutateActivePage((p) =>
+        p.floor_plan ? { ...p, floor_plan: { ...p.floor_plan, x: nx, y: ny } } : p
+      );
+      return;
+    }
     const worldPt = screenToWorld(screenPt, activePage.camera);
     const dxScreen = screenPt.x - st.startScreen.x;
     const dyScreen = screenPt.y - st.startScreen.y;
@@ -1855,6 +2040,15 @@ export default function App() {
   };
 
   const handleCanvasPointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (e.pointerType === "pen" && activePenIdRef.current === e.pointerId) {
+      activePenIdRef.current = null;
+    }
+    if (e.pointerType === "touch") {
+      activeTouchPointersRef.current.delete(e.pointerId);
+      if (activeTouchPointersRef.current.size < 2 && pinchStateRef.current?.active) {
+        pinchStateRef.current = null;
+      }
+    }
     const st = dragStateRef.current;
     if (st.kind === "none") return;
     if (st.pointerId >= 0) {
@@ -1981,7 +2175,7 @@ export default function App() {
   };
 
   return (
-    <div className="app-shell" data-theme={themeMode} data-style={themeStyle}>
+    <div className={`app-shell${touchMode ? " touch-mode" : ""}`} data-theme={themeMode} data-style={themeStyle}>
       {/* Frameless Windows 8-direction resize borders */}
       <div className="resize-edge resize-n" onPointerDown={() => startResize("North")} />
       <div className="resize-edge resize-s" onPointerDown={() => startResize("South")} />
@@ -2555,6 +2749,31 @@ export default function App() {
 
             <div className="tool-group">
               <button
+                className={`btn ${activePage.floor_plan ? "active" : ""}`}
+                onClick={handleImportFloorPlan}
+                title={
+                  lang === "fa"
+                    ? "ورود نقشه CAD (.dxf) یا پلان ساختمانی (.svg, .png, .jpg)"
+                    : "Import CAD (.dxf) or Building Floor Plan (.svg, .png, .jpg)"
+                }
+              >
+                {lang === "fa" ? "📐 نقشه CAD" : "📐 CAD Plan"}
+              </button>
+              <button
+                className={`btn ${touchMode ? "active" : ""}`}
+                onClick={() => setTouchMode((v) => !v)}
+                title={
+                  lang === "fa"
+                    ? "بهینه‌سازی لمسی و قلم Surface (Pinch Zoom + Palm Rejection)"
+                    : "Touch & Surface Pen Mode (Pinch-to-Zoom + Palm Rejection)"
+                }
+              >
+                {lang === "fa" ? "✋ لمسی / Surface" : "✋ Touch / Pen"}
+              </button>
+            </div>
+
+            <div className="tool-group">
+              <button
                 className="btn"
                 disabled={history.past.length === 0}
                 onClick={() => setHistory((h) => undoHistory(h))}
@@ -2800,6 +3019,7 @@ export default function App() {
                 onPointerDown={handleCanvasPointerDown}
                 onPointerMove={handleCanvasPointerMove}
                 onPointerUp={handleCanvasPointerUp}
+                onPointerCancel={handleCanvasPointerUp}
               >
                 <defs>
                   <pattern
@@ -2822,6 +3042,61 @@ export default function App() {
                 {doc.grid.visible && <rect width="100%" height="100%" fill="url(#nodera-grid)" />}
 
                 <g transform={`translate(${activePage.camera.pan_x} ${activePage.camera.pan_y}) scale(${activePage.camera.zoom})`}>
+                  {activePage.floor_plan && activePage.floor_plan.visible && (
+                    <g
+                      style={{
+                        pointerEvents: activePage.floor_plan.locked ? "none" : "auto",
+                        cursor: activePage.floor_plan.locked ? "default" : "move",
+                      }}
+                      onPointerDown={(e) => {
+                        if (!activePage.floor_plan || activePage.floor_plan.locked) return;
+                        e.stopPropagation();
+                        const screenPt = getScreenPt(e);
+                        const worldPt = screenToWorld(screenPt, activePage.camera);
+                        svgRef.current?.setPointerCapture(e.pointerId);
+                        dragStateRef.current = {
+                          kind: "floorplan",
+                          pointerId: e.pointerId,
+                          startScreen: screenPt,
+                          startWorld: worldPt,
+                          moved: false,
+                          origPanX: activePage.camera.pan_x,
+                          origPanY: activePage.camera.pan_y,
+                          origRects: new Map(),
+                          origFloorX: activePage.floor_plan.x,
+                          origFloorY: activePage.floor_plan.y,
+                        };
+                      }}
+                    >
+                      <image
+                        href={activePage.floor_plan.data_url}
+                        x={activePage.floor_plan.x}
+                        y={activePage.floor_plan.y}
+                        width={activePage.floor_plan.width}
+                        height={activePage.floor_plan.height}
+                        opacity={activePage.floor_plan.opacity}
+                        preserveAspectRatio="none"
+                        style={
+                          themeMode === "dark" && activePage.floor_plan.invert_in_dark
+                            ? { filter: "invert(0.88) hue-rotate(180deg)" }
+                            : undefined
+                        }
+                      />
+                      {!activePage.floor_plan.locked && (
+                        <rect
+                          x={activePage.floor_plan.x}
+                          y={activePage.floor_plan.y}
+                          width={activePage.floor_plan.width}
+                          height={activePage.floor_plan.height}
+                          fill="none"
+                          stroke="#00E5E5"
+                          strokeWidth={2 / activePage.camera.zoom}
+                          strokeDasharray="8 6"
+                        />
+                      )}
+                    </g>
+                  )}
+
                   {guideLines.x !== undefined && (
                     <line x1={guideLines.x} y1={-4000} x2={guideLines.x} y2={4000} stroke="#00E5E5" strokeDasharray="4 4" strokeWidth={1} />
                   )}
@@ -3234,6 +3509,90 @@ export default function App() {
                   </div>
                 );
               })()}
+
+              {activePage.floor_plan && (
+                <div className="floorplan-bar" onPointerDown={(e) => e.stopPropagation()}>
+                  <span className="floorplan-badge">
+                    📐 {activePage.floor_plan.name}
+                    {activePage.floor_plan.entity_count
+                      ? ` (${activePage.floor_plan.entity_count})`
+                      : ""}
+                  </span>
+                  <button
+                    className={`btn btn-xs ${activePage.floor_plan.visible ? "active" : ""}`}
+                    onClick={() => updateFloorPlan({ visible: !activePage.floor_plan!.visible })}
+                    title={lang === "fa" ? "نمایش / مخفی" : "Show / Hide"}
+                  >
+                    {activePage.floor_plan.visible ? "👁" : "🚫"}
+                  </button>
+                  <button
+                    className={`btn btn-xs ${activePage.floor_plan.locked ? "active" : ""}`}
+                    onClick={() => updateFloorPlan({ locked: !activePage.floor_plan!.locked })}
+                    title={lang === "fa" ? "قفل / آزاد برای جابه‌جایی" : "Lock / Unlock position"}
+                  >
+                    {activePage.floor_plan.locked ? "🔒" : "🔓"}
+                  </button>
+                  <label className="floorplan-slider" title={lang === "fa" ? "شفافیت نقشه" : "Opacity"}>
+                    <span>{Math.round(activePage.floor_plan.opacity * 100)}%</span>
+                    <input
+                      type="range"
+                      min={10}
+                      max={100}
+                      value={Math.round(activePage.floor_plan.opacity * 100)}
+                      onChange={(e) => updateFloorPlan({ opacity: Number(e.target.value) / 100 })}
+                    />
+                  </label>
+                  <button
+                    className="btn btn-xs"
+                    onClick={() =>
+                      updateFloorPlan({
+                        width: activePage.floor_plan!.width * 1.15,
+                        height: activePage.floor_plan!.height * 1.15,
+                      })
+                    }
+                    title={lang === "fa" ? "بزرگ‌تر کردن مقیاس نقشه" : "Scale plan up +15%"}
+                  >
+                    +15%
+                  </button>
+                  <button
+                    className="btn btn-xs"
+                    onClick={() =>
+                      updateFloorPlan({
+                        width: Math.max(120, activePage.floor_plan!.width * 0.87),
+                        height: Math.max(120, activePage.floor_plan!.height * 0.87),
+                      })
+                    }
+                    title={lang === "fa" ? "کوچک‌تر کردن مقیاس نقشه" : "Scale plan down -13%"}
+                  >
+                    -13%
+                  </button>
+                  {themeMode === "dark" && (
+                    <button
+                      className={`btn btn-xs ${activePage.floor_plan.invert_in_dark ? "active" : ""}`}
+                      onClick={() =>
+                        updateFloorPlan({ invert_in_dark: !activePage.floor_plan!.invert_in_dark })
+                      }
+                      title={lang === "fa" ? "معکوس‌سازی رنگ خطوط در تم تاریک" : "Invert dark lines on dark canvas"}
+                    >
+                      ◐
+                    </button>
+                  )}
+                  <button
+                    className="btn btn-xs"
+                    onClick={() => fitViewToFloorPlan(activePage.floor_plan!)}
+                    title={lang === "fa" ? "تطبیق نما با نقشه" : "Fit view to floor plan"}
+                  >
+                    ⤢
+                  </button>
+                  <button
+                    className="btn btn-xs"
+                    onClick={removeFloorPlan}
+                    title={lang === "fa" ? "حذف نقشه" : "Remove floor plan"}
+                  >
+                    ✕
+                  </button>
+                </div>
+              )}
 
               <ZoomControls
                 zoom={activePage.camera.zoom}

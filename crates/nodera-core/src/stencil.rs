@@ -13,6 +13,7 @@ use crate::geometry::Size;
 pub enum StencilCategory {
     RackInfrastructure,
     ActiveNetwork,
+    FiberOptic,
     Wireless,
     CctvSecurity,
     AccessControl,

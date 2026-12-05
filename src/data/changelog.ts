@@ -20,6 +20,30 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.9.0",
+    date: "2026-12-05",
+    title: {
+      en: "Surface Touch/Pen, CAD Floor Plans & Fiber Optic Library",
+      fa: "بهینه‌سازی لمسی Surface، نقشه ساختمانی CAD و تجهیزات فیبر نوری",
+    },
+    features: {
+      en: [
+        "Touch Laptop & Surface Pen Optimization: 2-finger pinch-to-zoom and pan, 1-finger touch pan on canvas, Surface Pen palm rejection, barrel-button pan, eraser-tip delete, and Touch Mode enlarged controls.",
+        "CAD & Building Floor Plan Underlay: Native pure-Rust AutoCAD ASCII .dxf parser (LINE, LWPOLYLINE, POLYLINE, CIRCLE, ARC, ELLIPSE, TEXT/MTEXT) plus .svg/.png/.jpg/.webp floor plan import with opacity, lock/drag, scaling, dark-mode invert, and SVG/Print export.",
+        "Fiber Optic Equipment Library: New Fiber Optic category with 10 hardware-accurate stencils (16P GPON OLT, ONT Modem, 24P & 48P ODF Patch Panels, IP68 Splice Closure, FAT/NAP Box, PLC 1:8 Splitter, Media Converter, 24P 10G SFP+ Core Switch, and ATB Wall Outlet).",
+      ],
+      fa: [
+        "بهینه‌سازی برای لپ‌تاپ‌های لمسی و Surface: زوم دو انگشتی (Pinch-to-Zoom)، جابه‌جایی لمسی بوم، دفع کف دست هنگام کار با قلم Surface، حذف با پاک‌کن قلم، جابه‌جایی با دکمه کناری قلم و حالت لمسی با دکمه‌های بزرگ‌تر.",
+        "ورود نقشه CAD و پلان ساختمانی: پارسر اختصاصی AutoCAD .dxf به همراه پشتیبانی از .svg/.png/.jpg/.webp با کنترل شفافیت، قفل و جابه‌جایی، تغییر مقیاس، معکوس‌سازی رنگ در تم تاریک و خروجی SVG/چاپ.",
+        "کتابخانه کامل تجهیزات فیبر نوری: دسته جدید فیبر نوری با ۱۰ تجهیز مهندسی (OLT ۱۶ پورت، مودم ONT، پچ پنل ODF ۲۴ و ۴۸ پورت، مفصل IP68، جعبه تقسیم FAT/NAP، اسپلیتر PLC 1:8، مبدل Media Converter، سوئیچ هسته ۲۴ پورت SFP+ و پریز دیواری ATB).",
+      ],
+    },
+    fixes: {
+      en: [],
+      fa: [],
+    },
+  },
+  {
     version: "1.8.2",
     date: "2026-12-03",
     title: {
