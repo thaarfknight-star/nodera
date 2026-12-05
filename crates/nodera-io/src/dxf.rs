@@ -146,11 +146,11 @@ pub fn parse_dxf_to_underlay(name: &str, dxf_text: &str) -> Result<FloorPlanUnde
     // Locate ENTITIES section (if absent, parse the full pair stream gracefully)
     let mut start_idx = 0usize;
     let mut end_idx = pairs.len();
-    for idx in 0..pairs.len() {
-        if pairs[idx].0 == 2 && pairs[idx].1.eq_ignore_ascii_case("ENTITIES") {
+    for (idx, &(code, val)) in pairs.iter().enumerate() {
+        if code == 2 && val.eq_ignore_ascii_case("ENTITIES") {
             start_idx = idx + 1;
-            for j in start_idx..pairs.len() {
-                if pairs[j].0 == 0 && pairs[j].1.eq_ignore_ascii_case("ENDSEC") {
+            for (j, &(c2, v2)) in pairs.iter().enumerate().skip(start_idx) {
+                if c2 == 0 && v2.eq_ignore_ascii_case("ENDSEC") {
                     end_idx = j;
                     break;
                 }
