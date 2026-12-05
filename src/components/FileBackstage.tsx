@@ -1025,7 +1025,7 @@ export const FileBackstage: React.FC<FileBackstageProps> = ({
                 <span className="bs-ac-ico">🌐</span>
                 <div>
                   <div className="bs-ac-title">
-                    {isFa ? "نمایشگر تعاملی تحت وب (.html)" : "Interactive Web Viewer (.html)"}
+                    {isFa ? "نمایشگر کلاینت بدون نیاز به نصب (.html)" : "Client Read-Only Viewer (.html — No Install)"}
                   </div>
                   <div className="bs-ac-desc">
                     {isFa

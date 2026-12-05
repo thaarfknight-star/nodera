@@ -2546,8 +2546,8 @@ export default function App() {
                   <button className="menu-item" onClick={() => void handleExportInteractiveHtml()}>
                     <span>
                       {lang === "fa"
-                        ? "🌐 نمایشگر تعاملی وب (.html)"
-                        : "🌐 Interactive Web Viewer (.html)"}
+                        ? "🌐 نمایشگر کلاینت بدون نصب (.html)"
+                        : "🌐 Client Web Viewer — No Install (.html)"}
                     </span>
                   </button>
                   <div className="menu-sep" />
