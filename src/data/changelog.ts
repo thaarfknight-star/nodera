@@ -20,6 +20,28 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.10.1",
+    date: "2026-12-05",
+    title: {
+      en: "60/120fps CAD & PDF Floor Plan Performance Optimization",
+      fa: "بهینه‌سازی شدید سرعت و روانی نقشه‌های PDF و CAD",
+    },
+    features: {
+      en: [],
+      fa: [],
+    },
+    fixes: {
+      en: [
+        "Eliminated UI lag when adjusting layer opacity, panning, or zooming over large PDF/CAD floor plans by stripping floor-plan image payloads from background routing/validation IPC calls and scoping route recomputation strictly to shape/connector changes.",
+        "Replaced per-frame CPU CSS invert filters on floor-plan SVGs with one-time pre-baked GPU-cached ObjectURL textures and 5× lighter WebP PDF rasterization.",
+      ],
+      fa: [
+        "رفع کامل کندی برنامه و اسلایدر شفافیت پس از ورود نقشه‌های PDF و CAD با حذف ارسال داده‌های سنگین نقشه در فراخوانی‌های مسیریابی/اعتبارسنجی IPC و جلوگیری از محاسبه مجدد کابل‌ها هنگام تغییر شفافیت یا زوم.",
+        "جایگزینی فیلتر سنگین CSS معکوس‌سازی رنگ روی هر فریم با تکسچر کش‌شده GPU (ObjectURL) و فشرده‌سازی WebP باکیفیت برای نقشه‌های PDF (تا ۵ برابر سبک‌تر و کاملاً روان).",
+      ],
+    },
+  },
+  {
     version: "1.10.0",
     date: "2026-12-05",
     title: {

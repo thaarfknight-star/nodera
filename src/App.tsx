@@ -8,6 +8,7 @@ import { FileBackstage, type BackstageTab } from "./components/FileBackstage";
 import { ConnectedPortVisual, getCameraLensOrigin, StencilRenderer } from "./components/StencilRenderer";
 import { ChangelogChangesView, WhatsNewModal } from "./components/WhatsNewModal";
 import { markVersionSeen, parseRemoteReleaseNotes, shouldShowWhatsNew } from "./data/changelog";
+import { FloorPlanImage } from "./components/FloorPlanImage";
 import { ZoomControls } from "./components/ZoomControls";
 import { clearCachedPdf, hasCachedPdf, renderPdfFloorPlanPage } from "./editor/pdfFloorPlan";
 import {
@@ -219,6 +220,17 @@ const CATEGORIES: { key: StencilCategory | "All"; labelFa: string; labelEn: stri
   { key: "Endpoints", labelFa: "تجهیزات کاربر", labelEn: "Endpoints" },
 ];
 
+/** Strip multi-MB floor-plan data URLs before sending a page over Tauri IPC for routing/validation. */
+function stripFloorPlansForIpc(page: Page): Page {
+  const hasAny = Boolean(page.floor_plan) || page.layers.some((l) => Boolean(l.floor_plan));
+  if (!hasAny) return page;
+  return {
+    ...page,
+    floor_plan: null,
+    layers: page.layers.map((l) => (l.floor_plan ? { ...l, floor_plan: null } : l)),
+  };
+}
+
 export default function App() {
   const initialSettings = useMemo(() => loadSettings(), []);
   const [lang, setLang] = useState<"fa" | "en">(initialSettings.lang);
@@ -401,9 +413,18 @@ export default function App() {
   const [rustRoutes, setRustRoutes] = useState<Map<number, Point[]>>(new Map());
   const [reconnectingEnd, setReconnectingEnd] = useState<{ connId: number; end: "from" | "to" } | null>(null);
 
+  const routingPage = useMemo(
+    () => stripFloorPlansForIpc(activePage),
+    [activePage.id, activePage.shapes, activePage.connectors]
+  );
+
   useEffect(() => {
+    if (routingPage.connectors.length === 0) {
+      setRustRoutes((prev) => (prev.size === 0 ? prev : new Map()));
+      return;
+    }
     let cancelled = false;
-    invoke<Record<string, Point[]>>("route_page_connectors", { page: activePage })
+    invoke<Record<string, Point[]>>("route_page_connectors", { page: routingPage })
       .then((res) => {
         if (cancelled) return;
         const m = new Map<number, Point[]>();
@@ -418,11 +439,11 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [activePage]);
+  }, [routingPage]);
 
   const localRoutes = useMemo(
-    () => routePageConnectorsLocal(activePage, stencilMap),
-    [activePage, stencilMap]
+    () => routePageConnectorsLocal(routingPage, stencilMap),
+    [routingPage, stencilMap]
   );
 
   const effectiveRoutes = useMemo(() => {
@@ -492,7 +513,7 @@ export default function App() {
   const runValidateNetwork = useCallback(
     async (openPanel = false) => {
       try {
-        const rep = await invoke<NetworkValidationReport>("validate_network", { page: activePage });
+        const rep = await invoke<NetworkValidationReport>("validate_network", { page: stripFloorPlansForIpc(activePage) });
         setNetReport(rep);
         if (openPanel) setNetPanelTab("issues");
       } catch (err) {
@@ -578,7 +599,7 @@ export default function App() {
   const runPingBetween = useCallback(
     async (fromId: number, toId: number) => {
       try {
-        const res = await invoke<PingResult>("ping", { page: activePage, fromId, toId });
+        const res = await invoke<PingResult>("ping", { page: stripFloorPlansForIpc(activePage), fromId, toId });
         setPingResult(res);
         setNetPanelTab("ping");
         animatePacketAlongHops(res);
@@ -591,7 +612,7 @@ export default function App() {
 
   const runCamerasToNvrTest = useCallback(async () => {
     try {
-      const rows = await invoke<CameraNvrTestRow[]>("test_cameras_to_nvr", { page: activePage });
+      const rows = await invoke<CameraNvrTestRow[]>("test_cameras_to_nvr", { page: stripFloorPlansForIpc(activePage) });
       setCamTestRows(rows);
       setNetPanelTab("cameras");
     } catch (err) {
@@ -1627,7 +1648,7 @@ export default function App() {
             : existing.to;
         try {
           await invoke("validate_port_connection", {
-            page: activePage,
+            page: stripFloorPlansForIpc(activePage),
             fromShapeId: nextFrom.shape_id,
             fromPortId: nextFrom.port_id,
             toShapeId: nextTo.shape_id,
@@ -1648,7 +1669,7 @@ export default function App() {
             );
             try {
               const info = await invoke<DetectedCableInfo>("detect_cable_type_cmd", {
-                page: activePage,
+                page: stripFloorPlansForIpc(activePage),
                 fromShapeId: nextFrom.shape_id,
                 fromPortId: nextFrom.port_id,
                 toShapeId: nextTo.shape_id,
@@ -1707,7 +1728,7 @@ export default function App() {
     }
     try {
       await invoke("validate_port_connection", {
-        page: activePage,
+        page: stripFloorPlansForIpc(activePage),
         fromShapeId: pendingConnect.shapeId,
         fromPortId: pendingConnect.portId,
         toShapeId,
@@ -1731,7 +1752,7 @@ export default function App() {
       );
       try {
         const info = await invoke<DetectedCableInfo>("detect_cable_type_cmd", {
-          page: activePage,
+          page: stripFloorPlansForIpc(activePage),
           fromShapeId: pendingConnect.shapeId,
           fromPortId: pendingConnect.portId,
           toShapeId,
@@ -3319,12 +3340,13 @@ export default function App() {
                     const fp = layer.floor_plan;
                     const op = layer.opacity ?? fp.opacity;
                     return (
-                      <g
+                      <FloorPlanImage
                         key={`fp-layer-${layer.id}`}
-                        style={{
-                          pointerEvents: layer.locked ? "none" : "auto",
-                          cursor: layer.locked ? "default" : "move",
-                        }}
+                        floorPlan={fp}
+                        opacity={op}
+                        locked={layer.locked}
+                        zoom={activePage.camera.zoom}
+                        darkMode={themeMode === "dark"}
                         onPointerDown={(e) => {
                           if (layer.locked) return;
                           e.stopPropagation();
@@ -3345,43 +3367,17 @@ export default function App() {
                             origFloorY: fp.y,
                           };
                         }}
-                      >
-                        <image
-                          href={fp.data_url}
-                          x={fp.x}
-                          y={fp.y}
-                          width={fp.width}
-                          height={fp.height}
-                          opacity={op}
-                          preserveAspectRatio="none"
-                          style={
-                            themeMode === "dark" && fp.invert_in_dark
-                              ? { filter: "invert(0.88) hue-rotate(180deg)" }
-                              : undefined
-                          }
-                        />
-                        {!layer.locked && (
-                          <rect
-                            x={fp.x}
-                            y={fp.y}
-                            width={fp.width}
-                            height={fp.height}
-                            fill="none"
-                            stroke="#00E5E5"
-                            strokeWidth={2 / activePage.camera.zoom}
-                            strokeDasharray="8 6"
-                          />
-                        )}
-                      </g>
+                      />
                     );
                   })}
 
                   {activePage.floor_plan && activePage.floor_plan.visible && (
-                    <g
-                      style={{
-                        pointerEvents: activePage.floor_plan.locked ? "none" : "auto",
-                        cursor: activePage.floor_plan.locked ? "default" : "move",
-                      }}
+                    <FloorPlanImage
+                      floorPlan={activePage.floor_plan}
+                      opacity={activePage.floor_plan.opacity}
+                      locked={activePage.floor_plan.locked}
+                      zoom={activePage.camera.zoom}
+                      darkMode={themeMode === "dark"}
                       onPointerDown={(e) => {
                         if (!activePage.floor_plan || activePage.floor_plan.locked) return;
                         e.stopPropagation();
@@ -3401,34 +3397,7 @@ export default function App() {
                           origFloorY: activePage.floor_plan.y,
                         };
                       }}
-                    >
-                      <image
-                        href={activePage.floor_plan.data_url}
-                        x={activePage.floor_plan.x}
-                        y={activePage.floor_plan.y}
-                        width={activePage.floor_plan.width}
-                        height={activePage.floor_plan.height}
-                        opacity={activePage.floor_plan.opacity}
-                        preserveAspectRatio="none"
-                        style={
-                          themeMode === "dark" && activePage.floor_plan.invert_in_dark
-                            ? { filter: "invert(0.88) hue-rotate(180deg)" }
-                            : undefined
-                        }
-                      />
-                      {!activePage.floor_plan.locked && (
-                        <rect
-                          x={activePage.floor_plan.x}
-                          y={activePage.floor_plan.y}
-                          width={activePage.floor_plan.width}
-                          height={activePage.floor_plan.height}
-                          fill="none"
-                          stroke="#00E5E5"
-                          strokeWidth={2 / activePage.camera.zoom}
-                          strokeDasharray="8 6"
-                        />
-                      )}
-                    </g>
+                    />
                   )}
 
                   {guideLines.x !== undefined && (
