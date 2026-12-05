@@ -580,6 +580,8 @@ pub fn parse_dxf_to_underlay(name: &str, dxf_text: &str) -> Result<FloorPlanUnde
         invert_in_dark: true,
         pixels_per_meter: 40.0,
         entity_count: Some(entities.len() as u32),
+        pdf_page: None,
+        pdf_total_pages: None,
     })
 }
 
@@ -645,6 +647,7 @@ pub fn import_floorplan_from_path(path: &Path) -> Result<FloorPlanUnderlay, Stri
 
     let bytes = fs::read(path).map_err(|e| format!("Failed to read floor plan file: {e}"))?;
     let (mime, format, (raw_w, raw_h)) = match ext.as_str() {
+        "pdf" => ("application/pdf", "pdf", (1600u32, 1100u32)),
         "svg" => ("image/svg+xml", "svg", (1400u32, 950u32)),
         "png" => (
             "image/png",
@@ -659,7 +662,7 @@ pub fn import_floorplan_from_path(path: &Path) -> Result<FloorPlanUnderlay, Stri
         "webp" => ("image/webp", "webp", (1400u32, 950u32)),
         _ => {
             return Err(format!(
-                "Unsupported floor plan format '.{ext}'. Supported formats: .dxf, .svg, .png, .jpg, .webp"
+                "Unsupported floor plan format '.{ext}'. Supported formats: .dxf, .pdf, .svg, .png, .jpg, .webp"
             ))
         }
     };
@@ -679,9 +682,11 @@ pub fn import_floorplan_from_path(path: &Path) -> Result<FloorPlanUnderlay, Stri
         opacity: 0.60,
         visible: true,
         locked: true,
-        invert_in_dark: ext == "svg",
+        invert_in_dark: ext == "svg" || ext == "pdf",
         pixels_per_meter: 40.0,
         entity_count: None,
+        pdf_page: if ext == "pdf" { Some(1) } else { None },
+        pdf_total_pages: None,
     })
 }
 

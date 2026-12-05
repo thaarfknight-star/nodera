@@ -259,6 +259,10 @@ pub struct FloorPlanUnderlay {
     pub pixels_per_meter: f32,
     #[serde(default)]
     pub entity_count: Option<u32>,
+    #[serde(default)]
+    pub pdf_page: Option<u32>,
+    #[serde(default)]
+    pub pdf_total_pages: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -182,6 +182,8 @@ export interface FloorPlanUnderlay {
   invert_in_dark: boolean;
   pixels_per_meter: number;
   entity_count?: number | null;
+  pdf_page?: number | null;
+  pdf_total_pages?: number | null;
 }
 
 export interface Page {
