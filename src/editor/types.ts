@@ -166,6 +166,8 @@ export interface Layer {
   name: string;
   visible: boolean;
   locked: boolean;
+  opacity?: number;
+  floor_plan?: FloorPlanUnderlay | null;
 }
 
 export interface FloorPlanUnderlay {

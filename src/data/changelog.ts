@@ -20,6 +20,28 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.10.0",
+    date: "2026-12-05",
+    title: {
+      en: "Unified Multi-Layer CAD/PDF Maps & Per-Layer Opacity",
+      fa: "سیستم لایه‌ای یکپارچه برای نقشه‌های CAD/PDF و شفافیت تمام لایه‌ها",
+    },
+    features: {
+      en: [
+        "Every imported CAD (.dxf), PDF, SVG, or image floor plan is now added as its own dedicated Layer (supporting multiple stacked maps per page).",
+        "Added per-layer Opacity sliders (5%–100%), Lock/Unlock, and Show/Hide controls to ALL layers (both equipment layers and CAD/PDF map layers), with full SVG export support.",
+      ],
+      fa: [
+        "هر نقشه CAD (.dxf)، فایل PDF یا تصویر ساختمانی که وارد برنامه می‌شود اکنون به‌عنوان یک لایه مستقل در پنل لایه‌ها ثبت می‌شود (با امکان ورود هم‌زمان چند نقشه روی یک صفحه).",
+        "افزودن کنترل کامل شفافیت (Opacity 5%–100%)، قفل/آزادسازی و نمایش/مخفی کردن برای تمام لایه‌ها (هم لایه‌های تجهیزات و هم لایه‌های نقشه CAD/PDF) همراه با پشتیبانی کامل در خروجی SVG.",
+      ],
+    },
+    fixes: {
+      en: [],
+      fa: [],
+    },
+  },
+  {
     version: "1.9.1",
     date: "2026-12-05",
     title: {

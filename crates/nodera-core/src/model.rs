@@ -220,12 +220,20 @@ pub struct Connector {
     pub enabled: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+fn default_layer_opacity() -> f32 {
+    1.0
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Layer {
     pub id: LayerId,
     pub name: String,
     pub visible: bool,
     pub locked: bool,
+    #[serde(default = "default_layer_opacity")]
+    pub opacity: f32,
+    #[serde(default)]
+    pub floor_plan: Option<FloorPlanUnderlay>,
 }
 
 fn default_underlay_opacity() -> f32 {
@@ -287,6 +295,8 @@ impl Page {
                 name: "Layer 1".to_string(),
                 visible: true,
                 locked: false,
+                opacity: 1.0,
+                floor_plan: None,
             }],
             shapes: Vec::new(),
             connectors: Vec::new(),
