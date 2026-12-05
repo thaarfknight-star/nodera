@@ -315,7 +315,10 @@ async fn save_nodera_dialog(doc: Document) -> Result<Option<String>, String> {
 async fn open_nodera_dialog() -> Result<Option<(String, Document)>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let Some(path) = rfd::FileDialog::new()
-            .add_filter("Nodera Diagram & Read-Only Viewer", &["nodera", "noderaview"])
+            .add_filter(
+                "Nodera Diagram & Read-Only Viewer",
+                &["nodera", "noderaview"],
+            )
             .pick_file()
         else {
             return Ok(None);
