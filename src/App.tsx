@@ -2536,6 +2536,21 @@ export default function App() {
               </button>
               {openMenu === "export" && (
                 <div className="menu-dropdown">
+                  <button className="menu-item" onClick={() => void handleExportNoderaView()}>
+                    <span>
+                      {lang === "fa"
+                        ? "🔒 نمایشگر فقط‌خواندنی (.noderaview)"
+                        : "🔒 Read-Only Viewer (.noderaview)"}
+                    </span>
+                  </button>
+                  <button className="menu-item" onClick={() => void handleExportInteractiveHtml()}>
+                    <span>
+                      {lang === "fa"
+                        ? "🌐 نمایشگر تعاملی وب (.html)"
+                        : "🌐 Interactive Web Viewer (.html)"}
+                    </span>
+                  </button>
+                  <div className="menu-sep" />
                   <button className="menu-item" onClick={() => void handleExportDiagram("svg", themeMode)}>
                     <span>SVG ({themeMode})</span>
                   </button>
