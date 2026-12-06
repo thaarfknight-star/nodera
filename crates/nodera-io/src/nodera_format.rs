@@ -181,6 +181,7 @@ fn find_trailer_offset(bytes: &[u8]) -> Option<(usize, usize)> {
     Some((payload_start, payload_len))
 }
 
+#[cfg(test)]
 fn extract_embedded_doc_from_bytes(bytes: &[u8]) -> Option<Document> {
     let (start, len) = find_trailer_offset(bytes)?;
     let slice = &bytes[start..start + len];
