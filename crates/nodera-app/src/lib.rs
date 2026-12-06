@@ -16,7 +16,7 @@ use nodera_core::{
 use nodera_io::{
     build_bom, export_bom_csv, export_bom_xlsx, export_interactive_html, export_pdf, export_png,
     export_svg, export_vsdx, import_floorplan_from_path, import_vsdx, is_nodera_file_readonly,
-    load_nodera, save_nodera, save_nodera_readonly, BomRow, ExportOptions,
+    load_nodera, parse_dxf_to_underlay, save_nodera, save_nodera_readonly, BomRow, ExportOptions,
 };
 use serde::Serialize;
 mod custom_updater;
@@ -301,6 +301,11 @@ async fn import_floorplan_dialog() -> Result<Option<FloorPlanUnderlay>, String> 
     })
     .await
     .map_err(|e| format!("task join error: {e}"))?
+}
+
+#[tauri::command]
+fn parse_dxf_text(name: String, dxf_text: String) -> Result<FloorPlanUnderlay, String> {
+    parse_dxf_to_underlay(&name, &dxf_text)
 }
 
 #[tauri::command]
@@ -660,6 +665,7 @@ pub fn run() {
             export_noderaview_dialog,
             export_interactive_html_dialog,
             import_floorplan_dialog,
+            parse_dxf_text,
             import_vsdx_dialog,
             export_vsdx_dialog,
             export_diagram_dialog,

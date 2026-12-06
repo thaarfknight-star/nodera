@@ -284,6 +284,8 @@ pub enum CadEntityKind {
     Circle,
     Door,
     Window,
+    Column,
+    Stair,
     Dimension,
     Label,
 }

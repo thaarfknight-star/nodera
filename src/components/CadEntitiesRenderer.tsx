@@ -149,16 +149,89 @@ export function renderSingleCadEntity(
       );
     }
     case "window": {
+      const t = Math.max(6, (e.thickness || 10) * 0.55);
       const angle = Math.atan2(dy, dx);
-      const nx = -Math.sin(angle) * 4;
-      const ny = Math.cos(angle) * 4;
+      const nx = -Math.sin(angle) * t;
+      const ny = Math.cos(angle) * t;
+      const bgCutout = isDark ? "#0B1120" : "#FFFFFF";
+      const pts = `${e.x1 + nx},${e.y1 + ny} ${e.x2 + nx},${e.y2 + ny} ${e.x2 - nx},${e.y2 - ny} ${e.x1 - nx},${e.y1 - ny}`;
       return (
         <g key={e.id} onClick={onClick} style={{ cursor: onClick ? "pointer" : "default" }}>
-          <line x1={e.x1 + nx} y1={e.y1 + ny} x2={e.x2 + nx} y2={e.y2 + ny} stroke={accent} strokeWidth={1.6} />
-          <line x1={e.x1 - nx} y1={e.y1 - ny} x2={e.x2 - nx} y2={e.y2 - ny} stroke={accent} strokeWidth={1.6} />
-          <line x1={e.x1} y1={e.y1} x2={e.x2} y2={e.y2} stroke={isDark ? "#00E5E5" : "#0EA5E9"} strokeWidth={1.1} />
-          <line x1={e.x1 + nx} y1={e.y1 + ny} x2={e.x1 - nx} y2={e.y1 - ny} stroke={stroke} strokeWidth={2} />
-          <line x1={e.x2 + nx} y1={e.y2 + ny} x2={e.x2 - nx} y2={e.y2 - ny} stroke={stroke} strokeWidth={2} />
+          <polygon points={pts} fill={bgCutout} stroke={accent} strokeWidth={1.6} strokeDasharray={dash} />
+          <line x1={e.x1 + nx * 0.32} y1={e.y1 + ny * 0.32} x2={e.x2 + nx * 0.32} y2={e.y2 + ny * 0.32} stroke={isDark ? "#00E5E5" : "#0EA5E9"} strokeWidth={1.2} />
+          <line x1={e.x1 - nx * 0.32} y1={e.y1 - ny * 0.32} x2={e.x2 - nx * 0.32} y2={e.y2 - ny * 0.32} stroke={isDark ? "#00E5E5" : "#0EA5E9"} strokeWidth={1.2} />
+          <line x1={e.x1 + nx} y1={e.y1 + ny} x2={e.x1 - nx} y2={e.y1 - ny} stroke={stroke} strokeWidth={2.2} />
+          <line x1={e.x2 + nx} y1={e.y2 + ny} x2={e.x2 - nx} y2={e.y2 - ny} stroke={stroke} strokeWidth={2.2} />
+          {isPreview && lenPx > 12 && (
+            <text x={midX} y={midY - 10} textAnchor="middle" fill={accent} fontSize={11} fontWeight={700} pointerEvents="none">
+              {lenMeters} m
+            </text>
+          )}
+        </g>
+      );
+    }
+    case "column": {
+      const rx = Math.min(e.x1, e.x2);
+      const ry = Math.min(e.y1, e.y2);
+      const rw = Math.max(12, Math.abs(dx));
+      const rh = Math.max(12, Math.abs(dy));
+      return (
+        <g key={e.id} onClick={onClick} style={{ cursor: onClick ? "pointer" : "default" }}>
+          <rect
+            x={rx}
+            y={ry}
+            width={rw}
+            height={rh}
+            fill={isDark ? "rgba(148,163,184,0.45)" : "rgba(30,41,59,0.35)"}
+            stroke={stroke}
+            strokeWidth={2}
+            strokeDasharray={dash}
+          />
+          <line x1={rx} y1={ry} x2={rx + rw} y2={ry + rh} stroke={stroke} strokeWidth={1.1} />
+          <line x1={rx + rw} y1={ry} x2={rx} y2={ry + rh} stroke={stroke} strokeWidth={1.1} />
+        </g>
+      );
+    }
+    case "stair": {
+      const rx = Math.min(e.x1, e.x2);
+      const ry = Math.min(e.y1, e.y2);
+      const rw = Math.max(20, Math.abs(dx));
+      const rh = Math.max(20, Math.abs(dy));
+      const horiz = rw >= rh;
+      const steps = Math.max(4, Math.min(20, Math.round((horiz ? rw : rh) / 14)));
+      const lines: React.ReactNode[] = [];
+      for (let i = 1; i < steps; i++) {
+        if (horiz) {
+          const sx = rx + (rw * i) / steps;
+          lines.push(<line key={i} x1={sx} y1={ry} x2={sx} y2={ry + rh} stroke={stroke} strokeWidth={1.1} />);
+        } else {
+          const sy = ry + (rh * i) / steps;
+          lines.push(<line key={i} x1={rx} y1={sy} x2={rx + rw} y2={sy} stroke={stroke} strokeWidth={1.1} />);
+        }
+      }
+      return (
+        <g key={e.id} onClick={onClick} style={{ cursor: onClick ? "pointer" : "default" }}>
+          <rect
+            x={rx}
+            y={ry}
+            width={rw}
+            height={rh}
+            fill={isDark ? "rgba(56,189,248,0.06)" : "rgba(2,132,199,0.05)"}
+            stroke={stroke}
+            strokeWidth={1.8}
+            strokeDasharray={dash}
+          />
+          {lines}
+          {horiz ? (
+            <line x1={rx + 6} y1={ry + rh * 0.5} x2={rx + rw - 6} y2={ry + rh * 0.5} stroke={accent} strokeWidth={1.6} />
+          ) : (
+            <line x1={rx + rw * 0.5} y1={ry + 6} x2={rx + rw * 0.5} y2={ry + rh - 6} stroke={accent} strokeWidth={1.6} />
+          )}
+          {isPreview && (
+            <text x={rx + rw * 0.5} y={ry - 6} textAnchor="middle" fill={accent} fontSize={11} fontWeight={700} pointerEvents="none">
+              {steps} steps
+            </text>
+          )}
         </g>
       );
     }
@@ -200,7 +273,7 @@ export const CadEntitiesRenderer: React.FC<CadEntitiesRendererProps> = React.mem
   ({ entities, layerMap, pixelsPerMeter, isDark, eraserActive, onDeleteEntity }) => {
     if (!entities.length) return null;
     return (
-      <g className="cad-entities-layer">
+      <g className="cad-entities-layer" pointerEvents={eraserActive ? "auto" : "none"}>
         {entities.map((e) => {
           const layer = layerMap.get(e.layer_id);
           if (layer && !layer.visible) return null;
