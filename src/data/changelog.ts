@@ -20,6 +20,30 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.14.0",
+    date: "2026-12-06",
+    title: {
+      en: "Universal CAD/DWG/GIS Map Import, Manual Cable Paths & Basic AutoCAD 2D Mode",
+      fa: "پشتیبانی DWG و همه فرمت‌های نقشه، مسیر دستی کابل‌ها و حالت نقشه‌کشی معماری AutoCAD",
+    },
+    features: {
+      en: [
+        "Universal Map & CAD Import: Added AutoCAD .dwg support (auto-detecting ODAFileConverter / dwg2dxf with embedded PNG preview fallback), GeoJSON/JSON site maps, plus BMP, GIF, and TIFF alongside DXF, PDF, SVG, PNG, JPG, and WEBP.",
+        "Manual Cable Routing Mode: Toggle between Smart Auto and Manual Path in the Connect tool to click custom cable bends/waypoints along walls and trays, plus draggable cyan waypoint handles on selected cables.",
+        "New Basic AutoCAD 2D Architectural Mode (📐 AutoCAD 2D): Draw double-line Walls (10/20/30cm), Lines, Rooms/Rectangles, Circles, Doors (90° swing arc), Windows, Metric Dimensions, and Room Labels with Ortho (90°) lock and live metric readouts.",
+      ],
+      fa: [
+        "پشتیبانی جامع از همه فرمت‌های نقشه و CAD: افزودن پشتیبانی فایل‌های AutoCAD .dwg (با تبدیل خودکار از طریق ODA/LibreDWG و استخراج پیش‌نمایش داخلی)، نقشه‌های GIS (.geojson/.json) و فرمت‌های BMP/GIF/TIFF در کنار DXF، PDF، SVG، PNG، JPG و WEBP.",
+        "حالت ترسیم دستی مسیر کابل‌ها: امکان انتخاب بین «⚡ هوشمند» و «✏️ مسیر دستی» در ابزار اتصال تا مسیر کابل را نقطه به نقطه روی دیوارها و سینی کابل بکشید و نقاط شکست را با دستگیره‌های فیروزه‌ای جابه‌جا کنید.",
+        "حالت جدید نقشه‌کشی ساختمانی (📐 معماری CAD): ابزارهای پایه AutoCAD شامل دیوار دوخطی (۱۰/۲۰/۳۰ سانت)، خط، اتاق/مستطیل، دایره، درب، پنجره، اندازه‌گذاری متریک، نام اتاق و قفل عمودکش Ortho.",
+      ],
+    },
+    fixes: {
+      en: [],
+      fa: [],
+    },
+  },
+  {
     version: "1.13.0",
     date: "2026-12-06",
     title: {

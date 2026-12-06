@@ -277,12 +277,19 @@ async fn import_floorplan_dialog() -> Result<Option<FloorPlanUnderlay>, String> 
     tauri::async_runtime::spawn_blocking(move || {
         let Some(path) = rfd::FileDialog::new()
             .add_filter(
-                "CAD, PDF & Floor Plans (DXF, PDF, SVG, PNG, JPG, WEBP)",
-                &["dxf", "pdf", "svg", "png", "jpg", "jpeg", "webp"],
+                "All CAD, PDF, GIS & Floor Plans",
+                &[
+                    "dwg", "dxf", "pdf", "svg", "geojson", "json", "png", "jpg", "jpeg", "webp",
+                    "bmp", "gif", "tif", "tiff",
+                ],
             )
-            .add_filter("AutoCAD DXF", &["dxf"])
-            .add_filter("PDF Floor Plans", &["pdf"])
-            .add_filter("Images & SVG", &["svg", "png", "jpg", "jpeg", "webp"])
+            .add_filter("AutoCAD (DWG / DXF)", &["dwg", "dxf"])
+            .add_filter("PDF Blueprints", &["pdf"])
+            .add_filter("GIS / GeoJSON Maps", &["geojson", "json"])
+            .add_filter(
+                "Vector & Raster Images",
+                &["svg", "png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff"],
+            )
             .pick_file()
         else {
             return Ok(None);

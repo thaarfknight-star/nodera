@@ -159,6 +159,7 @@ export interface Connector {
   color: [number, number, number, number];
   width: number;
   enabled?: boolean;
+  manual_points?: Point[];
 }
 
 export interface Layer {
@@ -168,7 +169,32 @@ export interface Layer {
   locked: boolean;
   opacity?: number;
   floor_plan?: FloorPlanUnderlay | null;
+  cad_entities?: CadEntity[];
 }
+
+export type CadEntityKind =
+  | "wall"
+  | "line"
+  | "rect"
+  | "circle"
+  | "door"
+  | "window"
+  | "dimension"
+  | "label";
+
+export interface CadEntity {
+  id: number;
+  kind: CadEntityKind;
+  layer_id: number;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  thickness: number;
+  label: string;
+  color?: [number, number, number, number] | null;
+}
+
 
 export interface FloorPlanUnderlay {
   name: string;
@@ -196,6 +222,7 @@ export interface Page {
   connectors: Connector[];
   camera: Camera;
   floor_plan?: FloorPlanUnderlay | null;
+  cad_entities?: CadEntity[];
 }
 
 export interface DocumentModel {

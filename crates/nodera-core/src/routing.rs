@@ -360,7 +360,22 @@ where
         let total = from_counts.get(&conn.from.shape_id).copied().unwrap_or(1);
         let lane_offset =
             (rank as f32 - (total as f32 - 1.0) * 0.5) * 10.0 + ((idx % 3) as f32 - 1.0) * 2.5;
-        let pts = route_connector_with_lane(conn, page, &lookup_stencil, lane_offset);
+        let pts = if !conn.manual_points.is_empty() {
+            if let (Some((p0, _)), Some((p1, _))) = (
+                resolve_endpoint(&conn.from, page, &lookup_stencil),
+                resolve_endpoint(&conn.to, page, &lookup_stencil),
+            ) {
+                let mut manual = Vec::with_capacity(conn.manual_points.len() + 2);
+                manual.push(p0);
+                manual.extend_from_slice(&conn.manual_points);
+                manual.push(p1);
+                manual
+            } else {
+                route_connector_with_lane(conn, page, &lookup_stencil, lane_offset)
+            }
+        } else {
+            route_connector_with_lane(conn, page, &lookup_stencil, lane_offset)
+        };
         routes.insert(conn.id, pts);
     }
     routes
@@ -1041,6 +1056,7 @@ mod tests {
             color: [22, 139, 255, 255],
             width: 2.0,
             enabled: true,
+            manual_points: Vec::new(),
         };
 
         let pts_a = route_connector(&conn, &page, |_| None);
@@ -1096,6 +1112,7 @@ mod tests {
             color: [22, 139, 255, 255],
             width: 2.0,
             enabled: true,
+            manual_points: Vec::new(),
         });
         page.connectors.push(Connector {
             id: 11,
@@ -1118,6 +1135,7 @@ mod tests {
             color: [22, 139, 255, 255],
             width: 2.0,
             enabled: true,
+            manual_points: Vec::new(),
         });
 
         let routes = route_page_connectors(&page, find_stencil);
@@ -1163,6 +1181,7 @@ mod tests {
             color: [22, 139, 255, 255],
             width: 2.0,
             enabled: true,
+            manual_points: Vec::new(),
         });
 
         let notes = migrate_legacy_connector_ports(&mut doc);

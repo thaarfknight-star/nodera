@@ -623,6 +623,231 @@ fn jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     None
 }
 
+/// Try converting an AutoCAD `.dwg` file to `.dxf` using an installed local converter
+/// (`ODAFileConverter` or `dwg2dxf` from LibreDWG).
+fn try_convert_dwg_to_dxf(path: &Path) -> Option<String> {
+    use std::process::Command;
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "nodera_dwg_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0)
+    ));
+    let _ = fs::create_dir_all(&tmp_dir);
+    let out_dxf = tmp_dir.join("converted.dxf");
+
+    // 1. Try LibreDWG `dwg2dxf`
+    if let Ok(status) = Command::new("dwg2dxf")
+        .arg("-o")
+        .arg(&out_dxf)
+        .arg(path)
+        .status()
+    {
+        if status.success() && out_dxf.is_file() {
+            if let Ok(txt) = fs::read_to_string(&out_dxf) {
+                let _ = fs::remove_dir_all(&tmp_dir);
+                return Some(txt);
+            }
+        }
+    }
+
+    // 2. Try ODAFileConverter (standard Windows/Linux/macOS install locations)
+    let oda_candidates = [
+        "ODAFileConverter",
+        r"C:\Program Files\ODA\ODAFileConverter\ODAFileConverter.exe",
+        r"C:\Program Files (x86)\ODA\ODAFileConverter\ODAFileConverter.exe",
+    ];
+    if let Some(parent) = path.parent() {
+        let fname = path.file_name().and_then(|s| s.to_str()).unwrap_or("*.dwg");
+        for bin in oda_candidates {
+            if let Ok(status) = Command::new(bin)
+                .args([
+                    parent.to_string_lossy().as_ref(),
+                    tmp_dir.to_string_lossy().as_ref(),
+                    "ACAD2018",
+                    "DXF",
+                    "0",
+                    "1",
+                    fname,
+                ])
+                .status()
+            {
+                if status.success() {
+                    if let Ok(entries) = fs::read_dir(&tmp_dir) {
+                        for entry in entries.flatten() {
+                            if entry
+                                .path()
+                                .extension()
+                                .and_then(|e| e.to_str())
+                                .is_some_and(|e| e.eq_ignore_ascii_case("dxf"))
+                            {
+                                if let Ok(txt) = fs::read_to_string(entry.path()) {
+                                    let _ = fs::remove_dir_all(&tmp_dir);
+                                    return Some(txt);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let _ = fs::remove_dir_all(&tmp_dir);
+    None
+}
+
+/// Extract embedded PNG preview image inside an AutoCAD `.dwg` binary file if present.
+fn extract_dwg_embedded_png(bytes: &[u8]) -> Option<Vec<u8>> {
+    const PNG_SIG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    const IEND: &[u8] = &[b'I', b'E', b'N', b'D', 0xAE, 0x42, 0x60, 0x82];
+    let start = bytes.windows(PNG_SIG.len()).position(|w| w == PNG_SIG)?;
+    let rest = &bytes[start..];
+    let end_rel = rest.windows(IEND.len()).position(|w| w == IEND)?;
+    let end = start + end_rel + IEND.len();
+    if end > start + 64 {
+        Some(bytes[start..end].to_vec())
+    } else {
+        None
+    }
+}
+
+/// Parse a GeoJSON site/building map into a normalized vector SVG FloorPlanUnderlay.
+fn parse_geojson_to_underlay(name: &str, text: &str) -> Result<FloorPlanUnderlay, String> {
+    let val: serde_json::Value =
+        serde_json::from_str(text).map_err(|e| format!("Invalid GeoJSON: {e}"))?;
+    let mut polylines: Vec<(Vec<(f64, f64)>, bool)> = Vec::new();
+    let mut collect_geom = |g: &serde_json::Value| {
+        let gtype = g.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        let coords = g.get("coordinates");
+        let parse_ring = |arr: &[serde_json::Value]| -> Vec<(f64, f64)> {
+            arr.iter()
+                .filter_map(|pt| {
+                    let a = pt.as_array()?;
+                    Some((a.first()?.as_f64()?, a.get(1)?.as_f64()?))
+                })
+                .collect()
+        };
+        match gtype {
+            "LineString" => {
+                if let Some(a) = coords.and_then(|c| c.as_array()) {
+                    let pts = parse_ring(a);
+                    if pts.len() >= 2 {
+                        polylines.push((pts, false));
+                    }
+                }
+            }
+            "Polygon" | "MultiLineString" => {
+                if let Some(rings) = coords.and_then(|c| c.as_array()) {
+                    for r in rings {
+                        if let Some(a) = r.as_array() {
+                            let pts = parse_ring(a);
+                            if pts.len() >= 2 {
+                                polylines.push((pts, gtype == "Polygon"));
+                            }
+                        }
+                    }
+                }
+            }
+            "MultiPolygon" => {
+                if let Some(polys) = coords.and_then(|c| c.as_array()) {
+                    for p in polys {
+                        if let Some(rings) = p.as_array() {
+                            for r in rings {
+                                if let Some(a) = r.as_array() {
+                                    let pts = parse_ring(a);
+                                    if pts.len() >= 2 {
+                                        polylines.push((pts, true));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    };
+
+    if let Some(feats) = val.get("features").and_then(|f| f.as_array()) {
+        for f in feats {
+            if let Some(g) = f.get("geometry") {
+                collect_geom(g);
+            }
+        }
+    } else if val.get("type").is_some() {
+        collect_geom(&val);
+    }
+
+    if polylines.is_empty() {
+        return Err("No LineString or Polygon geometry found in GeoJSON file.".to_string());
+    }
+
+    let (mut min_x, mut min_y, mut max_x, mut max_y) = (
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    );
+    for (pts, _) in &polylines {
+        for &(x, y) in pts {
+            min_x = min_x.min(x);
+            min_y = min_y.min(y);
+            max_x = max_x.max(x);
+            max_y = max_y.max(y);
+        }
+    }
+    let raw_w = (max_x - min_x).max(1e-6);
+    let raw_h = (max_y - min_y).max(1e-6);
+    let target_w = 1600.0_f64;
+    let scale = target_w / raw_w;
+    let pad = 24.0_f64;
+    let svg_w = target_w + pad * 2.0;
+    let svg_h = (raw_h * scale).clamp(240.0, 3200.0) + pad * 2.0;
+
+    let mut svg = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {svg_w:.1} {svg_h:.1}" width="{svg_w:.1}" height="{svg_h:.1}"><g fill="none" stroke="#1E293B" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">"##
+    );
+    for (pts, closed) in &polylines {
+        let mut d_attr = String::new();
+        for (i, &(x, y)) in pts.iter().enumerate() {
+            let sx = pad + (x - min_x) * scale;
+            let sy = pad + (max_y - y) * scale;
+            if i == 0 {
+                d_attr.push_str(&format!("M{sx:.2},{sy:.2}"));
+            } else {
+                d_attr.push_str(&format!(" L{sx:.2},{sy:.2}"));
+            }
+        }
+        if *closed {
+            d_attr.push_str(" Z");
+        }
+        svg.push_str(&format!(r##"<path d="{d_attr}"/>"##));
+    }
+    svg.push_str("</g></svg>");
+
+    Ok(FloorPlanUnderlay {
+        name: name.to_string(),
+        format: "geojson".to_string(),
+        data_url: format!(
+            "data:image/svg+xml;base64,{}",
+            base64_encode(svg.as_bytes())
+        ),
+        x: 60.0,
+        y: 60.0,
+        width: svg_w as f32,
+        height: svg_h as f32,
+        opacity: 0.65,
+        visible: true,
+        locked: true,
+        invert_in_dark: true,
+        pixels_per_meter: 40.0,
+        entity_count: Some(polylines.len() as u32),
+        pdf_page: None,
+        pdf_total_pages: None,
+    })
+}
+
 /// Import a CAD `.dxf` or architectural floor plan (`.svg`, `.png`, `.jpg`, `.jpeg`, `.webp`).
 pub fn import_floorplan_from_path(path: &Path) -> Result<FloorPlanUnderlay, String> {
     let ext = path
@@ -635,6 +860,46 @@ pub fn import_floorplan_from_path(path: &Path) -> Result<FloorPlanUnderlay, Stri
         .and_then(|n| n.to_str())
         .unwrap_or("floorplan")
         .to_string();
+
+    if ext == "dwg" {
+        if let Some(dxf_text) = try_convert_dwg_to_dxf(path) {
+            let mut u = parse_dxf_to_underlay(&name, &dxf_text)?;
+            u.format = "dwg".to_string();
+            return Ok(u);
+        }
+        let bytes = fs::read(path).map_err(|e| format!("Failed to read DWG file: {e}"))?;
+        if let Some(png_bytes) = extract_dwg_embedded_png(&bytes) {
+            let (raw_w, raw_h) = png_dimensions(&png_bytes).unwrap_or((1400, 950));
+            let target_w = 1400.0_f32;
+            let aspect = (raw_h as f32 / raw_w.max(1) as f32).clamp(0.25, 3.0);
+            return Ok(FloorPlanUnderlay {
+                name,
+                format: "dwg".to_string(),
+                data_url: format!("data:image/png;base64,{}", base64_encode(&png_bytes)),
+                x: 60.0,
+                y: 60.0,
+                width: target_w,
+                height: target_w * aspect,
+                opacity: 0.65,
+                visible: true,
+                locked: true,
+                invert_in_dark: true,
+                pixels_per_meter: 40.0,
+                entity_count: None,
+                pdf_page: None,
+                pdf_total_pages: None,
+            });
+        }
+        return Err(
+            "This DWG file requires ODA File Converter (free) or LibreDWG (dwg2dxf) for full vector import, or save it as DXF/PDF in AutoCAD."
+                .to_string(),
+        );
+    }
+
+    if ext == "geojson" || ext == "json" {
+        let text = fs::read_to_string(path).map_err(|e| format!("Failed to read GeoJSON: {e}"))?;
+        return parse_geojson_to_underlay(&name, &text);
+    }
 
     if ext == "dxf" {
         let bytes = fs::read(path).map_err(|e| format!("Failed to read DXF file: {e}"))?;
@@ -660,6 +925,9 @@ pub fn import_floorplan_from_path(path: &Path) -> Result<FloorPlanUnderlay, Stri
             jpeg_dimensions(&bytes).unwrap_or((1400, 950)),
         ),
         "webp" => ("image/webp", "webp", (1400u32, 950u32)),
+        "bmp" => ("image/bmp", "bmp", (1400u32, 950u32)),
+        "gif" => ("image/gif", "gif", (1400u32, 950u32)),
+        "tif" | "tiff" => ("image/tiff", "tiff", (1400u32, 950u32)),
         _ => {
             return Err(format!(
                 "Unsupported floor plan format '.{ext}'. Supported formats: .dxf, .pdf, .svg, .png, .jpg, .webp"

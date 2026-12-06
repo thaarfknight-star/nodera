@@ -19,8 +19,8 @@ pub use digits::{format_digits, DigitStyle};
 pub use geometry::{Camera, GridConfig, Point, Rect, Size};
 pub use library::{builtin_stencils, find_stencil, search_stencils};
 pub use model::{
-    CableType, Connector, ConnectorEndpoint, ConnectorKind, Document, FloorPlanUnderlay, Layer,
-    LinkMedia, Page, Shape, ShapeId, ShapeKind, ShapeStyle,
+    CableType, CadEntity, CadEntityKind, Connector, ConnectorEndpoint, ConnectorKind, Document,
+    FloorPlanUnderlay, Layer, LinkMedia, Page, Shape, ShapeId, ShapeKind, ShapeStyle,
 };
 pub use network::{
     infer_device_role, ping, test_cameras_to_nvr, trace_path, validate_network, CameraNvrTestRow,
