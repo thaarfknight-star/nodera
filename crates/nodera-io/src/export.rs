@@ -162,15 +162,26 @@ fn port_color(kind: PortKind) -> [u8; 4] {
 }
 
 fn camera_lens_world_pos(s: &Shape) -> (f32, f32) {
+    let c = s.rect.center();
+    let mut lx = c.x;
+    let mut ly = c.y;
     if let Some(st) = s.stencil_id.as_deref().and_then(find_stencil) {
         for prim in &st.primitives {
             if let VectorPrimitive::CameraLens { ncx, ncy, .. } = *prim {
-                return (s.rect.x + ncx * s.rect.w, s.rect.y + ncy * s.rect.h);
+                lx = s.rect.x + ncx * s.rect.w;
+                ly = s.rect.y + ncy * s.rect.h;
+                break;
             }
         }
     }
-    let c = s.rect.center();
-    (c.x, c.y)
+    if s.rotation_deg.abs() > 0.01 {
+        let rad = s.rotation_deg.to_radians();
+        let (sin, cos) = rad.sin_cos();
+        let dx = lx - c.x;
+        let dy = ly - c.y;
+        return (c.x + dx * cos - dy * sin, c.y + dx * sin + dy * cos);
+    }
+    (lx, ly)
 }
 
 fn is_camera_stencil(s: &Shape) -> bool {

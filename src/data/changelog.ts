@@ -20,6 +20,30 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.12.1",
+    date: "2026-12-06",
+    title: {
+      en: "Camera FOV Lens Lockstep Fix & Photoshop-Style Active Layers",
+      fa: "رفع جداشدن زاویه دید دوربین هنگام چرخش و سیستم لایه فعال شبیه فتوشاپ",
+    },
+    features: {
+      en: [
+        "Photoshop-style Active Layer Selection: click any layer to make it active (new devices are drawn directly inside the selected active layer), double-click to rename, reorder layers Up/Down (▲/▼), select all items in a layer (◎), adjust per-layer opacity, and delete layers cleanly with full Undo support.",
+      ],
+      fa: [
+        "سیستم لایه فعال شبیه فتوشاپ: با کلیک روی هر لایه آن لایه فعال می‌شود (تجهیزات جدید مستقیم داخل همان لایه اضافه می‌شوند)، دابل‌کلیک برای تغییر نام، جابه‌جایی ترتیب لایه‌ها بالا/پایین (▲/▼)، انتخاب همه تجهیزات یک لایه (◎)، تنظیم شفافیت و حذف کامل لایه با پشتیبانی Undo.",
+      ],
+    },
+    fixes: {
+      en: [
+        "Fixed camera FOV cone apex detaching from the camera lens when rotating off-center cameras (such as Bullet cameras) — the lens origin now rotates in exact lockstep with the camera on the canvas, SVG/PNG/PDF exports, and HTML Viewer.",
+      ],
+      fa: [
+        "رفع کامل جداشدن نوک مخروط زاویه دید (FOV) از لنز دوربین هنگام چرخاندن دوربین‌هایی مثل دوربین بولت؛ اکنون راس زاویه دید دقیقاً چسبیده به لنز دوربین روی بوم، خروجی SVG/PNG/PDF و نمایشگر HTML می‌چرخد.",
+      ],
+    },
+  },
+  {
     version: "1.12.0",
     date: "2026-12-06",
     title: {

@@ -51,20 +51,31 @@ export function portKindColor(kind: PortKind): string {
 }
 
 export function getCameraLensOrigin(shape: Shape, stencil?: StencilDef): Point {
+  const cx = shape.rect.x + shape.rect.w * 0.5;
+  const cy = shape.rect.y + shape.rect.h * 0.5;
+  let lx = cx;
+  let ly = cy;
   if (stencil) {
     for (const p of stencil.primitives) {
       if (p.op === "camera_lens") {
-        return {
-          x: shape.rect.x + p.ncx * shape.rect.w,
-          y: shape.rect.y + p.ncy * shape.rect.h,
-        };
+        lx = shape.rect.x + p.ncx * shape.rect.w;
+        ly = shape.rect.y + p.ncy * shape.rect.h;
+        break;
       }
     }
   }
-  return {
-    x: shape.rect.x + shape.rect.w * 0.5,
-    y: shape.rect.y + shape.rect.h * 0.5,
-  };
+  if (Math.abs(shape.rotation_deg) > 0.01) {
+    const rad = (shape.rotation_deg * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    const dx = lx - cx;
+    const dy = ly - cy;
+    return {
+      x: cx + dx * cos - dy * sin,
+      y: cy + dx * sin + dy * cos,
+    };
+  }
+  return { x: lx, y: ly };
 }
 
 export interface ConnectedPortVisual {
