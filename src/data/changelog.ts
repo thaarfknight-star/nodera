@@ -20,6 +20,34 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.14.1",
+    date: "2026-12-06",
+    title: {
+      en: "Independent Camera FOV Cone Rotation (Fixed Upright Camera Body)",
+      fa: "چرخش مستقل زاویه دید دوربین (بدون چرخش آیکون دوربین)",
+    },
+    features: {
+      en: [
+        "Added a cyan FOV Aim Handle at the tip of the camera's viewing cone: drag it to rotate only the FOV direction 360° (hold Shift for 15° steps) while the camera icon and ports stay upright.",
+        "Added dedicated Camera FOV controls in the Inspector: Show/Hide FOV toggle, FOV Direction (°), FOV Opening Angle (15°–360°), and FOV Range (meters).",
+      ],
+      fa: [
+        "افزودن دستگیره فیروزه‌ای روی نوک مخروط دید دوربین: با کشیدن آن فقط جهت دید (FOV) ۳۶۰ درجه می‌چرخد (با Shift پله‌های ۱۵ درجه) و آیکون و پورت‌های دوربین همیشه صاف و ثابت می‌مانند.",
+        "افزودن تنظیمات مستقیم زاویه دید دوربین در پنل مشخصات: نمایش/مخفی کردن دید، جهت دید (°)، زاویه بازشدگی (۱۵ تا ۳۶۰ درجه) و برد دید (متر).",
+      ],
+    },
+    fixes: {
+      en: [
+        "Fixed rotating cameras accidentally spinning the camera body and ports instead of aiming the viewing cone.",
+        "Added full 360° circular FOV rendering on the canvas for Fisheye cameras.",
+      ],
+      fa: [
+        "رفع چرخیدن بدنه و پورت‌های دوربین هنگام تنظیم زاویه دید.",
+        "پشتیبانی کامل از رندر مخروط دایره‌ای ۳۶۰ درجه روی بوم برای دوربین‌های فیش‌آی (Fisheye).",
+      ],
+    },
+  },
+  {
     version: "1.14.0",
     date: "2026-12-06",
     title: {
