@@ -20,6 +20,32 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.14.2",
+    date: "2026-12-06",
+    title: {
+      en: "Built-in Offline AutoCAD DWG & Binary DXF Engine (Zero External Tools)",
+      fa: "موتور داخلی و آفلاین خواندن مستقیم AutoCAD DWG و Binary DXF (بدون نیاز به هیچ برنامه جانبی)",
+    },
+    features: {
+      en: [
+        "Bundled LibreDWG WebAssembly engine directly inside Nodera: open any AutoCAD .dwg (R13–R2024) or binary .dxf floor plan out-of-the-box with full vector precision and zero external converters.",
+        "Automatic CAD dark/light stroke normalization and embedded thumbnail fallback for non-standard DWG files.",
+      ],
+      fa: [
+        "تعبیه کامل موتور LibreDWG WebAssembly داخل خود Nodera: باز کردن مستقیم فایل‌های AutoCAD .dwg و Binary .dxf به‌صورت وکتور کامل و آفلاین بدون نیاز به نصب ODA یا AutoCAD.",
+        "تطبیق خودکار رنگ خطوط نقشه با تم دارک و لایت و پشتیبانی از پیش‌نمایش داخلی برای فایل‌های DWG خاص.",
+      ],
+    },
+    fixes: {
+      en: [
+        "Eliminated the external ODAFileConverter / dwg2dxf dependency error when importing .dwg files on Windows.",
+      ],
+      fa: [
+        "رفع کامل خطای نیاز به نصب ODA File Converter یا dwg2dxf هنگام باز کردن فایل‌های .dwg.",
+      ],
+    },
+  },
+  {
     version: "1.14.1",
     date: "2026-12-06",
     title: {
