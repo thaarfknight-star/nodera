@@ -288,7 +288,9 @@ async fn import_floorplan_dialog() -> Result<Option<FloorPlanUnderlay>, String> 
             .add_filter("GIS / GeoJSON Maps", &["geojson", "json"])
             .add_filter(
                 "Vector & Raster Images",
-                &["svg", "png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff"],
+                &[
+                    "svg", "png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff",
+                ],
             )
             .pick_file()
         else {
