@@ -326,6 +326,9 @@ export default function App() {
 
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [readOnlyMode, setReadOnlyMode] = useState<boolean>(false);
+  const [activeLayerId, setActiveLayerId] = useState<number | null>(null);
+  const [renamingLayerId, setRenamingLayerId] = useState<number | null>(null);
+  const [renameLayerDraft, setRenameLayerDraft] = useState<string>("");
   const [touchMode, setTouchMode] = useState<boolean>(() => {
     if (typeof window === "undefined") return false;
     return (
@@ -1658,7 +1661,19 @@ export default function App() {
   const createShapeAt = (worldPt: Point) => {
     const snappedX = snapToGrid(worldPt.x, doc.grid.spacing, doc.grid.snap_enabled);
     const snappedY = snapToGrid(worldPt.y, doc.grid.spacing, doc.grid.snap_enabled);
-    const activeLayer = activePage.layers.find((l) => l.visible && !l.locked)?.id ?? 1;
+    const chosenLayer =
+      activePage.layers.find((l) => l.id === activeLayerId) ??
+      activePage.layers.find((l) => l.visible && !l.locked && !l.floor_plan) ??
+      activePage.layers[0];
+    if (chosenLayer && (chosenLayer.locked || !chosenLayer.visible)) {
+      setStatusMsg(
+        lang === "fa"
+          ? `لایه «${chosenLayer.name}» قفل یا مخفی است — لایه دیگری انتخاب کنید یا قفل را باز کنید.`
+          : `Active layer "${chosenLayer.name}" is locked or hidden — unlock it or select another layer.`
+      );
+      return;
+    }
+    const activeLayer = chosenLayer?.id ?? 1;
 
     let kind: ShapeKind = "RoundedRect";
     let w = 150;
@@ -3257,7 +3272,7 @@ export default function App() {
                 <div className="sidebar-body">
                   <button
                     className="btn"
-                    onClick={() =>
+                    onClick={() => {
                       mutateDoc((prev) => {
                         const id = prev.next_id;
                         const idx = Math.min(prev.active_page_index, prev.pages.length - 1);
@@ -3273,8 +3288,9 @@ export default function App() {
                             : p
                         );
                         return { ...prev, pages, next_id: id + 1 };
-                      })
-                    }
+                      });
+                      setActiveLayerId(doc.next_id);
+                    }}
                   >
                     + {lang === "fa" ? "افزودن لایه" : "Add Layer"}
                   </button>
@@ -3285,35 +3301,158 @@ export default function App() {
                   >
                     + 📐 {lang === "fa" ? "ورود نقشه CAD / PDF به‌عنوان لایه" : "Import CAD / PDF as Layer"}
                   </button>
-                  {activePage.layers.map((layer) => {
+                  {activePage.layers.map((layer, layerIdx) => {
                     const layerOpacity = layer.opacity ?? (layer.floor_plan ? layer.floor_plan.opacity : 1.0);
+                    const effectiveActiveId =
+                      activeLayerId ??
+                      activePage.layers.find((l) => !l.floor_plan)?.id ??
+                      activePage.layers[0]?.id;
+                    const isActiveLayer = layer.id === effectiveActiveId;
+                    const layerShapeCount = activePage.shapes.filter((sh) => sh.layer_id === layer.id).length;
+                    const moveLayer = (dir: -1 | 1) => {
+                      const target = layerIdx + dir;
+                      if (target < 0 || target >= activePage.layers.length) return;
+                      mutateActivePage((p) => {
+                        const next = [...p.layers];
+                        const [item] = next.splice(layerIdx, 1);
+                        next.splice(target, 0, item);
+                        return { ...p, layers: next };
+                      });
+                    };
                     return (
                       <div
                         key={layer.id}
+                        onClick={() => setActiveLayerId(layer.id)}
                         style={{
                           display: "flex",
                           flexDirection: "column",
                           gap: 6,
-                          background: "var(--panel-alt)",
+                          background: isActiveLayer
+                            ? "rgba(0, 229, 229, 0.10)"
+                            : "var(--panel-alt)",
                           padding: "7px 8px",
-                          borderRadius: 6,
-                          border: layer.floor_plan ? "1px solid rgba(56,189,248,0.45)" : "1px solid var(--border)",
+                          borderRadius: 7,
+                          cursor: "pointer",
+                          border: isActiveLayer
+                            ? "1.5px solid #00E5E5"
+                            : layer.floor_plan
+                            ? "1px solid rgba(56,189,248,0.45)"
+                            : "1px solid var(--border)",
+                          boxShadow: isActiveLayer ? "0 0 0 1px rgba(0,229,229,0.25)" : undefined,
                         }}
                       >
                         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 4 }}>
-                          <span
-                            style={{
-                              fontSize: 12,
-                              fontWeight: layer.floor_plan ? 600 : 500,
-                              overflow: "hidden",
-                              textOverflow: "ellipsis",
-                              whiteSpace: "nowrap",
-                            }}
-                            title={layer.name}
-                          >
-                            {layer.name}
-                          </span>
-                          <div style={{ display: "flex", gap: 4, flexShrink: 0 }}>
+                          {renamingLayerId === layer.id ? (
+                            <input
+                              className="input"
+                              autoFocus
+                              style={{ flex: 1, fontSize: 12, padding: "2px 6px" }}
+                              value={renameLayerDraft}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={(e) => setRenameLayerDraft(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  const trimmed = renameLayerDraft.trim();
+                                  if (trimmed) {
+                                    mutateActivePage((p) => ({
+                                      ...p,
+                                      layers: p.layers.map((l) => (l.id === layer.id ? { ...l, name: trimmed } : l)),
+                                    }));
+                                  }
+                                  setRenamingLayerId(null);
+                                } else if (e.key === "Escape") {
+                                  setRenamingLayerId(null);
+                                }
+                              }}
+                              onBlur={() => {
+                                const trimmed = renameLayerDraft.trim();
+                                if (trimmed) {
+                                  mutateActivePage((p) => ({
+                                    ...p,
+                                    layers: p.layers.map((l) => (l.id === layer.id ? { ...l, name: trimmed } : l)),
+                                  }));
+                                }
+                                setRenamingLayerId(null);
+                              }}
+                            />
+                          ) : (
+                            <div
+                              style={{ display: "flex", alignItems: "center", gap: 5, overflow: "hidden", flex: 1 }}
+                              onDoubleClick={(e) => {
+                                if (readOnlyMode) return;
+                                e.stopPropagation();
+                                setRenamingLayerId(layer.id);
+                                setRenameLayerDraft(layer.name);
+                              }}
+                              title={lang === "fa" ? `${layer.name} (دابل‌کلیک برای تغییر نام)` : `${layer.name} (double-click to rename)`}
+                            >
+                              <span
+                                style={{
+                                  fontSize: 12,
+                                  fontWeight: isActiveLayer || layer.floor_plan ? 700 : 500,
+                                  overflow: "hidden",
+                                  textOverflow: "ellipsis",
+                                  whiteSpace: "nowrap",
+                                  color: isActiveLayer ? "#00E5E5" : undefined,
+                                }}
+                              >
+                                {layer.name}
+                              </span>
+                              {isActiveLayer && (
+                                <span
+                                  style={{
+                                    fontSize: 9.5,
+                                    padding: "1px 5px",
+                                    borderRadius: 99,
+                                    background: "rgba(0,229,229,0.2)",
+                                    color: "#00E5E5",
+                                    flexShrink: 0,
+                                  }}
+                                >
+                                  {lang === "fa" ? "فعال" : "Active"}
+                                </span>
+                              )}
+                              {layerShapeCount > 0 && (
+                                <span style={{ fontSize: 10, color: "var(--muted)", flexShrink: 0 }}>
+                                  ({layerShapeCount})
+                                </span>
+                              )}
+                            </div>
+                          )}
+                          <div style={{ display: "flex", gap: 3, flexShrink: 0 }} onClick={(e) => e.stopPropagation()}>
+                            {!readOnlyMode && layerIdx > 0 && (
+                              <button
+                                className="btn btn-xs"
+                                title={lang === "fa" ? "انتقال لایه به بالا" : "Move layer up"}
+                                onClick={() => moveLayer(-1)}
+                              >
+                                ▲
+                              </button>
+                            )}
+                            {!readOnlyMode && layerIdx < activePage.layers.length - 1 && (
+                              <button
+                                className="btn btn-xs"
+                                title={lang === "fa" ? "انتقال لایه به پایین" : "Move layer down"}
+                                onClick={() => moveLayer(1)}
+                              >
+                                ▼
+                              </button>
+                            )}
+                            {layerShapeCount > 0 && (
+                              <button
+                                className="btn btn-xs"
+                                title={lang === "fa" ? "انتخاب همه تجهیزات این لایه" : "Select all items in this layer"}
+                                onClick={() => {
+                                  setActiveLayerId(layer.id);
+                                  setSelectedIds(
+                                    new Set(activePage.shapes.filter((sh) => sh.layer_id === layer.id).map((sh) => sh.id))
+                                  );
+                                  setSelectedConnId(null);
+                                }}
+                              >
+                                ◎
+                              </button>
+                            )}
                             <button
                               className={`btn btn-xs ${layer.visible ? "active" : ""}`}
                               title={lang === "fa" ? "نمایش / مخفی کردن لایه" : "Show / Hide layer"}
@@ -3326,30 +3465,53 @@ export default function App() {
                             >
                               {layer.visible ? "👁" : "🚫"}
                             </button>
-                            <button
-                              className={`btn btn-xs ${layer.locked ? "active" : ""}`}
-                              title={lang === "fa" ? "قفل / آزاد کردن لایه" : "Lock / Unlock layer"}
-                              onClick={() =>
-                                mutateActivePage((p) => ({
-                                  ...p,
-                                  layers: p.layers.map((l) => (l.id === layer.id ? { ...l, locked: !l.locked } : l)),
-                                }))
-                              }
-                            >
-                              {layer.locked ? "🔒" : "🔓"}
-                            </button>
-                            {(activePage.layers.length > 1 || layer.floor_plan) && (
+                            {!readOnlyMode && (
+                              <button
+                                className={`btn btn-xs ${layer.locked ? "active" : ""}`}
+                                title={lang === "fa" ? "قفل / آزاد کردن لایه" : "Lock / Unlock layer"}
+                                onClick={() =>
+                                  mutateActivePage((p) => ({
+                                    ...p,
+                                    layers: p.layers.map((l) => (l.id === layer.id ? { ...l, locked: !l.locked } : l)),
+                                  }))
+                                }
+                              >
+                                {layer.locked ? "🔒" : "🔓"}
+                              </button>
+                            )}
+                            {!readOnlyMode && (activePage.layers.length > 1 || layer.floor_plan) && (
                               <button
                                 className="btn btn-xs danger"
-                                title={lang === "fa" ? "حذف لایه" : "Delete layer"}
+                                title={lang === "fa" ? "حذف لایه و محتوای آن" : "Delete layer and its contents"}
                                 onClick={() => {
                                   if (layer.floor_plan?.format === "pdf") {
                                     clearCachedPdf(layer.floor_plan.name);
                                   }
-                                  mutateActivePage((p) => ({
-                                    ...p,
-                                    layers: p.layers.filter((l) => l.id !== layer.id),
-                                  }));
+                                  setHistory((h) => {
+                                    const nextDoc: DocumentModel = {
+                                      ...h.present,
+                                      pages: h.present.pages.map((p, idx) => {
+                                        if (idx !== h.present.active_page_index) return p;
+                                        const removedShapeIds = new Set(
+                                          p.shapes.filter((sh) => sh.layer_id === layer.id).map((sh) => sh.id)
+                                        );
+                                        return {
+                                          ...p,
+                                          layers: p.layers.filter((l) => l.id !== layer.id),
+                                          shapes: p.shapes.filter((sh) => sh.layer_id !== layer.id),
+                                          connectors: p.connectors.filter(
+                                            (c) =>
+                                              !removedShapeIds.has(c.from.shape_id) &&
+                                              !removedShapeIds.has(c.to.shape_id)
+                                          ),
+                                        };
+                                      }),
+                                    };
+                                    return commitChange(h, nextDoc);
+                                  });
+                                  if (activeLayerId === layer.id) {
+                                    setActiveLayerId(null);
+                                  }
                                 }}
                               >
                                 🗑

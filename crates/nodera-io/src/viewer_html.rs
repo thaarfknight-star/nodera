@@ -176,24 +176,36 @@ fn render_shape_svg(s: &Shape) -> String {
     ));
 
     if let Some(fov) = s.fov.as_ref().filter(|f| f.enabled) {
+        let mut lx = cx;
+        let mut ly = cy;
+        if let Some(st) = s.stencil_id.as_deref().and_then(find_stencil) {
+            for prim in &st.primitives {
+                if let VectorPrimitive::CameraLens { ncx, ncy, .. } = *prim {
+                    lx = x + ncx * w;
+                    ly = y + ncy * h;
+                    break;
+                }
+            }
+        }
         let range_px = (fov.range_meters * 5.0).clamp(36.0, 360.0);
         let fill = rgba_css(fov.color_rgba);
         if fov.angle_deg >= 359.0 {
             out.push_str(&format!(
-                r##"<circle cx="{cx:.1}" cy="{cy:.1}" r="{range_px:.1}" fill="{fill}" stroke="rgba(0,229,229,0.55)" stroke-width="1.2" pointer-events="none"/>"##
+                r##"<circle cx="{lx:.1}" cy="{ly:.1}" r="{range_px:.1}" fill="{fill}" stroke="rgba(0,229,229,0.55)" stroke-width="1.2" pointer-events="none"/>"##
             ));
         } else {
-            let hdg = fov.heading_deg + s.rotation_deg;
+            // Inside rotated <g>, use local fov.heading_deg so the cone rotates cleanly with the lens
+            let hdg = fov.heading_deg;
             let half = fov.angle_deg * 0.5;
             let a1 = (hdg - half).to_radians();
             let a2 = (hdg + half).to_radians();
-            let x1 = cx + range_px * a1.cos();
-            let y1 = cy + range_px * a1.sin();
-            let x2 = cx + range_px * a2.cos();
-            let y2 = cy + range_px * a2.sin();
+            let x1 = lx + range_px * a1.cos();
+            let y1 = ly + range_px * a1.sin();
+            let x2 = lx + range_px * a2.cos();
+            let y2 = ly + range_px * a2.sin();
             let large = if fov.angle_deg > 180.0 { 1 } else { 0 };
             out.push_str(&format!(
-                r##"<path d="M{cx:.1},{cy:.1} L{x1:.1},{y1:.1} A{range_px:.1},{range_px:.1} 0 {large} 1 {x2:.1},{y2:.1} Z" fill="{fill}" stroke="rgba(0,229,229,0.55)" stroke-width="1.2" pointer-events="none"/>"##
+                r##"<path d="M{lx:.1},{ly:.1} L{x1:.1},{y1:.1} A{range_px:.1},{range_px:.1} 0 {large} 1 {x2:.1},{y2:.1} Z" fill="{fill}" stroke="rgba(0,229,229,0.55)" stroke-width="1.2" pointer-events="none"/>"##
             ));
         }
     }
