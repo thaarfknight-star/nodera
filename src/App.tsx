@@ -707,22 +707,6 @@ export default function App() {
       setErrorBanner(`Failed to load templates: ${String(err)}`);
     }
     try {
-      const embeddedDoc = await invoke<DocumentModel | null>("get_embedded_readonly_doc");
-      if (embeddedDoc) {
-        setReadOnlyMode(true);
-        setTool("select");
-        replaceDocument(embeddedDoc, null);
-        setStatusMsg(
-          lang === "fa"
-            ? `نمایشگر مستقل فقط‌خواندنی: ${embeddedDoc.title}`
-            : `Standalone Read-Only Viewer: ${embeddedDoc.title}`
-        );
-        return;
-      }
-    } catch {
-      // normal editor launch
-    }
-    try {
       const launchPath = await invoke<string | null>("get_launch_file");
       if (launchPath) {
         const loaded = await invoke<DocumentModel>("open_nodera_path", { path: launchPath });
@@ -1197,27 +1181,6 @@ export default function App() {
       setErrorBanner(`VSDX export failed: ${String(err)}`);
     }
   }, [doc]);
-
-  const handleExportStandaloneExe = useCallback(async () => {
-    setOpenMenu(null);
-    try {
-      setStatusMsg(
-        lang === "fa"
-          ? "در حال ساخت فایل اجرایی مستقل فقط‌خواندنی (.exe)..."
-          : "Building standalone Read-Only Viewer (.exe)..."
-      );
-      const out = await invoke<string | null>("export_standalone_exe_dialog", { doc });
-      if (out) {
-        setStatusMsg(
-          lang === "fa"
-            ? `فایل اجرایی مستقل (.exe) ذخیره شد: ${out}`
-            : `Exported Standalone Read-Only App (.exe): ${out}`
-        );
-      }
-    } catch (err) {
-      setErrorBanner(`Standalone EXE export failed: ${String(err)}`);
-    }
-  }, [doc, lang]);
 
   const handleExportNoderaView = useCallback(async () => {
     setOpenMenu(null);
@@ -2593,13 +2556,6 @@ export default function App() {
               </button>
               {openMenu === "export" && (
                 <div className="menu-dropdown">
-                  <button className="menu-item" onClick={() => void handleExportStandaloneExe()}>
-                    <span>
-                      {lang === "fa"
-                        ? "📦 فایل اجرایی مستقل بدون نصب (.exe)"
-                        : "📦 Standalone Read-Only App (.exe)"}
-                    </span>
-                  </button>
                   <button className="menu-item" onClick={() => void handleExportNoderaView()}>
                     <span>
                       {lang === "fa"
@@ -2747,7 +2703,6 @@ export default function App() {
           onSaveAs={handleSaveAs}
           onImportVsdx={handleImportVsdx}
           onExportVsdx={handleExportVsdx}
-          onExportStandaloneExe={handleExportStandaloneExe}
           onExportNoderaView={handleExportNoderaView}
           onExportInteractiveHtml={handleExportInteractiveHtml}
           onExportDiagram={handleExportDiagram}
