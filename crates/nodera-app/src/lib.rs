@@ -15,8 +15,9 @@ use nodera_core::{
 };
 use nodera_io::{
     build_bom, export_bom_csv, export_bom_xlsx, export_interactive_html, export_pdf, export_png,
-    export_svg, export_vsdx, import_floorplan_from_path, import_vsdx, is_nodera_file_readonly,
-    load_nodera, save_nodera, save_nodera_readonly, BomRow, ExportOptions,
+    export_standalone_readonly_exe, export_svg, export_vsdx, extract_embedded_doc_from_current_exe,
+    import_floorplan_from_path, import_vsdx, is_nodera_file_readonly, load_nodera, save_nodera,
+    save_nodera_readonly, BomRow, ExportOptions,
 };
 use serde::Serialize;
 mod custom_updater;
