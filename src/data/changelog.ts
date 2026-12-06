@@ -20,6 +20,26 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.12.0",
+    date: "2026-12-06",
+    title: {
+      en: "Self-Contained Read-Only Windows Executable Export (.exe)",
+      fa: "خروجی فایل اجرایی مستقل و غیرقابل ویرایش ویندوز (.exe)",
+    },
+    features: {
+      en: [
+        "Added Standalone Read-Only App (.exe) export in both the top Export menu and File Backstage: packages your diagram, CAD/PDF floor plans, layers, and equipment specs into a single zero-install Windows .exe that opens directly in locked Read-Only Viewer Mode with live Ping, Path Trace, Dark/Light theme, and layer opacity controls.",
+      ],
+      fa: [
+        "افزودن خروجی «📦 فایل اجرایی مستقل بدون نصب (.exe)» در منوی خروجی هدر و بخش فایل: کل نقشه، پلان‌های CAD/PDF، لایه‌ها و مشخصات تجهیزات را داخل یک فایل اجرایی مستقل ویندوز بسته‌بندی می‌کند تا کارفرما بدون نصب Nodera فقط با دابل‌کلیک آن را در حالت فقط‌خواندنی با لایه‌ها، مشخصات IP و تست پینگ واقعی ببیند.",
+      ],
+    },
+    fixes: {
+      en: [],
+      fa: [],
+    },
+  },
+  {
     version: "1.11.2",
     date: "2026-12-05",
     title: {
