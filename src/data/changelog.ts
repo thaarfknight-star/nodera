@@ -20,6 +20,30 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.13.0",
+    date: "2026-12-06",
+    title: {
+      en: "Nodera-Identical 3-Pane Read-Only HTML Studio Viewer (Removed .exe Export)",
+      fa: "بازطراحی خروجی HTML دقیقاً مشابه استودیو Nodera و حذف خروجی EXE",
+    },
+    features: {
+      en: [
+        "Redesigned the zero-install Read-Only HTML Client Viewer (.html) to match Nodera's exact 3-pane Studio UI: top header with Diagram/Network mode toggle, Dark/Light theme, FA/EN switcher, infinite dot-grid canvas with cursor-anchored zoom & floating ZoomControls, left panel (Layers with opacity, searchable Devices & Cables), and right panel (Read-Only Inspector with clickable connected links, animated Ping & Path Tracer, Camera->NVR test, Network Validation & BOM breakdown).",
+      ],
+      fa: [
+        "بازطراحی کامل خروجی فقط‌خواندنی HTML (.html) دقیقاً مشابه محیط استودیوی Nodera: هدر بالا با سوییچ نقشه/شبکه، تم تاریک/روشن و زبان فارسی/انگلیسی، بوم نقطه‌دار با زوم روی نشانگر ماوس و کنترل زوم شناور، پنل چپ (لایه‌ها با شفافیت، لیست قابل جستجوی تجهیزات و کابل‌ها) و پنل راست (مشخصات فقط‌خواندنی با لینک‌های متصل، تست پینگ با انیمیشن مسیر، تست دوربین به NVR، بررسی خطاهای شبکه و BOM).",
+      ],
+    },
+    fixes: {
+      en: [
+        "Removed standalone .exe export to keep client handoff clean, portable, and free of antivirus/SmartScreen warnings.",
+      ],
+      fa: [
+        "حذف کامل خروجی .exe برای تحویل تمیز، سبک و بدون هشدار آنتی‌ویروس/SmartScreen به شرکت‌ها.",
+      ],
+    },
+  },
+  {
     version: "1.12.1",
     date: "2026-12-06",
     title: {

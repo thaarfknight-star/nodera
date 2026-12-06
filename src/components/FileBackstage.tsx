@@ -40,7 +40,6 @@ interface FileBackstageProps {
   onSaveAs: () => Promise<boolean>;
   onImportVsdx: () => Promise<void>;
   onExportVsdx: () => Promise<void>;
-  onExportStandaloneExe: () => Promise<void>;
   onExportNoderaView: () => Promise<void>;
   onExportInteractiveHtml: () => Promise<void>;
   onExportDiagram: (format: "svg" | "png" | "pdf", background: "dark" | "light" | "transparent") => Promise<void>;
@@ -114,7 +113,6 @@ export const FileBackstage: React.FC<FileBackstageProps> = ({
   onSaveAs,
   onImportVsdx,
   onExportVsdx,
-  onExportStandaloneExe,
   onExportNoderaView,
   onExportInteractiveHtml,
   onExportDiagram,
@@ -1010,19 +1008,6 @@ export const FileBackstage: React.FC<FileBackstageProps> = ({
             </div>
 
             <div className="backstage-action-cards">
-              <button className="backstage-action-card primary" onClick={() => void onExportStandaloneExe()}>
-                <span className="bs-ac-ico">📦</span>
-                <div>
-                  <div className="bs-ac-title">
-                    {isFa ? "فایل اجرایی مستقل فقط‌خواندنی (.exe)" : "Standalone Read-Only App (.exe)"}
-                  </div>
-                  <div className="bs-ac-desc">
-                    {isFa
-                      ? "یک فایل .exe مستقل بدون نیاز به نصب Nodera؛ بازشدن مستقیم در حالت قفل‌شده با تمام لایه‌ها، IPها و تست پینگ"
-                      : "Self-contained Windows .exe with zero installation — opens locked in Read-Only Viewer Mode with layers, IP specs & Ping"}
-                  </div>
-                </div>
-              </button>
               <button className="backstage-action-card primary" onClick={() => void onExportNoderaView()}>
                 <span className="bs-ac-ico">🔒</span>
                 <div>
