@@ -24,6 +24,7 @@ mod custom_updater;
 #[derive(Default)]
 struct AppState {
     launch_file: Mutex<Option<String>>,
+    embedded_readonly_doc: Mutex<Option<Document>>,
     updater_warning: Mutex<Option<String>>,
 }
 
@@ -236,6 +237,32 @@ async fn is_nodera_readonly(path: String) -> bool {
     tauri::async_runtime::spawn_blocking(move || is_nodera_file_readonly(&PathBuf::from(path)))
         .await
         .unwrap_or(false)
+}
+
+#[tauri::command]
+fn get_embedded_readonly_doc(state: tauri::State<'_, AppState>) -> Option<Document> {
+    state
+        .embedded_readonly_doc
+        .lock()
+        .ok()
+        .and_then(|mut g| g.take())
+}
+
+#[tauri::command]
+async fn export_standalone_exe_dialog(doc: Document) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("Standalone Read-Only Nodera Viewer (.exe)", &["exe"])
+            .set_file_name("nodera-readonly-viewer.exe")
+            .save_file()
+        else {
+            return Ok(None);
+        };
+        export_standalone_readonly_exe(&path, &doc)?;
+        Ok(Some(path.display().to_string()))
+    })
+    .await
+    .map_err(|e| format!("task join error: {e}"))?
 }
 
 #[tauri::command]
@@ -625,6 +652,7 @@ pub fn run() {
     let initial_file = extract_launch_nodera_arg();
     let app_state = AppState {
         launch_file: Mutex::new(initial_file),
+        embedded_readonly_doc: Mutex::new(extract_embedded_doc_from_current_exe()),
         updater_warning: Mutex::new(None),
     };
 
@@ -648,6 +676,8 @@ pub fn run() {
             save_nodera_dialog,
             open_nodera_dialog,
             is_nodera_readonly,
+            get_embedded_readonly_doc,
+            export_standalone_exe_dialog,
             export_noderaview_dialog,
             export_interactive_html_dialog,
             import_floorplan_dialog,
