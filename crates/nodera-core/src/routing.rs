@@ -360,22 +360,7 @@ where
         let total = from_counts.get(&conn.from.shape_id).copied().unwrap_or(1);
         let lane_offset =
             (rank as f32 - (total as f32 - 1.0) * 0.5) * 10.0 + ((idx % 3) as f32 - 1.0) * 2.5;
-        let pts = if !conn.manual_points.is_empty() {
-            if let (Some((p0, _)), Some((p1, _))) = (
-                resolve_endpoint(&conn.from, page, &lookup_stencil),
-                resolve_endpoint(&conn.to, page, &lookup_stencil),
-            ) {
-                let mut manual = Vec::with_capacity(conn.manual_points.len() + 2);
-                manual.push(p0);
-                manual.extend_from_slice(&conn.manual_points);
-                manual.push(p1);
-                manual
-            } else {
-                route_connector_with_lane(conn, page, &lookup_stencil, lane_offset)
-            }
-        } else {
-            route_connector_with_lane(conn, page, &lookup_stencil, lane_offset)
-        };
+        let pts = route_connector_with_lane(conn, page, &lookup_stencil, lane_offset);
         routes.insert(conn.id, pts);
     }
     routes
@@ -410,6 +395,14 @@ where
 
     let (p0, d0) = resolve_endpoint(from_shape, &connector.from.port_id, from_st);
     let (p1, d1) = resolve_endpoint(to_shape, &connector.to.port_id, to_st);
+
+    if !connector.manual_points.is_empty() {
+        let mut manual = Vec::with_capacity(connector.manual_points.len() + 2);
+        manual.push(p0);
+        manual.extend_from_slice(&connector.manual_points);
+        manual.push(p1);
+        return manual;
+    }
 
     match connector.kind {
         ConnectorKind::Straight => vec![p0, p1],
