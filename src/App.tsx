@@ -92,7 +92,7 @@ import type {
 type Tool = "select" | "pan" | "connect" | "rect" | "ellipse" | "diamond" | "text" | "stencil";
 type MenuKey = "file" | "edit" | "export" | null;
 type ResizeHandle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
-type SettingsTab = "appearance" | "canvas" | "updates" | "about";
+type SettingsTab = "appearance" | "canvas" | "cli" | "updates" | "about";
 
 const APP_VERSION: string = pkg.version;
 const RECENT_FILES_KEY = "nodera.recentFiles.v1";
@@ -288,6 +288,13 @@ export default function App() {
   const [tool, setTool] = useState<Tool>("select");
   const [activeStencilId, setActiveStencilId] = useState<string | null>(null);
   const [sidebarTab, setSidebarTab] = useState<"stencils" | "layers" | "templates">("stencils");
+  const [showSidebar, setShowSidebar] = useState<boolean>(true);
+  const [showInspector, setShowInspector] = useState<boolean>(true);
+  const [cadSnapPt, setCadSnapPt] = useState<Point | null>(null);
+  const [cmdText, setCmdText] = useState<string>("");
+  const [cmdHistory, setCmdHistory] = useState<string[]>([]);
+  const [cmdHistIdx, setCmdHistIdx] = useState<number>(-1);
+  const cmdInputRef = useRef<HTMLInputElement | null>(null);
   const [category, setCategory] = useState<StencilCategory | "All">("All");
   const [searchQuery, setSearchQuery] = useState("");
   const [openMenu, setOpenMenu] = useState<MenuKey>(null);
@@ -341,6 +348,7 @@ export default function App() {
   const [cadWallThickness, setCadWallThickness] = useState<number>(10);
   const [cadScalePxPerM, setCadScalePxPerM] = useState<number>(40);
   const [cadDraftStart, setCadDraftStart] = useState<Point | null>(null);
+  const cadDragRef = useRef<{ active: boolean; dragged: boolean; pointerId: number }>({ active: false, dragged: false, pointerId: -1 });
   const [touchMode, setTouchMode] = useState<boolean>(() => {
     if (typeof window === "undefined") return false;
     return (
@@ -655,6 +663,13 @@ export default function App() {
       setPingSourceId(null);
       if (nextMode === "network") {
         setTool("select");
+        setShowInspector(true);
+      } else if (nextMode === "cad") {
+        setShowInspector(false);
+        setShowSidebar(true);
+        setSidebarTab("stencils");
+      } else {
+        setShowInspector(true);
       }
     },
     [activePage.camera, editorMode, mutateActivePage]
@@ -1043,14 +1058,22 @@ export default function App() {
         );
         const isDxf = rawFp.data_url.startsWith("data:application/dxf");
         const rendered = await renderDwgFloorPlan(rawFp.data_url, isDxf);
-        fp = {
-          ...rawFp,
-          format: isDxf ? "dxf" : "dwg",
-          data_url: rendered.dataUrl,
-          width: rendered.width,
-          height: rendered.height,
-          entity_count: rendered.entityCount || undefined,
-        };
+        if (rendered.dxfText) {
+          const parsedDxf = await invoke<FloorPlanUnderlay>("parse_dxf_text", {
+            name: rawFp.name,
+            dxfText: rendered.dxfText,
+          });
+          fp = { ...parsedDxf, format: isDxf ? "dxf" : "dwg" };
+        } else {
+          fp = {
+            ...rawFp,
+            format: isDxf ? "dxf" : "dwg",
+            data_url: rendered.dataUrl,
+            width: rendered.width,
+            height: rendered.height,
+            entity_count: rendered.entityCount || undefined,
+          };
+        }
       }
       setHistory((h) => {
         const newLayerId = h.present.next_id;
@@ -1655,7 +1678,7 @@ export default function App() {
     return () => svg.removeEventListener("wheel", onWheel);
   }, [showSettingsPage, mutateActivePage]);
 
-  const createShapeAt = (worldPt: Point) => {
+  const createShapeAt = (worldPt: Point, overrideStencilId?: string) => {
     const snappedX = snapToGrid(worldPt.x, doc.grid.spacing, doc.grid.snap_enabled);
     const snappedY = snapToGrid(worldPt.y, doc.grid.spacing, doc.grid.snap_enabled);
     const chosenLayer =
@@ -1681,7 +1704,21 @@ export default function App() {
     let watts: number | null = null;
     let fov: Shape["fov"] = null;
 
-    if (tool === "rect") kind = "Rectangle";
+    if (overrideStencilId) {
+      const st = stencilMap.get(overrideStencilId);
+      if (st) {
+        kind = "Stencil";
+        stencilId = st.id;
+        w = st.default_size.w;
+        h = st.default_size.h;
+        text = lang === "fa" ? st.name_fa : st.name_en;
+        rackUnits = st.rack_units;
+        watts = st.default_watts;
+        if (st.supports_fov) {
+          fov = { enabled: true, angle_deg: 90, range_meters: 15, heading_deg: 0, color_rgba: [0, 229, 229, 52] };
+        }
+      }
+    } else if (tool === "rect") kind = "Rectangle";
     else if (tool === "ellipse") kind = "Ellipse";
     else if (tool === "diamond") kind = "Diamond";
     else if (tool === "text") {
@@ -1926,6 +1963,42 @@ export default function App() {
     setManualCableWaypoints([]);
   };
 
+  const snapCadPoint = (worldPt: Point): { pt: Point; snappedToEndpoint: boolean } => {
+    const ents = activePage.cad_entities ?? [];
+    const tol = 14 / Math.max(0.25, activePage.camera.zoom);
+    let best: Point | null = null;
+    let bestDist = tol;
+    for (const ent of ents) {
+      const pts: Point[] =
+        ent.kind === "rect"
+          ? [
+              { x: ent.x1, y: ent.y1 },
+              { x: ent.x2, y: ent.y1 },
+              { x: ent.x2, y: ent.y2 },
+              { x: ent.x1, y: ent.y2 },
+            ]
+          : [
+              { x: ent.x1, y: ent.y1 },
+              { x: ent.x2, y: ent.y2 },
+            ];
+      for (const p of pts) {
+        const d = Math.hypot(worldPt.x - p.x, worldPt.y - p.y);
+        if (d < bestDist) {
+          bestDist = d;
+          best = p;
+        }
+      }
+    }
+    if (best) return { pt: best, snappedToEndpoint: true };
+    return {
+      pt: {
+        x: snapToGrid(worldPt.x, doc.grid.spacing, doc.grid.snap_enabled),
+        y: snapToGrid(worldPt.y, doc.grid.spacing, doc.grid.snap_enabled),
+      },
+      snappedToEndpoint: false,
+    };
+  };
+
   const handleCanvasPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     setOpenMenu(null);
     const screenPt = getScreenPt(e);
@@ -1982,32 +2055,83 @@ export default function App() {
 
     if (editorMode === "cad" && !readOnlyMode) {
       if (cadTool === "eraser") return;
-      const sx = snapToGrid(worldPt.x, doc.grid.spacing, doc.grid.snap_enabled);
-      const sy = snapToGrid(worldPt.y, doc.grid.spacing, doc.grid.snap_enabled);
-      const targetLayer =
-        activePage.layers.find((l) => l.id === activeLayerId) ??
+      const snapped = snapCadPoint(worldPt);
+      const sx = snapped.pt.x;
+      const sy = snapped.pt.y;
+      // Pick active layer only if unlocked & visible; otherwise automatically fall back to any unlocked layer (or create one).
+      const activeCand = activePage.layers.find((l) => l.id === activeLayerId && l.visible && !l.locked);
+      const fallbackCand =
+        activeCand ??
         activePage.layers.find((l) => l.visible && !l.locked && !l.floor_plan) ??
-        activePage.layers[0];
-      if (targetLayer && (targetLayer.locked || !targetLayer.visible)) {
-        setStatusMsg(lang === "fa" ? "لایه فعال قفل یا مخفی است." : "Active layer is locked or hidden.");
-        return;
-      }
-      const lid = targetLayer?.id ?? 1;
+        activePage.layers.find((l) => l.visible && !l.locked);
+
+      const commitCadEntity = (startPt: Point, endPt: Point, kind: typeof cadTool, labelText = "") => {
+        mutateDoc((prev) => {
+          let nextId = prev.next_id;
+          let targetLid = fallbackCand?.id;
+          const curPage = prev.pages[prev.active_page_index];
+          let extraLayer: typeof curPage.layers[number] | null = null;
+          if (targetLid == null) {
+            targetLid = nextId++;
+            extraLayer = {
+              id: targetLid,
+              name: lang === "fa" ? "📐 معماری (CAD)" : "📐 Architecture (CAD)",
+              visible: true,
+              locked: false,
+              opacity: 1,
+            };
+          }
+          const entId = nextId++;
+          const ent: CadEntity = {
+            id: entId,
+            kind,
+            layer_id: targetLid,
+            x1: startPt.x,
+            y1: startPt.y,
+            x2: endPt.x,
+            y2: endPt.y,
+            thickness: kind === "label" ? 2 : cadWallThickness,
+            label: labelText,
+            color: null,
+          };
+          const pages = prev.pages.map((p, i) =>
+            i === prev.active_page_index
+              ? {
+                  ...p,
+                  layers: extraLayer ? [...p.layers, extraLayer] : p.layers,
+                  cad_entities: [...(p.cad_entities ?? []), ent],
+                }
+              : p
+          );
+          return { ...prev, pages, next_id: nextId };
+        });
+      };
+
       if (cadTool === "label") {
-        const txt = window.prompt(lang === "fa" ? "نام اتاق / برچسب معماری:" : "Room / Architectural Label:", lang === "fa" ? "اتاق سرور" : "Server Room");
+        const txt = window.prompt(
+          lang === "fa" ? "نام اتاق / برچسب معماری:" : "Room / Architectural Label:",
+          lang === "fa" ? "اتاق سرور" : "Server Room"
+        );
         if (txt && txt.trim()) {
-          mutateDoc((prev) => {
-            const id = prev.next_id;
-            const ent: CadEntity = { id, kind: "label", layer_id: lid, x1: sx, y1: sy, x2: sx, y2: sy, thickness: 2, label: txt.trim(), color: null };
-            const pages = prev.pages.map((p, i) => i === prev.active_page_index ? { ...p, cad_entities: [...(p.cad_entities ?? []), ent] } : p);
-            return { ...prev, pages, next_id: id + 1 };
-          });
+          commitCadEntity({ x: sx, y: sy }, { x: sx, y: sy }, "label", txt.trim());
         }
         return;
       }
+
       if (!cadDraftStart) {
         setCadDraftStart({ x: sx, y: sy });
-        setStatusMsg(lang === "fa" ? "نقطه دوم را روی بوم کلیک کنید (Esc برای لغو)" : "Click second point on canvas (Esc to cancel)");
+        setCursorWorldPt({ x: sx, y: sy });
+        cadDragRef.current = { active: true, dragged: false, pointerId: e.pointerId };
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
+        setStatusMsg(
+          lang === "fa"
+            ? "بکشید و رها کنید یا نقطه دوم را کلیک کنید (Esc برای لغو)"
+            : "Drag & release or click second point (Esc to cancel)"
+        );
       } else {
         let ex = sx;
         let ey = sy;
@@ -2018,28 +2142,23 @@ export default function App() {
           else ex = cadDraftStart.x;
         }
         if (Math.hypot(ex - cadDraftStart.x, ey - cadDraftStart.y) >= 4) {
-          const startPt = cadDraftStart;
-          mutateDoc((prev) => {
-            const id = prev.next_id;
-            const ent: CadEntity = {
-              id,
-              kind: cadTool,
-              layer_id: lid,
-              x1: startPt.x,
-              y1: startPt.y,
-              x2: ex,
-              y2: ey,
-              thickness: cadWallThickness,
-              label: "",
-              color: null,
-            };
-            const pages = prev.pages.map((p, i) =>
-              i === prev.active_page_index ? { ...p, cad_entities: [...(p.cad_entities ?? []), ent] } : p
+          commitCadEntity(cadDraftStart, { x: ex, y: ey }, cadTool);
+          // AutoCAD-style continuous chaining for walls and lines (Esc or Right-Click to stop)
+          if (cadTool === "wall" || cadTool === "line") {
+            setCadDraftStart({ x: ex, y: ey });
+            setCursorWorldPt({ x: ex, y: ey });
+            setStatusMsg(
+              lang === "fa"
+                ? "ادامه رسم از نقطه قبلی — کلیک بعدی یا راست‌کلیک / Esc برای پایان"
+                : "Continuing from previous endpoint — click next point or Right-Click / Esc to finish"
             );
-            return { ...prev, pages, next_id: id + 1 };
-          });
+          } else {
+            setCadDraftStart(null);
+          }
+        } else {
+          setCadDraftStart(null);
         }
-        setCadDraftStart(null);
+        cadDragRef.current = { active: false, dragged: false, pointerId: -1 };
       }
       return;
     }
@@ -2085,6 +2204,7 @@ export default function App() {
   };
 
   const handleShapePointerDown = (e: React.PointerEvent, shape: Shape) => {
+    if (editorMode === "cad") return;
     e.stopPropagation();
     setOpenMenu(null);
     if (e.pointerType === "touch" && activePenIdRef.current !== null) return;
@@ -2257,7 +2377,17 @@ export default function App() {
       }
     }
 
-    if ((editorMode === "cad" && cadDraftStart) || (tool === "connect" && manualCableMode && pendingConnect)) {
+    if (editorMode === "cad" && cadTool !== "eraser") {
+      const wp = screenToWorld(screenPt, activePage.camera);
+      const snapped = snapCadPoint(wp);
+      setCadSnapPt(snapped.snappedToEndpoint ? snapped.pt : null);
+      if (cadDraftStart) {
+        setCursorWorldPt(snapped.pt);
+        if (cadDragRef.current.active && Math.hypot(snapped.pt.x - cadDraftStart.x, snapped.pt.y - cadDraftStart.y) >= 8) {
+          cadDragRef.current.dragged = true;
+        }
+      }
+    } else if (tool === "connect" && manualCableMode && pendingConnect) {
       const wp = screenToWorld(screenPt, activePage.camera);
       setCursorWorldPt({
         x: snapToGrid(wp.x, doc.grid.spacing, doc.grid.snap_enabled),
@@ -2265,6 +2395,77 @@ export default function App() {
       });
     }
 
+    if (editorMode === "cad" && cadDraftStart && cadDragRef.current.active) {
+      const wasDragged = cadDragRef.current.dragged;
+      const pid = cadDragRef.current.pointerId;
+      cadDragRef.current = { active: false, dragged: false, pointerId: -1 };
+      if (pid >= 0) {
+        try {
+          e.currentTarget.releasePointerCapture(pid);
+        } catch {
+          // ignore
+        }
+      }
+      if (wasDragged && cadTool !== "eraser" && cadTool !== "label") {
+        const screenPt = getScreenPt(e);
+        const wp = screenToWorld(screenPt, activePage.camera);
+        const snappedUp = snapCadPoint(wp);
+        let ex = snappedUp.pt.x;
+        let ey = snappedUp.pt.y;
+        if ((cadOrtho || e.shiftKey) && cadTool !== "rect" && cadTool !== "circle") {
+          if (Math.abs(ex - cadDraftStart.x) > Math.abs(ey - cadDraftStart.y)) ey = cadDraftStart.y;
+          else ex = cadDraftStart.x;
+        }
+        if (Math.hypot(ex - cadDraftStart.x, ey - cadDraftStart.y) >= 4) {
+          const startPt = cadDraftStart;
+          const activeCand = activePage.layers.find((l) => l.id === activeLayerId && l.visible && !l.locked);
+          const fallbackCand =
+            activeCand ??
+            activePage.layers.find((l) => l.visible && !l.locked && !l.floor_plan) ??
+            activePage.layers.find((l) => l.visible && !l.locked);
+          mutateDoc((prev) => {
+            let nextId = prev.next_id;
+            let targetLid = fallbackCand?.id;
+            let extraLayer: typeof prev.pages[number]["layers"][number] | null = null;
+            if (targetLid == null) {
+              targetLid = nextId++;
+              extraLayer = {
+                id: targetLid,
+                name: lang === "fa" ? "📐 معماری (CAD)" : "📐 Architecture (CAD)",
+                visible: true,
+                locked: false,
+                opacity: 1,
+              };
+            }
+            const entId = nextId++;
+            const ent: CadEntity = {
+              id: entId,
+              kind: cadTool,
+              layer_id: targetLid,
+              x1: startPt.x,
+              y1: startPt.y,
+              x2: ex,
+              y2: ey,
+              thickness: cadWallThickness,
+              label: "",
+              color: null,
+            };
+            const pages = prev.pages.map((p, i) =>
+              i === prev.active_page_index
+                ? {
+                    ...p,
+                    layers: extraLayer ? [...p.layers, extraLayer] : p.layers,
+                    cad_entities: [...(p.cad_entities ?? []), ent],
+                  }
+                : p
+            );
+            return { ...prev, pages, next_id: nextId };
+          });
+        }
+        setCadDraftStart(null);
+      }
+      return;
+    }
     const st = dragStateRef.current;
     if (st.kind === "none") return;
     if (st.kind === "waypoint" && st.waypointConnId !== undefined && st.waypointIdx !== undefined) {
@@ -2586,6 +2787,303 @@ export default function App() {
     }
   };
 
+  const executeCommandLine = (raw: string) => {
+    const line = raw.trim();
+    if (!line) return;
+    setCmdHistory((prev) => [line, ...prev.filter((x) => x !== line)].slice(0, 40));
+    setCmdHistIdx(-1);
+    setCmdText("");
+
+    const parts = line.split(/\s+/);
+    const cmd = parts[0].toLowerCase();
+    const args = parts.slice(1);
+    const argStr = args.join(" ");
+
+    // 1. Exact numeric length or relative coordinate while drawing in CAD mode (e.g. `5` = 5m, `@4,2` = dx 4m, dy 2m)
+    if (editorMode === "cad" && cadDraftStart && cadTool !== "eraser" && cadTool !== "label") {
+      const relMatch = line.match(/^@?(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+      const lenMatch = line.match(/^(\d+(?:\.\d+)?)$/);
+      if (relMatch || lenMatch) {
+        let ex = cadDraftStart.x;
+        let ey = cadDraftStart.y;
+        if (relMatch) {
+          ex = cadDraftStart.x + Number(relMatch[1]) * cadScalePxPerM;
+          ey = cadDraftStart.y - Number(relMatch[2]) * cadScalePxPerM;
+        } else if (lenMatch) {
+          const distPx = Number(lenMatch[1]) * cadScalePxPerM;
+          const cur = cursorWorldPt ?? { x: cadDraftStart.x + 100, y: cadDraftStart.y };
+          let ang = Math.atan2(cur.y - cadDraftStart.y, cur.x - cadDraftStart.x);
+          if (cadOrtho) ang = Math.round(ang / (Math.PI / 2)) * (Math.PI / 2);
+          ex = cadDraftStart.x + Math.cos(ang) * distPx;
+          ey = cadDraftStart.y + Math.sin(ang) * distPx;
+        }
+        const activeCand = activePage.layers.find((l) => l.id === activeLayerId && l.visible && !l.locked);
+        const fallbackCand =
+          activeCand ??
+          activePage.layers.find((l) => l.visible && !l.locked && !l.floor_plan) ??
+          activePage.layers.find((l) => l.visible && !l.locked);
+        const startPt = cadDraftStart;
+        mutateDoc((prev) => {
+          let nextId = prev.next_id;
+          let targetLid = fallbackCand?.id;
+          let extraLayer: typeof prev.pages[number]["layers"][number] | null = null;
+          if (targetLid == null) {
+            targetLid = nextId++;
+            extraLayer = {
+              id: targetLid,
+              name: lang === "fa" ? "📐 معماری (CAD)" : "📐 Architecture (CAD)",
+              visible: true,
+              locked: false,
+              opacity: 1,
+            };
+          }
+          const ent: CadEntity = {
+            id: nextId++,
+            kind: cadTool,
+            layer_id: targetLid,
+            x1: startPt.x,
+            y1: startPt.y,
+            x2: ex,
+            y2: ey,
+            thickness: cadWallThickness,
+            label: "",
+            color: null,
+          };
+          const pages = prev.pages.map((p, i) =>
+            i === prev.active_page_index
+              ? {
+                  ...p,
+                  layers: extraLayer ? [...p.layers, extraLayer] : p.layers,
+                  cad_entities: [...(p.cad_entities ?? []), ent],
+                }
+              : p
+          );
+          return { ...prev, pages, next_id: nextId };
+        });
+        if (cadTool === "wall" || cadTool === "line") {
+          setCadDraftStart({ x: ex, y: ey });
+        } else {
+          setCadDraftStart(null);
+        }
+        setStatusMsg(lang === "fa" ? `ترسیم دقیق با فرمان «${line}» انجام شد.` : `Exact CAD segment drawn: ${line}`);
+        return;
+      }
+    }
+
+    // 2. Help / Guide
+    if (cmd === "help" || cmd === "?" || cmd === "راهنما") {
+      setSettingsTab("cli");
+      setShowSettingsPage(true);
+      return;
+    }
+
+    // 3. Mode switching
+    if (cmd === "mode" || cmd === "حالت") {
+      const m = (args[0] || "").toLowerCase();
+      if (m === "cad" || m === "معماری") switchEditorMode("cad");
+      else if (m === "network" || m === "net" || m === "شبکه") switchEditorMode("network");
+      else if (m === "diagram" || m === "map" || m === "نقشه") switchEditorMode("diagram");
+      else setStatusMsg(lang === "fa" ? "حالت‌های مجاز: mode diagram | network | cad" : "Valid modes: mode diagram | network | cad");
+      return;
+    }
+
+    // 4. CAD Drafting Commands
+    const cadMap: Record<string, CadEntityKind | "eraser"> = {
+      w: "wall",
+      wall: "wall",
+      دیوار: "wall",
+      l: "line",
+      line: "line",
+      خط: "line",
+      rec: "rect",
+      rect: "rect",
+      room: "rect",
+      اتاق: "rect",
+      c: "circle",
+      circle: "circle",
+      دایره: "circle",
+      d: "door",
+      door: "door",
+      درب: "door",
+      win: "window",
+      window: "window",
+      پنجره: "window",
+      col: "column",
+      column: "column",
+      ستون: "column",
+      st: "stair",
+      stair: "stair",
+      پله: "stair",
+      dim: "dimension",
+      dimension: "dimension",
+      اندازه: "dimension",
+      t: "label",
+      text: "label",
+      label: "label",
+      متن: "label",
+      e: "eraser",
+      erase: "eraser",
+      eraser: "eraser",
+      پاک: "eraser",
+    };
+    if (cadMap[cmd]) {
+      if (editorMode !== "cad") switchEditorMode("cad");
+      setCadTool(cadMap[cmd]);
+      setCadDraftStart(null);
+      setStatusMsg(lang === "fa" ? `ابزار CAD فعال شد: ${cadMap[cmd].toUpperCase()}` : `CAD tool active: ${cadMap[cmd].toUpperCase()}`);
+      return;
+    }
+    if (cmd === "ortho" || cmd === "f8") {
+      setCadOrtho((v) => !v);
+      setStatusMsg(lang === "fa" ? "قفل عمود (Ortho) تغییر کرد." : "Ortho lock toggled.");
+      return;
+    }
+    if (cmd === "scale" && args[0]) {
+      const val = Math.max(10, Math.min(200, Number(args[0]) || 40));
+      setCadScalePxPerM(val);
+      setStatusMsg(lang === "fa" ? `مقیاس نقشه روی ${val} px/m تنظیم شد.` : `CAD scale set to ${val} px/m.`);
+      return;
+    }
+    if (cmd === "clearcad" || (cmd === "clear" && editorMode === "cad")) {
+      mutateActivePage((p) => ({ ...p, cad_entities: [] }));
+      setCadDraftStart(null);
+      setStatusMsg(lang === "fa" ? "تمام اشیای معماری صفحه پاک شدند (قابل برگشت با Ctrl+Z)." : "Cleared all CAD entities (Ctrl+Z to undo).");
+      return;
+    }
+
+    // 5. Diagram & Equipment Commands
+    if (cmd === "add" || cmd === "insert" || cmd === "افزودن") {
+      const q = argStr.toLowerCase();
+      if (!q) {
+        setStatusMsg(lang === "fa" ? "مثال: add camera یا add switch یا add nvr" : "Example: add camera | add switch | add nvr");
+        return;
+      }
+      const match = stencils.find(
+        (st) =>
+          st.id.toLowerCase().includes(q) ||
+          st.name_en.toLowerCase().includes(q) ||
+          st.name_fa.toLowerCase().includes(q)
+      );
+      if (!match) {
+        setStatusMsg(lang === "fa" ? `تجهیزی با نام «${argStr}» پیدا نشد.` : `No equipment matched "${argStr}".`);
+        return;
+      }
+      if (editorMode === "cad") switchEditorMode("diagram");
+      const box = svgRef.current?.getBoundingClientRect();
+      const center = screenToWorld(
+        { x: (box?.width ?? 900) * 0.5, y: (box?.height ?? 600) * 0.5 },
+        activePage.camera
+      );
+      createShapeAt(center, match.id);
+      setStatusMsg(lang === "fa" ? `تجهیز اضافه شد: ${match.name_fa}` : `Added equipment: ${match.name_en}`);
+      return;
+    }
+    if (cmd === "connect" || cmd === "cable" || cmd === "کابل") {
+      if (editorMode === "cad") switchEditorMode("diagram");
+      setTool("connect");
+      setManualCableMode(false);
+      setStatusMsg(lang === "fa" ? "ابزار اتصال هوشمند فعال شد." : "Smart Cable Connect active.");
+      return;
+    }
+    if (cmd === "manual" || cmd === "دستی") {
+      if (editorMode === "cad") switchEditorMode("diagram");
+      setTool("connect");
+      setManualCableMode(true);
+      setStatusMsg(lang === "fa" ? "حالت کابل‌کشی دستی فعال شد." : "Manual Cable Routing active.");
+      return;
+    }
+    if (cmd === "select" || cmd === "s") {
+      setTool("select");
+      setStatusMsg(lang === "fa" ? "ابزار انتخاب فعال شد." : "Select tool active.");
+      return;
+    }
+    if (cmd === "import" || cmd === "dwg" || cmd === "dxf" || cmd === "pdf") {
+      void handleImportFloorPlan();
+      return;
+    }
+
+    // 6. Network & Testing Commands
+    if (cmd === "validate" || cmd === "check" || cmd === "بررسی") {
+      if (editorMode !== "network") switchEditorMode("network");
+      void runValidateNetwork(true);
+      return;
+    }
+    if (cmd === "nvr" || cmd === "cctv") {
+      if (editorMode !== "network") switchEditorMode("network");
+      void runCamerasToNvrTest();
+      return;
+    }
+    if (cmd === "ping" || cmd === "پینگ") {
+      if (editorMode !== "network") switchEditorMode("network");
+      if (args.length >= 2) {
+        const findDev = (tok: string) => {
+          const tokL = tok.toLowerCase();
+          return activePage.shapes.find(
+            (sh) =>
+              sh.meta.ip_address.toLowerCase() === tokL ||
+              sh.text.toLowerCase().includes(tokL) ||
+              String(sh.id) === tokL
+          );
+        };
+        const src = findDev(args[0]);
+        const dst = findDev(args[1]);
+        if (src && dst && src.id !== dst.id) {
+          void runPingBetween(src.id, dst.id);
+          return;
+        }
+        setStatusMsg(lang === "fa" ? "مبدأ یا مقصد پینگ پیدا نشد (IP یا نام تجهیز را وارد کنید)." : "Ping source or target not found.");
+        return;
+      }
+      setPingMode(true);
+      setPingSourceId(null);
+      setStatusMsg(lang === "fa" ? "حالت پینگ فعال شد — دستگاه مبدأ را کلیک کنید." : "Ping mode active — click source device.");
+      return;
+    }
+    if (cmd === "bom") {
+      void handleOpenBom();
+      return;
+    }
+
+    // 7. Global View & Utility Commands
+    if (cmd === "fit" || cmd === "z") {
+      handleFitView(false);
+      return;
+    }
+    if (cmd === "zoom" && args[0]) {
+      const pct = Math.max(20, Math.min(400, Number(args[0]) || 100));
+      mutateActivePage((p) => ({ ...p, camera: { ...p.camera, zoom: pct / 100 } }), false);
+      return;
+    }
+    if (cmd === "undo" || cmd === "u") {
+      setHistory((h) => undoHistory(h));
+      return;
+    }
+    if (cmd === "redo") {
+      setHistory((h) => redoHistory(h));
+      return;
+    }
+    if (cmd === "dark") {
+      setThemeMode("dark");
+      return;
+    }
+    if (cmd === "light") {
+      setThemeMode("light");
+      return;
+    }
+    if (cmd === "panels" || cmd === "fullscreen" || cmd === "fs") {
+      const next = !(showSidebar || showInspector);
+      setShowSidebar(next);
+      setShowInspector(next);
+      return;
+    }
+
+    setStatusMsg(
+      lang === "fa"
+        ? `فرمان ناشناخته: «${line}» — برای مشاهده راهنما دستور HELP را بزنید.`
+        : `Unknown command: "${line}" — type HELP to view the Command Line Guide.`
+    );
+  };
+
   return (
     <div className={`app-shell${touchMode ? " touch-mode" : ""}${readOnlyMode ? " readonly-mode" : ""}`} data-theme={themeMode} data-style={themeStyle}>
       {/* Frameless Windows 8-direction resize borders */}
@@ -2893,6 +3391,12 @@ export default function App() {
               {lang === "fa" ? "بوم و گرید" : "Canvas & Grid"}
             </button>
             <button
+              className={`settings-nav-btn ${settingsTab === "cli" ? "active" : ""}`}
+              onClick={() => setSettingsTab("cli")}
+            >
+              {lang === "fa" ? "⌨️ راهنمای خط فرمان (CLI)" : "⌨️ Command Line Guide"}
+            </button>
+            <button
               className={`settings-nav-btn ${settingsTab === "updates" ? "active" : ""}`}
               onClick={() => setSettingsTab("updates")}
             >
@@ -3020,6 +3524,57 @@ export default function App() {
               </div>
             )}
 
+            {settingsTab === "cli" && (
+              <div className="settings-section">
+                <h2>{lang === "fa" ? "⌨️ راهنمای کامل خط فرمان Nodera (CLI)" : "⌨️ Nodera Command Line Reference (CLI)"}</h2>
+                <p style={{ fontSize: 12.5, color: "var(--text-muted)", marginBottom: 14 }}>
+                  {lang === "fa"
+                    ? "خط فرمان پایین صفحه در هر ۳ حالت برنامه فعال است. با کلید «/» یا «Ctrl+K» سریع وارد آن شوید و با فلش‌های بالا/پایین دستورات قبلی را مرور کنید."
+                    : "The bottom Command Line works across all 3 modes. Press '/' or Ctrl+K anytime to focus it, and use Up/Down arrows for command history."}
+                </p>
+
+                <div className="settings-card" style={{ marginBottom: 12 }}>
+                  <h3 style={{ marginTop: 0, fontSize: 13.5 }}>{lang === "fa" ? "📐 دستورات معماری و نقشه‌کشی (AutoCAD 2D)" : "📐 Architectural Drafting Commands (AutoCAD 2D)"}</h3>
+                  <div className="cli-guide-grid">
+                    <div><code>WALL</code> / <code>W</code></div><div>{lang === "fa" ? "رسم دیوار دولایه پیوسته (راست‌کلیک یا Esc برای پایان)" : "Draw continuous double-line wall (Right-Click / Esc to stop)"}</div>
+                    <div><code>LINE</code> / <code>L</code></div><div>{lang === "fa" ? "رسم خط پیوسته معماری" : "Draw continuous architectural line"}</div>
+                    <div><code>RECT</code> / <code>REC</code></div><div>{lang === "fa" ? "رسم اتاق / مستطیل با نمایش متراژ" : "Draw room / rectangle with live dimensions"}</div>
+                    <div><code>CIRCLE</code> / <code>C</code></div><div>{lang === "fa" ? "رسم دایره با شعاع متری" : "Draw circle with metric radius"}</div>
+                    <div><code>DOOR</code> / <code>D</code></div><div>{lang === "fa" ? "رسم درب با قوس بازشو ۹۰ درجه" : "Draw architectural door with 90° swing arc"}</div>
+                    <div><code>WINDOW</code> / <code>WIN</code></div><div>{lang === "fa" ? "رسم پنجره دولایه با برش دیوار" : "Draw double-pane window with wall cutout"}</div>
+                    <div><code>COLUMN</code> / <code>COL</code></div><div>{lang === "fa" ? "رسم ستون سازه‌ای هاشورخورده" : "Draw hatched structural column"}</div>
+                    <div><code>STAIR</code> / <code>ST</code></div><div>{lang === "fa" ? "رسم راه‌پله با شمارش خودکار پله‌ها" : "Draw staircase with automatic step treads"}</div>
+                    <div><code>DIM</code> / <code>TEXT</code></div><div>{lang === "fa" ? "اندازه‌گذاری متری / درج برچسب نام اتاق" : "Metric dimension line / Room text label"}</div>
+                    <div><code>ERASE</code> / <code>E</code></div><div>{lang === "fa" ? "ابزار پاک‌کن اشیای معماری" : "Erase CAD entities"}</div>
+                    <div><code>5</code> / <code>@4,2</code></div><div>{lang === "fa" ? "ورود طول دقیق متری یا مختصات نسبی حین رسم دیوار/خط" : "Exact metric length or relative @x,y while drawing"}</div>
+                    <div><code>ORTHO</code> / <code>SCALE 40</code></div><div>{lang === "fa" ? "قفل عمود ۹۰ درجه / تنظیم مقیاس (px/m)" : "Toggle 90° Ortho lock / Set scale (px/m)"}</div>
+                  </div>
+                </div>
+
+                <div className="settings-card" style={{ marginBottom: 12 }}>
+                  <h3 style={{ marginTop: 0, fontSize: 13.5 }}>{lang === "fa" ? "🗺️ دستورات نقشه و تجهیزات (Diagram)" : "🗺️ Diagram & Equipment Commands"}</h3>
+                  <div className="cli-guide-grid">
+                    <div><code>ADD camera</code> / <code>ADD switch</code></div><div>{lang === "fa" ? "افزودن سریع هر تجهیز (فارسی یا انگلیسی، مثل add nvr / add رک)" : "Quick-place any of the 76 stencils (e.g. add dome, add poe, add nvr)"}</div>
+                    <div><code>CONNECT</code> / <code>MANUAL</code></div><div>{lang === "fa" ? "کابل‌کشی هوشمند / کابل‌کشی مسیر دستی" : "Smart auto cable routing / Manual waypoint cable path"}</div>
+                    <div><code>IMPORT</code> / <code>DWG</code></div><div>{lang === "fa" ? "ورود نقشه DWG، DXF، PDF، GeoJSON یا تصویر" : "Import DWG, DXF, PDF, GeoJSON or image floor plan"}</div>
+                    <div><code>FIT</code> / <code>ZOOM 150</code></div><div>{lang === "fa" ? "نمای کامل نقشه / تنظیم دقیق بزرگنمایی" : "Fit all to screen / Set exact zoom percentage"}</div>
+                    <div><code>UNDO</code> / <code>REDO</code></div><div>{lang === "fa" ? "بازگشت به مرحله قبل / تکرار عمل" : "Undo / Redo last action"}</div>
+                    <div><code>DARK</code> / <code>LIGHT</code> / <code>FS</code></div><div>{lang === "fa" ? "تغییر تم / باز و بسته کردن همزمان پنل‌های چپ و راست" : "Switch theme / Toggle full-screen sidebars"}</div>
+                  </div>
+                </div>
+
+                <div className="settings-card">
+                  <h3 style={{ marginTop: 0, fontSize: 13.5 }}>{lang === "fa" ? "🌐 دستورات شبکه و تست (Network)" : "🌐 Network & Testing Commands"}</h3>
+                  <div className="cli-guide-grid">
+                    <div><code>VALIDATE</code> / <code>CHECK</code></div><div>{lang === "fa" ? "تحلیل کامل شبکه، VLAN، توان PoE و خطاهای اتصال" : "Run full network, VLAN & PoE validation"}</div>
+                    <div><code>PING</code> / <code>PING ip1 ip2</code></div><div>{lang === "fa" ? "تست پینگ تعاملی یا پینگ مستقیم بین دو IP با انیمیشن بسته" : "Interactive Ping mode or direct animated ping between two IPs"}</div>
+                    <div><code>NVR</code> / <code>CCTV</code></div><div>{lang === "fa" ? "تست جامع اتصال تمام دوربین‌ها به NVR" : "Run full Cameras → NVR connectivity test"}</div>
+                    <div><code>BOM</code></div><div>{lang === "fa" ? "مشاهده و خروجی لیست تجهیزات (BOM / Excel)" : "Open Bill of Materials (BOM / Excel) preview"}</div>
+                    <div><code>MODE cad|net|map</code></div><div>{lang === "fa" ? "جابه‌جایی سریع بین حالت معماری، شبکه و نقشه" : "Switch quickly between CAD, Network, and Diagram modes"}</div>
+                  </div>
+                </div>
+              </div>
+            )}
             {settingsTab === "updates" && (
               <div className="settings-card">
                 <h2>{lang === "fa" ? "موتور به‌روزرسانی خودکار" : "Auto-Update Engine"}</h2>
@@ -3405,13 +3960,13 @@ export default function App() {
           {/* Main Workspace */}
           <div className="workspace">
             {/* Left Sidebar */}
-            <aside className="sidebar">
+            {showSidebar && <aside className="sidebar">
               <div className="sidebar-tabs">
                 <button
                   className={`sidebar-tab ${sidebarTab === "stencils" ? "active" : ""}`}
                   onClick={() => setSidebarTab("stencils")}
                 >
-                  {lang === "fa" ? "تجهیزات" : "Stencils"}
+                  {editorMode === "cad" ? (lang === "fa" ? "ابزار CAD" : "CAD Tools") : (lang === "fa" ? "تجهیزات" : "Stencils")}
                 </button>
                 <button
                   className={`sidebar-tab ${sidebarTab === "layers" ? "active" : ""}`}
@@ -3427,7 +3982,131 @@ export default function App() {
                 </button>
               </div>
 
-              {sidebarTab === "stencils" && (
+              {sidebarTab === "stencils" && editorMode === "cad" && (
+                <div className="sidebar-body cad-sidebar-panel">
+                  <div className="cad-group-title">{lang === "fa" ? "ترسیم پایه (Draw)" : "Draw"}</div>
+                  <div className="cad-tool-grid">
+                    {(
+                      [
+                        ["wall", "🧱 دیوار", "🧱 Wall", "W"],
+                        ["line", "📏 خط", "📏 Line", "L"],
+                        ["rect", "▭ اتاق", "▭ Room", "REC"],
+                        ["circle", "◯ دایره", "◯ Circle", "C"],
+                      ] as const
+                    ).map(([k, faL, enL, sc]) => (
+                      <button
+                        key={k}
+                        className={`cad-tool-btn ${cadTool === k ? "active" : ""}`}
+                        onClick={() => {
+                          setCadTool(k);
+                          setCadDraftStart(null);
+                        }}
+                      >
+                        <span>{lang === "fa" ? faL : enL}</span>
+                        <kbd>{sc}</kbd>
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="cad-group-title">{lang === "fa" ? "عناصر معماری (Architecture)" : "Architecture"}</div>
+                  <div className="cad-tool-grid">
+                    {(
+                      [
+                        ["door", "🚪 درب", "🚪 Door", "D"],
+                        ["window", "🪟 پنجره", "🪟 Window", "WIN"],
+                        ["column", "⬛ ستون", "⬛ Column", "COL"],
+                        ["stair", "🪜 پله", "🪜 Stair", "ST"],
+                      ] as const
+                    ).map(([k, faL, enL, sc]) => (
+                      <button
+                        key={k}
+                        className={`cad-tool-btn ${cadTool === k ? "active" : ""}`}
+                        onClick={() => {
+                          setCadTool(k);
+                          setCadDraftStart(null);
+                        }}
+                      >
+                        <span>{lang === "fa" ? faL : enL}</span>
+                        <kbd>{sc}</kbd>
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="cad-group-title">{lang === "fa" ? "اندازه‌گذاری و ویرایش" : "Annotate & Modify"}</div>
+                  <div className="cad-tool-grid">
+                    {(
+                      [
+                        ["dimension", "📐 اندازه", "📐 Dim", "DIM"],
+                        ["label", "🔤 نام اتاق", "🔤 Label", "T"],
+                        ["eraser", "🧹 پاک‌کن", "🧹 Erase", "E"],
+                      ] as const
+                    ).map(([k, faL, enL, sc]) => (
+                      <button
+                        key={k}
+                        className={`cad-tool-btn ${cadTool === k ? "active" : ""}`}
+                        onClick={() => {
+                          setCadTool(k);
+                          setCadDraftStart(null);
+                        }}
+                      >
+                        <span>{lang === "fa" ? faL : enL}</span>
+                        <kbd>{sc}</kbd>
+                      </button>
+                    ))}
+                    <button
+                      className={`cad-tool-btn ${cadOrtho ? "active" : ""}`}
+                      onClick={() => setCadOrtho((v) => !v)}
+                    >
+                      <span>⊥ Ortho 90°</span>
+                      <kbd>F8</kbd>
+                    </button>
+                  </div>
+
+                  <div className="cad-group-title">{lang === "fa" ? "تنظیمات و زیرلایه" : "Precision & Underlay"}</div>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                    <select
+                      className="select"
+                      value={cadWallThickness}
+                      onChange={(e) => setCadWallThickness(Number(e.target.value))}
+                    >
+                      <option value={6}>{lang === "fa" ? "ضخامت دیوار: 10 cm" : "Wall Thickness: 10 cm"}</option>
+                      <option value={10}>{lang === "fa" ? "ضخامت دیوار: 20 cm" : "Wall Thickness: 20 cm"}</option>
+                      <option value={16}>{lang === "fa" ? "ضخامت دیوار: 30 cm" : "Wall Thickness: 30 cm"}</option>
+                    </select>
+                    <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 11.5, color: "var(--text-muted)" }}>
+                      <span>{lang === "fa" ? "مقیاس (px/m)" : "Scale (px/m)"}</span>
+                      <input
+                        type="number"
+                        className="input ltr"
+                        style={{ width: 68, padding: "3px 6px" }}
+                        min={10}
+                        max={200}
+                        value={cadScalePxPerM}
+                        onChange={(e) => setCadScalePxPerM(Math.max(10, Number(e.target.value) || 40))}
+                      />
+                    </label>
+                    <button className="btn" onClick={() => void handleImportFloorPlan()}>
+                      📐 {lang === "fa" ? "ورود نقشه DWG / DXF / PDF" : "Import DWG / DXF / PDF"}
+                    </button>
+                    <button
+                      className="btn"
+                      style={{ color: "#ef4444" }}
+                      onClick={() => {
+                        mutateActivePage((p) => ({ ...p, cad_entities: [] }));
+                        setCadDraftStart(null);
+                      }}
+                    >
+                      🗑 {lang === "fa" ? "پاک کردن کل ترسیمات CAD" : "Clear All CAD Entities"}
+                    </button>
+                  </div>
+                  <div style={{ marginTop: 10, fontSize: 11, color: "var(--text-muted)", lineHeight: 1.55, padding: "6px 8px", borderRadius: 6, background: "var(--panel-alt)" }}>
+                    {lang === "fa"
+                      ? "💡 دیوار و خط به‌صورت پیوسته از نقطه قبلی ادامه می‌یابند (راست‌کلیک یا Esc برای پایان). در خط فرمان پایین می‌توانید طول دقیق به متر (مثلاً 5) تایپ کنید."
+                      : "💡 Walls & lines chain continuously from the last endpoint (Right-Click or Esc to finish). Type exact meter lengths (e.g. 5) in the Command Line below."}
+                  </div>
+                </div>
+              )}
+              {sidebarTab === "stencils" && editorMode !== "cad" && (
                 <div className="sidebar-body">
                   <input
                     className="input"
@@ -3848,10 +4527,42 @@ export default function App() {
                   ))}
                 </div>
               )}
-            </aside>
+            </aside>}
 
             {/* Center Canvas */}
             <main className="canvas-wrap">
+              <button
+                type="button"
+                className="panel-edge-toggle start"
+                title={
+                  showSidebar
+                    ? lang === "fa"
+                      ? "بستن پنل تجهیزات و لایه‌ها"
+                      : "Hide Stencils & Layers Panel"
+                    : lang === "fa"
+                    ? "باز کردن پنل تجهیزات و لایه‌ها"
+                    : "Show Stencils & Layers Panel"
+                }
+                onClick={() => setShowSidebar((v) => !v)}
+              >
+                {showSidebar ? (lang === "fa" ? "›" : "‹") : lang === "fa" ? "‹" : "›"}
+              </button>
+              <button
+                type="button"
+                className="panel-edge-toggle end"
+                title={
+                  showInspector
+                    ? lang === "fa"
+                      ? "بستن پنل مشخصات"
+                      : "Hide Inspector Panel"
+                    : lang === "fa"
+                    ? "باز کردن پنل مشخصات"
+                    : "Show Inspector Panel"
+                }
+                onClick={() => setShowInspector((v) => !v)}
+              >
+                {showInspector ? (lang === "fa" ? "‹" : "›") : lang === "fa" ? "›" : "‹"}
+              </button>
               {doc.grid.show_rulers && (
                 <>
                   <div className="ruler-top" />
@@ -3989,6 +4700,18 @@ export default function App() {
                     }}
                   />
 
+                  {editorMode === "cad" && cadSnapPt && (
+                    <rect
+                      x={cadSnapPt.x - 5}
+                      y={cadSnapPt.y - 5}
+                      width={10}
+                      height={10}
+                      fill="none"
+                      stroke="#22C55E"
+                      strokeWidth={2}
+                      pointerEvents="none"
+                    />
+                  )}
                   {editorMode === "cad" && cadDraftStart && cursorWorldPt && cadTool !== "eraser" && cadTool !== "label" && (() => {
                     let ex = cursorWorldPt.x;
                     let ey = cursorWorldPt.y;
@@ -4663,10 +5386,73 @@ export default function App() {
                 onSelectZoom={handleZoomTo}
                 onFitView={handleFitView}
               />
+              <form
+                className="cmd-bar"
+                dir="ltr"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  executeCommandLine(cmdText);
+                }}
+              >
+                <span className="cmd-prompt">
+                  {editorMode === "cad" ? "CAD >" : editorMode === "network" ? "NET >" : "NODERA >"}
+                </span>
+                <input
+                  ref={cmdInputRef}
+                  className="cmd-input"
+                  value={cmdText}
+                  onChange={(e) => setCmdText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "ArrowUp" && cmdHistory.length > 0) {
+                      e.preventDefault();
+                      const nextIdx = Math.min(cmdHistory.length - 1, cmdHistIdx + 1);
+                      setCmdHistIdx(nextIdx);
+                      setCmdText(cmdHistory[nextIdx]);
+                    } else if (e.key === "ArrowDown") {
+                      e.preventDefault();
+                      if (cmdHistIdx <= 0) {
+                        setCmdHistIdx(-1);
+                        setCmdText("");
+                      } else {
+                        const nextIdx = cmdHistIdx - 1;
+                        setCmdHistIdx(nextIdx);
+                        setCmdText(cmdHistory[nextIdx]);
+                      }
+                    } else if (e.key === "Escape") {
+                      setCmdText("");
+                      cmdInputRef.current?.blur();
+                    }
+                  }}
+                  placeholder={
+                    editorMode === "cad"
+                      ? lang === "fa"
+                        ? "فرمان CAD: wall, line, rect, door, win, col, stair, 5 (متر), @4,2, ortho, help..."
+                        : "CAD command: wall, line, rect, door, win, col, stair, 5 (m), @4,2, ortho, help..."
+                      : editorMode === "network"
+                      ? lang === "fa"
+                        ? "فرمان شبکه: validate, ping, ping ip1 ip2, nvr, bom, add switch, help..."
+                        : "Network command: validate, ping, ping ip1 ip2, nvr, bom, add switch, help..."
+                      : lang === "fa"
+                      ? "خط فرمان: add camera, add switch, connect, manual, import, fit, mode cad, help..."
+                      : "Command: add camera, add switch, connect, manual, import, fit, mode cad, help..."
+                  }
+                />
+                <button
+                  type="button"
+                  className="cmd-help-btn"
+                  title={lang === "fa" ? "راهنمای کامل خط فرمان" : "Command Line Guide"}
+                  onClick={() => {
+                    setSettingsTab("cli");
+                    setShowSettingsPage(true);
+                  }}
+                >
+                  ?
+                </button>
+              </form>
             </main>
 
             {/* Right Inspector */}
-            <aside className="inspector">
+            {showInspector && <aside className="inspector">
               {selectedConnector ? (
                 <div className="prop-section">
                   <div className="prop-title">{lang === "fa" ? "ویژگی‌های کانکتور" : "Connector Properties"}</div>
@@ -5494,7 +6280,7 @@ export default function App() {
                   </div>
                 </div>
               )}
-            </aside>
+            </aside>}
           </div>
 
           {/* Network Mode Bottom Panel (Validate Issues / Ping Trace / Cameras -> NVR Table) */}

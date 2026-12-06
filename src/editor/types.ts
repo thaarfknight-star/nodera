@@ -179,6 +179,8 @@ export type CadEntityKind =
   | "circle"
   | "door"
   | "window"
+  | "column"
+  | "stair"
   | "dimension"
   | "label";
 

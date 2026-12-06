@@ -20,6 +20,40 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.14.3",
+    date: "2026-12-06",
+    title: {
+      en: "Reliable DWG SVG/DXF Decoding & Smooth AutoCAD 2D Drawing (Drag + Click)",
+      fa: "رفع کامل نمایش نقشه‌های DWG و روان‌سازی کامل نقشه‌کشی معماری (کشیدن و کلیک)",
+    },
+    features: {
+      en: [
+        "Added 3-tier offline DWG decoding pipeline: XML-sanitized vector SVG (escaping `&` in AutoCAD labels like `AHU-F10&G1`), automatic LibreDWG→DXF Rust fallback, and embedded preview fallback.",
+        "AutoCAD 2D mode now supports continuous wall/line chaining (continue from the previous endpoint, Right-Click or Esc to finish), green OSNAP endpoint snapping, BOTH drag & click-click drawing, and enhanced double-pane Windows with wall cutouts.",
+        "Dedicated CAD Tools Right Sidebar (auto-collapsing the left Inspector in CAD mode) with Draw, Architecture (Door, Window, Column, Stair), Annotate, and Precision tools.",
+        "Universal Command Line Bar (`/` or `Ctrl+K`) across all 3 modes (CAD drafting & exact meter lengths, Diagram `add`/`connect`/`import`, Network `validate`/`ping`/`nvr`/`bom`) plus full CLI Guide in Settings.",
+        "Collapsible left and right sidebars: toggle either panel anytime with edge chevron tabs.",
+      ],
+      fa: [
+        "پردازش سه‌لایه و مطمئن فایل‌های DWG: پاکسازی کامل XML (رفع باگ کاراکتر `&` در برچسب‌های نقشه)، تبدیل خودکار به DXF در صورت نیاز و پیش‌نمایش داخلی.",
+        "رسم پیوسته شبیه AutoCAD (ادامه دیوار/خط از نقطه قبلی تا زدن راست‌کلیک یا Esc)، آهنربای اتصال دقیق به نقاط انتهایی (OSNAP مربع سبز)، پشتیبانی همزمان از «کشیدن موس» و «کلیک‌کلیک» و پنجره دولایه با برش دیوار.",
+        "انتقال و گسترش ابزارهای نقشه‌کشی CAD به پنل سمت راست (همراه با بسته‌شدن خودکار پنل سمت چپ در حالت CAD) و افزودن ابزارهای ستون (Column) و راه‌پله (Stair).",
+        "خط فرمان سراسری (کلید `/` یا `Ctrl+K`) برای هر ۳ حالت برنامه (معماری و ورود طول دقیق متری، افزودن سریع تجهیزات در نقشه، و تست پینگ/بررسی شبکه) به همراه راهنمای کامل در تنظیمات.",
+        "امکان باز و بسته کردن پنل‌های چپ و راست با دکمه‌های لبه بوم در تمام حالت‌ها.",
+      ],
+    },
+    fixes: {
+      en: [
+        "Fixed DWG files importing as blank due to unescaped `&` characters and percentage `width`/`stroke-width` attributes in LibreDWG's SVG output.",
+        "Fixed CAD drawing mode intermittently failing when clicking over existing shapes/walls or when a locked floor-plan layer was active.",
+      ],
+      fa: [
+        "رفع کامل نمایش ندادن نقشه‌های DWG پس از انتخاب فایل (به علت کاراکترهای `&` و مقیاس درصدی در SVG خروجی).",
+        "رفع خطای «لایه فعال قفل یا مخفی است» و باگ یک‌درمیان عمل کردن رسم دیوار/اتاق در حالت معماری CAD.",
+      ],
+    },
+  },
+  {
     version: "1.14.2",
     date: "2026-12-06",
     title: {
