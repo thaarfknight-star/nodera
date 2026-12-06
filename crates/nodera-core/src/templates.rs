@@ -126,6 +126,7 @@ fn link(
         color,
         width: 2.0,
         enabled: true,
+        manual_points: Vec::new(),
     });
 }
 

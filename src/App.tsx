@@ -8,6 +8,7 @@ import { FileBackstage, type BackstageTab } from "./components/FileBackstage";
 import { ConnectedPortVisual, getCameraLensOrigin, StencilRenderer } from "./components/StencilRenderer";
 import { ChangelogChangesView, WhatsNewModal } from "./components/WhatsNewModal";
 import { markVersionSeen, parseRemoteReleaseNotes, shouldShowWhatsNew } from "./data/changelog";
+import { CadEntitiesRenderer, renderSingleCadEntity } from "./components/CadEntitiesRenderer";
 import { FloorPlanImage } from "./components/FloorPlanImage";
 import { ZoomControls } from "./components/ZoomControls";
 import { clearCachedPdf, hasCachedPdf, renderPdfFloorPlanPage } from "./editor/pdfFloorPlan";
@@ -59,6 +60,8 @@ import {
 import type {
   BomRow,
   CableType,
+  CadEntity,
+  CadEntityKind,
   Camera,
   CameraNvrTestRow,
   Connector,
@@ -270,8 +273,8 @@ export default function App() {
   }, []);
 
   // Diagram | Network mode switch + separate camera per mode
-  const [editorMode, setEditorMode] = useState<"diagram" | "network">("diagram");
-  const savedCameraRef = useRef<{ diagram?: Camera; network?: Camera }>({});
+  const [editorMode, setEditorMode] = useState<"diagram" | "network" | "cad">("diagram");
+  const savedCameraRef = useRef<{ diagram?: Camera; network?: Camera; cad?: Camera }>({});
   const [netReport, setNetReport] = useState<NetworkValidationReport | null>(null);
   const [netPanelTab, setNetPanelTab] = useState<"issues" | "ping" | "cameras" | null>(null);
   const [pingMode, setPingMode] = useState(false);
@@ -329,6 +332,14 @@ export default function App() {
   const [activeLayerId, setActiveLayerId] = useState<number | null>(null);
   const [renamingLayerId, setRenamingLayerId] = useState<number | null>(null);
   const [renameLayerDraft, setRenameLayerDraft] = useState<string>("");
+  const [manualCableMode, setManualCableMode] = useState<boolean>(false);
+  const [manualCableWaypoints, setManualCableWaypoints] = useState<Point[]>([]);
+  const [cursorWorldPt, setCursorWorldPt] = useState<Point | null>(null);
+  const [cadTool, setCadTool] = useState<CadEntityKind | "eraser">("wall");
+  const [cadOrtho, setCadOrtho] = useState<boolean>(true);
+  const [cadWallThickness, setCadWallThickness] = useState<number>(10);
+  const [cadScalePxPerM, setCadScalePxPerM] = useState<number>(40);
+  const [cadDraftStart, setCadDraftStart] = useState<Point | null>(null);
   const [touchMode, setTouchMode] = useState<boolean>(() => {
     if (typeof window === "undefined") return false;
     return (
@@ -348,7 +359,7 @@ export default function App() {
   } | null>(null);
 
   const dragStateRef = useRef<{
-    kind: "none" | "pan" | "move" | "resize" | "rotate" | "rubber" | "floorplan";
+    kind: "none" | "pan" | "move" | "resize" | "rotate" | "rubber" | "floorplan" | "waypoint";
     pointerId: number;
     startScreen: Point;
     startWorld: Point;
@@ -361,6 +372,8 @@ export default function App() {
     rotateShapeId?: number;
     rotateCenter?: Point;
     floorLayerId?: number;
+    waypointConnId?: number;
+    waypointIdx?: number;
     origFloorX?: number;
     origFloorY?: number;
   }>({
@@ -625,7 +638,7 @@ export default function App() {
   }, [activePage]);
 
   const switchEditorMode = useCallback(
-    (nextMode: "diagram" | "network") => {
+    (nextMode: "diagram" | "network" | "cad") => {
       if (nextMode === editorMode) return;
       // Preserve current mode camera and restore target mode camera
       savedCameraRef.current[editorMode] = { ...activePage.camera };
@@ -1870,6 +1883,7 @@ export default function App() {
         color: cStyle.color,
         width: cStyle.strokeWidth,
         enabled: true,
+        manual_points: manualCableMode && manualCableWaypoints.length > 0 ? [...manualCableWaypoints] : [],
       };
       const idx = Math.min(prev.active_page_index, prev.pages.length - 1);
       const pages = prev.pages.map((p, i) => (i === idx ? { ...p, connectors: [...p.connectors, conn] } : p));
@@ -1888,6 +1902,7 @@ export default function App() {
     setPendingConnect(null);
     setSelectedIds(new Set());
     setSelectedConnId(newConnId);
+    setManualCableWaypoints([]);
   };
 
   const handleCanvasPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -1944,8 +1959,89 @@ export default function App() {
       return;
     }
 
+    if (editorMode === "cad" && !readOnlyMode) {
+      if (cadTool === "eraser") return;
+      const sx = snapToGrid(worldPt.x, doc.grid.spacing, doc.grid.snap_enabled);
+      const sy = snapToGrid(worldPt.y, doc.grid.spacing, doc.grid.snap_enabled);
+      const targetLayer =
+        activePage.layers.find((l) => l.id === activeLayerId) ??
+        activePage.layers.find((l) => l.visible && !l.locked && !l.floor_plan) ??
+        activePage.layers[0];
+      if (targetLayer && (targetLayer.locked || !targetLayer.visible)) {
+        setStatusMsg(lang === "fa" ? "لایه فعال قفل یا مخفی است." : "Active layer is locked or hidden.");
+        return;
+      }
+      const lid = targetLayer?.id ?? 1;
+      if (cadTool === "label") {
+        const txt = window.prompt(lang === "fa" ? "نام اتاق / برچسب معماری:" : "Room / Architectural Label:", lang === "fa" ? "اتاق سرور" : "Server Room");
+        if (txt && txt.trim()) {
+          mutateDoc((prev) => {
+            const id = prev.next_id;
+            const ent: CadEntity = { id, kind: "label", layer_id: lid, x1: sx, y1: sy, x2: sx, y2: sy, thickness: 2, label: txt.trim(), color: null };
+            const pages = prev.pages.map((p, i) => i === prev.active_page_index ? { ...p, cad_entities: [...(p.cad_entities ?? []), ent] } : p);
+            return { ...prev, pages, next_id: id + 1 };
+          });
+        }
+        return;
+      }
+      if (!cadDraftStart) {
+        setCadDraftStart({ x: sx, y: sy });
+        setStatusMsg(lang === "fa" ? "نقطه دوم را روی بوم کلیک کنید (Esc برای لغو)" : "Click second point on canvas (Esc to cancel)");
+      } else {
+        let ex = sx;
+        let ey = sy;
+        if ((cadOrtho || e.shiftKey) && cadTool !== "rect" && cadTool !== "circle") {
+          const adx = Math.abs(ex - cadDraftStart.x);
+          const ady = Math.abs(ey - cadDraftStart.y);
+          if (adx > ady) ey = cadDraftStart.y;
+          else ex = cadDraftStart.x;
+        }
+        if (Math.hypot(ex - cadDraftStart.x, ey - cadDraftStart.y) >= 4) {
+          const startPt = cadDraftStart;
+          mutateDoc((prev) => {
+            const id = prev.next_id;
+            const ent: CadEntity = {
+              id,
+              kind: cadTool,
+              layer_id: lid,
+              x1: startPt.x,
+              y1: startPt.y,
+              x2: ex,
+              y2: ey,
+              thickness: cadWallThickness,
+              label: "",
+              color: null,
+            };
+            const pages = prev.pages.map((p, i) =>
+              i === prev.active_page_index ? { ...p, cad_entities: [...(p.cad_entities ?? []), ent] } : p
+            );
+            return { ...prev, pages, next_id: id + 1 };
+          });
+        }
+        setCadDraftStart(null);
+      }
+      return;
+    }
+
     if (tool === "connect") {
+      if (manualCableMode && pendingConnect && !readOnlyMode) {
+        let wx = snapToGrid(worldPt.x, doc.grid.spacing, doc.grid.snap_enabled);
+        let wy = snapToGrid(worldPt.y, doc.grid.spacing, doc.grid.snap_enabled);
+        if (e.shiftKey && manualCableWaypoints.length > 0) {
+          const prevPt = manualCableWaypoints[manualCableWaypoints.length - 1];
+          if (Math.abs(wx - prevPt.x) > Math.abs(wy - prevPt.y)) wy = prevPt.y;
+          else wx = prevPt.x;
+        }
+        setManualCableWaypoints((pts) => [...pts, { x: wx, y: wy }]);
+        setStatusMsg(
+          lang === "fa"
+            ? `نقطه مسیر دستی #${manualCableWaypoints.length + 1} ثبت شد — برای اتمام روی پورت/تجهیز مقصد کلیک کنید`
+            : `Manual bend #${manualCableWaypoints.length + 1} added — click destination port/device to finish`
+        );
+        return;
+      }
       setPendingConnect(null);
+      setManualCableWaypoints([]);
       return;
     }
 
@@ -2137,8 +2233,32 @@ export default function App() {
       }
     }
 
+    if ((editorMode === "cad" && cadDraftStart) || (tool === "connect" && manualCableMode && pendingConnect)) {
+      const wp = screenToWorld(screenPt, activePage.camera);
+      setCursorWorldPt({
+        x: snapToGrid(wp.x, doc.grid.spacing, doc.grid.snap_enabled),
+        y: snapToGrid(wp.y, doc.grid.spacing, doc.grid.snap_enabled),
+      });
+    }
+
     const st = dragStateRef.current;
     if (st.kind === "none") return;
+    if (st.kind === "waypoint" && st.waypointConnId !== undefined && st.waypointIdx !== undefined) {
+      const wp = screenToWorld(screenPt, activePage.camera);
+      const sx = snapToGrid(wp.x, doc.grid.spacing, doc.grid.snap_enabled);
+      const sy = snapToGrid(wp.y, doc.grid.spacing, doc.grid.snap_enabled);
+      const cid = st.waypointConnId;
+      const widx = st.waypointIdx;
+      mutateActivePage((p) => ({
+        ...p,
+        connectors: p.connectors.map((c) => {
+          if (c.id !== cid || !c.manual_points) return c;
+          const nextPts = c.manual_points.map((pt, i) => (i === widx ? { x: sx, y: sy } : pt));
+          return { ...c, manual_points: nextPts };
+        }),
+      }));
+      return;
+    }
     if (st.kind === "floorplan") {
       const dxWorld = (screenPt.x - st.startScreen.x) / activePage.camera.zoom;
       const dyWorld = (screenPt.y - st.startScreen.y) / activePage.camera.zoom;
@@ -2623,6 +2743,12 @@ export default function App() {
           >
             {lang === "fa" ? "شبکه" : "Network"}
           </button>
+          <button
+            className={`mode-pill ${editorMode === "cad" ? "active" : ""}`}
+            onClick={() => switchEditorMode("cad")}
+          >
+            {lang === "fa" ? "📐 معماری (CAD)" : "📐 AutoCAD 2D"}
+          </button>
         </div>
 
         <div className="doc-title-bar" data-tauri-drag-region style={{ flex: 1, textAlign: "center" }}>
@@ -2687,7 +2813,7 @@ export default function App() {
           lang={lang}
           appVersion={APP_VERSION}
           themeMode={themeMode}
-          editorMode={editorMode}
+          editorMode={editorMode === "network" ? "network" : "diagram"}
           doc={doc}
           currentFilePath={currentFilePath}
           isDirty={isDirty}
@@ -2973,7 +3099,69 @@ export default function App() {
 
           {/* Compact Tool Strip (Diagram vs Network) */}
           <div className="toolbar">
-            {editorMode === "network" ? (
+            {editorMode === "cad" ? (
+              <>
+                <div className="tool-group">
+                  {(
+                    [
+                      ["wall", "🧱 دیوار", "🧱 Wall"],
+                      ["line", "📏 خط", "📏 Line"],
+                      ["rect", "▭ اتاق", "▭ Room"],
+                      ["circle", "◯ دایره", "◯ Circle"],
+                      ["door", "🚪 درب", "🚪 Door"],
+                      ["window", "🪟 پنجره", "🪟 Window"],
+                      ["dimension", "📐 اندازه", "📐 Dim"],
+                      ["label", "🔤 متن", "🔤 Label"],
+                      ["eraser", "🧹 پاک‌کن", "🧹 Erase"],
+                    ] as const
+                  ).map(([k, faL, enL]) => (
+                    <button
+                      key={k}
+                      className={`btn ${cadTool === k ? "active" : ""}`}
+                      onClick={() => {
+                        setCadTool(k);
+                        setCadDraftStart(null);
+                      }}
+                    >
+                      {lang === "fa" ? faL : enL}
+                    </button>
+                  ))}
+                </div>
+                <div className="tool-group">
+                  <button
+                    className={`btn ${cadOrtho ? "active" : ""}`}
+                    onClick={() => setCadOrtho((v) => !v)}
+                    title={lang === "fa" ? "قفل زاویه عمودی و افقی (Ortho)" : "Ortho 90-degree lock"}
+                  >
+                    ⊥ Ortho
+                  </button>
+                  <select
+                    className="select"
+                    style={{ width: 96 }}
+                    value={cadWallThickness}
+                    onChange={(e) => setCadWallThickness(Number(e.target.value))}
+                    title={lang === "fa" ? "ضخامت دیوار" : "Wall thickness"}
+                  >
+                    <option value={6}>{lang === "fa" ? "دیوار 10cm" : "Wall 10cm"}</option>
+                    <option value={10}>{lang === "fa" ? "دیوار 20cm" : "Wall 20cm"}</option>
+                    <option value={16}>{lang === "fa" ? "دیوار 30cm" : "Wall 30cm"}</option>
+                  </select>
+                  <label style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, color: "var(--muted)" }}>
+                    <span>{lang === "fa" ? "مقیاس" : "Scale"}</span>
+                    <input
+                      type="number"
+                      className="input"
+                      style={{ width: 54, padding: "2px 5px" }}
+                      min={10}
+                      max={200}
+                      value={cadScalePxPerM}
+                      onChange={(e) => setCadScalePxPerM(Math.max(10, Number(e.target.value) || 40))}
+                    />
+                    <span>px/m</span>
+                  </label>
+                </div>
+              </>
+            ) : editorMode === "network" ? (
               <>
                 <div className="tool-group">
                   <button className="btn active" onClick={() => void runValidateNetwork(true)}>
@@ -3072,6 +3260,23 @@ export default function App() {
                     </option>
                   ))}
                 </select>
+                <button
+                  className={`btn ${!manualCableMode ? "active" : ""}`}
+                  onClick={() => {
+                    setManualCableMode(false);
+                    setManualCableWaypoints([]);
+                  }}
+                  title={lang === "fa" ? "مسیریابی هوشمند خودکار کابل" : "Smart automatic cable routing"}
+                >
+                  ⚡ {lang === "fa" ? "هوشمند" : "Auto"}
+                </button>
+                <button
+                  className={`btn ${manualCableMode ? "active" : ""}`}
+                  onClick={() => setManualCableMode(true)}
+                  title={lang === "fa" ? "ترسیم دستی مسیر کابل با کلیک نقاط شکست روی نقشه" : "Manual cable path: click bend waypoints on map"}
+                >
+                  ✏️ {lang === "fa" ? "مسیر دستی" : "Manual Path"}
+                </button>
               </div>
             )}
 
@@ -3081,7 +3286,7 @@ export default function App() {
                 onClick={handleImportFloorPlan}
                 title={
                   lang === "fa"
-                    ? "ورود نقشه CAD (.dxf)، فایل PDF یا پلان ساختمانی (.svg, .png, .jpg)"
+                    ? "ورود همه فرمت‌های نقشه: DWG, DXF, PDF, GeoJSON, SVG, PNG, JPG, WEBP, BMP, TIFF"
                     : "Import CAD (.dxf), PDF, or Building Floor Plan (.svg, .png, .jpg)"
                 }
               >
@@ -3727,6 +3932,110 @@ export default function App() {
                   {guideLines.y !== undefined && (
                     <line x1={-4000} y1={guideLines.y} x2={4000} y2={guideLines.y} stroke="#00E5E5" strokeDasharray="4 4" strokeWidth={1} />
                   )}
+
+                  <CadEntitiesRenderer
+                    entities={activePage.cad_entities ?? []}
+                    layerMap={new Map(activePage.layers.map((l) => [l.id, l]))}
+                    pixelsPerMeter={cadScalePxPerM}
+                    isDark={themeMode === "dark"}
+                    eraserActive={editorMode === "cad" && cadTool === "eraser" && !readOnlyMode}
+                    onDeleteEntity={(eid) => {
+                      mutateDoc((prev) => ({
+                        ...prev,
+                        pages: prev.pages.map((p, i) =>
+                          i === prev.active_page_index
+                            ? { ...p, cad_entities: (p.cad_entities ?? []).filter((ce) => ce.id !== eid) }
+                            : p
+                        ),
+                      }));
+                    }}
+                  />
+
+                  {editorMode === "cad" && cadDraftStart && cursorWorldPt && cadTool !== "eraser" && cadTool !== "label" && (() => {
+                    let ex = cursorWorldPt.x;
+                    let ey = cursorWorldPt.y;
+                    if (cadOrtho && cadTool !== "rect" && cadTool !== "circle") {
+                      if (Math.abs(ex - cadDraftStart.x) > Math.abs(ey - cadDraftStart.y)) ey = cadDraftStart.y;
+                      else ex = cadDraftStart.x;
+                    }
+                    return (
+                      <g pointerEvents="none">
+                        {renderSingleCadEntity(
+                          {
+                            id: -1,
+                            kind: cadTool,
+                            layer_id: 1,
+                            x1: cadDraftStart.x,
+                            y1: cadDraftStart.y,
+                            x2: ex,
+                            y2: ey,
+                            thickness: cadWallThickness,
+                            label: "",
+                          },
+                          cadScalePxPerM,
+                          themeMode === "dark",
+                          true
+                        )}
+                      </g>
+                    );
+                  })()}
+
+                  {tool === "connect" && manualCableMode && pendingConnect && (manualCableWaypoints.length > 0 || cursorWorldPt) && (() => {
+                    const srcShape = activePage.shapes.find((sh) => sh.id === pendingConnect.shapeId);
+                    if (!srcShape) return null;
+                    const p0 = { x: srcShape.rect.x + srcShape.rect.w * 0.5, y: srcShape.rect.y + srcShape.rect.h * 0.5 };
+                    const pts = [p0, ...manualCableWaypoints, ...(cursorWorldPt ? [cursorWorldPt] : [])];
+                    const d = pts.map((pt, i) => `${i === 0 ? "M" : "L"}${pt.x},${pt.y}`).join(" ");
+                    return (
+                      <g pointerEvents="none">
+                        <path d={d} fill="none" stroke="#00E5E5" strokeWidth={2.2} strokeDasharray="6 4" />
+                        {manualCableWaypoints.map((pt, i) => (
+                          <circle key={i} cx={pt.x} cy={pt.y} r={4.5 / activePage.camera.zoom} fill="#00E5E5" stroke="#050609" strokeWidth={1.2 / activePage.camera.zoom} />
+                        ))}
+                      </g>
+                    );
+                  })()}
+
+                  {selectedConnId !== null && !readOnlyMode && (() => {
+                    const selConn = activePage.connectors.find((c) => c.id === selectedConnId);
+                    if (!selConn || !selConn.manual_points || selConn.manual_points.length === 0) return null;
+                    const hr = (touchMode ? 7 : 4.5) / activePage.camera.zoom;
+                    return (
+                      <g>
+                        {selConn.manual_points.map((pt, idx) => (
+                          <circle
+                            key={`wp-${selConn.id}-${idx}`}
+                            cx={pt.x}
+                            cy={pt.y}
+                            r={hr}
+                            fill="#00E5E5"
+                            stroke="#050609"
+                            strokeWidth={1.4 / activePage.camera.zoom}
+                            style={{ cursor: "move" }}
+                            onPointerDown={(e) => {
+                              e.stopPropagation();
+                              const screenPt = getScreenPt(e);
+                              const wp = screenToWorld(screenPt, activePage.camera);
+                              svgRef.current?.setPointerCapture(e.pointerId);
+                              setHistory((h) => beginTransaction(h));
+                              dragStateRef.current = {
+                                kind: "waypoint",
+                                pointerId: e.pointerId,
+                                startScreen: screenPt,
+                                startWorld: wp,
+                                moved: false,
+                                origPanX: activePage.camera.pan_x,
+                                origPanY: activePage.camera.pan_y,
+                                origRects: new Map(),
+                                waypointConnId: selConn.id,
+                                waypointIdx: idx,
+                              };
+                            }}
+                          />
+                        ))}
+                      </g>
+                    );
+                  })()}
 
                   {activePage.shapes.map((s) => {
                     const r = getWirelessCoverageRadiusPx(s);

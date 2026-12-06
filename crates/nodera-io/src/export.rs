@@ -1571,6 +1571,7 @@ mod tests {
             color: [139, 92, 246, 255],
             width: 2.0,
             enabled: true,
+            manual_points: Vec::new(),
         });
 
         let svg_p = std::env::temp_dir().join("nodera_wireless_export.svg");
@@ -1629,6 +1630,7 @@ mod tests {
             color: cstyle.color,
             width: cstyle.stroke_width,
             enabled: true,
+            manual_points: Vec::new(),
         });
 
         let svg_p = std::env::temp_dir().join("nodera_cable_export.svg");

@@ -218,6 +218,8 @@ pub struct Connector {
     pub width: f32,
     #[serde(default = "default_true")]
     pub enabled: bool,
+    #[serde(default)]
+    pub manual_points: Vec<Point>,
 }
 
 fn default_layer_opacity() -> f32 {
@@ -273,6 +275,41 @@ pub struct FloorPlanUnderlay {
     pub pdf_total_pages: Option<u32>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CadEntityKind {
+    Wall,
+    Line,
+    Rect,
+    Circle,
+    Door,
+    Window,
+    Dimension,
+    Label,
+}
+
+fn default_cad_thickness() -> f32 {
+    8.0
+}
+
+/// Basic 2D AutoCAD-style architectural drafting entity stored on a Page.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CadEntity {
+    pub id: u64,
+    pub kind: CadEntityKind,
+    pub layer_id: LayerId,
+    pub x1: f32,
+    pub y1: f32,
+    pub x2: f32,
+    pub y2: f32,
+    #[serde(default = "default_cad_thickness")]
+    pub thickness: f32,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub color: Option<[u8; 4]>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Page {
     pub id: PageId,
@@ -283,6 +320,8 @@ pub struct Page {
     pub camera: Camera,
     #[serde(default)]
     pub floor_plan: Option<FloorPlanUnderlay>,
+    #[serde(default)]
+    pub cad_entities: Vec<CadEntity>,
 }
 
 impl Page {
@@ -302,6 +341,7 @@ impl Page {
             connectors: Vec::new(),
             camera: Camera::default(),
             floor_plan: None,
+            cad_entities: Vec::new(),
         }
     }
 

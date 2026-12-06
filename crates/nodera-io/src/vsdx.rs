@@ -436,6 +436,7 @@ fn parse_page_xml(xml: &str, page_id: u64, name: &str, max_id: &mut u64) -> Resu
                 color: [22, 139, 255, 255],
                 width: 2.0,
                 enabled: true,
+                manual_points: Vec::new(),
             });
         }
     }
@@ -486,6 +487,7 @@ mod tests {
             color: [22, 139, 255, 255],
             width: 2.0,
             enabled: true,
+            manual_points: Vec::new(),
         });
 
         let tmp = std::env::temp_dir().join("nodera_test_roundtrip.vsdx");

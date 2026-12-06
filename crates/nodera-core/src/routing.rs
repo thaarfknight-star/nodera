@@ -396,6 +396,14 @@ where
     let (p0, d0) = resolve_endpoint(from_shape, &connector.from.port_id, from_st);
     let (p1, d1) = resolve_endpoint(to_shape, &connector.to.port_id, to_st);
 
+    if !connector.manual_points.is_empty() {
+        let mut manual = Vec::with_capacity(connector.manual_points.len() + 2);
+        manual.push(p0);
+        manual.extend_from_slice(&connector.manual_points);
+        manual.push(p1);
+        return manual;
+    }
+
     match connector.kind {
         ConnectorKind::Straight => vec![p0, p1],
         ConnectorKind::Orthogonal => {
@@ -1041,6 +1049,7 @@ mod tests {
             color: [22, 139, 255, 255],
             width: 2.0,
             enabled: true,
+            manual_points: Vec::new(),
         };
 
         let pts_a = route_connector(&conn, &page, |_| None);
@@ -1096,6 +1105,7 @@ mod tests {
             color: [22, 139, 255, 255],
             width: 2.0,
             enabled: true,
+            manual_points: Vec::new(),
         });
         page.connectors.push(Connector {
             id: 11,
@@ -1118,6 +1128,7 @@ mod tests {
             color: [22, 139, 255, 255],
             width: 2.0,
             enabled: true,
+            manual_points: Vec::new(),
         });
 
         let routes = route_page_connectors(&page, find_stencil);
@@ -1163,6 +1174,7 @@ mod tests {
             color: [22, 139, 255, 255],
             width: 2.0,
             enabled: true,
+            manual_points: Vec::new(),
         });
 
         let notes = migrate_legacy_connector_ports(&mut doc);

@@ -787,6 +787,10 @@ export function routePageConnectorsLocal(
     const total = fromCounts.get(conn.from.shape_id) ?? 1;
     const laneOffset = (rank - (total - 1) * 0.5) * 10 + ((idx % 3) - 1) * 2.5;
     const base = routeConnectorLocal(conn, page, stencilMap);
+    if (conn.manual_points && conn.manual_points.length > 0 && base.length >= 2) {
+      result.set(conn.id, [base[0], ...conn.manual_points, base[base.length - 1]]);
+      return;
+    }
     if (conn.kind === "Orthogonal" && base.length === 6) {
       // Apply parallel lane separation on mid-corridor so cables never merge into one thick line
       const horizontal = Math.abs(base[2].x - base[3].x) < 0.01;

@@ -1572,6 +1572,7 @@ mod tests {
                 color: [22, 139, 255, 255],
                 width: 2.0,
                 enabled: true,
+                manual_points: Vec::new(),
             },
             Connector {
                 id: 102,
@@ -1594,6 +1595,7 @@ mod tests {
                 color: [139, 92, 246, 255],
                 width: 2.0,
                 enabled: true,
+                manual_points: Vec::new(),
             },
             Connector {
                 id: 103,
@@ -1616,6 +1618,7 @@ mod tests {
                 color: [139, 92, 246, 255],
                 width: 2.0,
                 enabled: true,
+                manual_points: Vec::new(),
             },
         ];
         page
