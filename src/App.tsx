@@ -12,6 +12,7 @@ import { CadEntitiesRenderer, renderSingleCadEntity } from "./components/CadEnti
 import { FloorPlanImage } from "./components/FloorPlanImage";
 import { ZoomControls } from "./components/ZoomControls";
 import { clearCachedPdf, hasCachedPdf, renderPdfFloorPlanPage } from "./editor/pdfFloorPlan";
+import { renderDwgFloorPlan } from "./editor/dwgRenderer";
 import {
   alignShapes,
   CABLE_TYPE_OPTIONS,
@@ -1030,6 +1031,25 @@ export default function App() {
           height: rendered.height,
           pdf_page: rendered.pageNumber,
           pdf_total_pages: rendered.numPages,
+        };
+      } else if (
+        rawFp.format === "dwg" &&
+        (rawFp.data_url.startsWith("data:application/acad") || rawFp.data_url.startsWith("data:application/dxf"))
+      ) {
+        setStatusMsg(
+          lang === "fa"
+            ? "در حال خواندن و تبدیل نقشه AutoCAD DWG (موتور داخلی)..."
+            : "Decoding AutoCAD DWG floor plan (built-in engine)..."
+        );
+        const isDxf = rawFp.data_url.startsWith("data:application/dxf");
+        const rendered = await renderDwgFloorPlan(rawFp.data_url, isDxf);
+        fp = {
+          ...rawFp,
+          format: isDxf ? "dxf" : "dwg",
+          data_url: rendered.dataUrl,
+          width: rendered.width,
+          height: rendered.height,
+          entity_count: rendered.entityCount || undefined,
         };
       }
       setHistory((h) => {

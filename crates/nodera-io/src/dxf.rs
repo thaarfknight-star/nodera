@@ -697,21 +697,6 @@ fn try_convert_dwg_to_dxf(path: &Path) -> Option<String> {
     None
 }
 
-/// Extract embedded PNG preview image inside an AutoCAD `.dwg` binary file if present.
-fn extract_dwg_embedded_png(bytes: &[u8]) -> Option<Vec<u8>> {
-    const PNG_SIG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
-    const IEND: &[u8] = &[b'I', b'E', b'N', b'D', 0xAE, 0x42, 0x60, 0x82];
-    let start = bytes.windows(PNG_SIG.len()).position(|w| w == PNG_SIG)?;
-    let rest = &bytes[start..];
-    let end_rel = rest.windows(IEND.len()).position(|w| w == IEND)?;
-    let end = start + end_rel + IEND.len();
-    if end > start + 64 {
-        Some(bytes[start..end].to_vec())
-    } else {
-        None
-    }
-}
-
 /// Parse a GeoJSON site/building map into a normalized vector SVG FloorPlanUnderlay.
 fn parse_geojson_to_underlay(name: &str, text: &str) -> Result<FloorPlanUnderlay, String> {
     let val: serde_json::Value =
@@ -867,33 +852,25 @@ pub fn import_floorplan_from_path(path: &Path) -> Result<FloorPlanUnderlay, Stri
             u.format = "dwg".to_string();
             return Ok(u);
         }
+        // Pass raw DWG bytes to the built-in offline LibreDWG WebAssembly decoder in the frontend.
         let bytes = fs::read(path).map_err(|e| format!("Failed to read DWG file: {e}"))?;
-        if let Some(png_bytes) = extract_dwg_embedded_png(&bytes) {
-            let (raw_w, raw_h) = png_dimensions(&png_bytes).unwrap_or((1400, 950));
-            let target_w = 1400.0_f32;
-            let aspect = (raw_h as f32 / raw_w.max(1) as f32).clamp(0.25, 3.0);
-            return Ok(FloorPlanUnderlay {
-                name,
-                format: "dwg".to_string(),
-                data_url: format!("data:image/png;base64,{}", base64_encode(&png_bytes)),
-                x: 60.0,
-                y: 60.0,
-                width: target_w,
-                height: target_w * aspect,
-                opacity: 0.65,
-                visible: true,
-                locked: true,
-                invert_in_dark: true,
-                pixels_per_meter: 40.0,
-                entity_count: None,
-                pdf_page: None,
-                pdf_total_pages: None,
-            });
-        }
-        return Err(
-            "This DWG file requires ODA File Converter (free) or LibreDWG (dwg2dxf) for full vector import, or save it as DXF/PDF in AutoCAD."
-                .to_string(),
-        );
+        return Ok(FloorPlanUnderlay {
+            name,
+            format: "dwg".to_string(),
+            data_url: format!("data:application/acad;base64,{}", base64_encode(&bytes)),
+            x: 60.0,
+            y: 60.0,
+            width: 1400.0,
+            height: 960.0,
+            opacity: 0.65,
+            visible: true,
+            locked: true,
+            invert_in_dark: true,
+            pixels_per_meter: 40.0,
+            entity_count: None,
+            pdf_page: None,
+            pdf_total_pages: None,
+        });
     }
 
     if ext == "geojson" || ext == "json" {
@@ -904,7 +881,23 @@ pub fn import_floorplan_from_path(path: &Path) -> Result<FloorPlanUnderlay, Stri
     if ext == "dxf" {
         let bytes = fs::read(path).map_err(|e| format!("Failed to read DXF file: {e}"))?;
         if bytes.starts_with(b"AutoCAD Binary DXF") {
-            return Err("Binary DXF is not supported directly. Please export as ASCII DXF (R2000/R2010/R2018 DXF) from AutoCAD or LibreCAD.".to_string());
+            return Ok(FloorPlanUnderlay {
+                name,
+                format: "dwg".to_string(),
+                data_url: format!("data:application/dxf;base64,{}", base64_encode(&bytes)),
+                x: 60.0,
+                y: 60.0,
+                width: 1400.0,
+                height: 960.0,
+                opacity: 0.65,
+                visible: true,
+                locked: true,
+                invert_in_dark: true,
+                pixels_per_meter: 40.0,
+                entity_count: None,
+                pdf_page: None,
+                pdf_total_pages: None,
+            });
         }
         let text = String::from_utf8_lossy(&bytes);
         return parse_dxf_to_underlay(&name, &text);
