@@ -371,6 +371,7 @@ export default function App() {
     resizeShapeId?: number;
     rotateShapeId?: number;
     rotateCenter?: Point;
+    rotateMode?: "shape" | "fov";
     floorLayerId?: number;
     waypointConnId?: number;
     waypointIdx?: number;
@@ -2202,7 +2203,10 @@ export default function App() {
       origPanY: activePage.camera.pan_y,
       origRects: new Map(),
       rotateShapeId: shape.id,
-      rotateCenter: { x: shape.rect.x + shape.rect.w * 0.5, y: shape.rect.y + shape.rect.h * 0.5 },
+      rotateCenter: shape.fov?.enabled
+        ? getCameraLensOrigin(shape, shape.stencil_id ? stencilMap.get(shape.stencil_id) : undefined)
+        : { x: shape.rect.x + shape.rect.w * 0.5, y: shape.rect.y + shape.rect.h * 0.5 },
+      rotateMode: shape.fov?.enabled ? "fov" : "shape",
     };
   };
 
@@ -2403,13 +2407,27 @@ export default function App() {
     }
 
     if (st.kind === "rotate" && st.rotateShapeId !== undefined && st.rotateCenter) {
-      const angle = (Math.atan2(worldPt.y - st.rotateCenter.y, worldPt.x - st.rotateCenter.x) * 180) / Math.PI + 90;
-      const snappedDeg = e.shiftKey ? Math.round(angle / 15) * 15 : Math.round(angle);
       const sid = st.rotateShapeId;
-      mutateActivePage((p) => ({
-        ...p,
-        shapes: p.shapes.map((s) => (s.id === sid ? { ...s, rotation_deg: snappedDeg } : s)),
-      }));
+      if (st.rotateMode === "fov") {
+        let rawDeg = (Math.atan2(worldPt.y - st.rotateCenter.y, worldPt.x - st.rotateCenter.x) * 180) / Math.PI;
+        rawDeg = ((rawDeg % 360) + 360) % 360;
+        const snappedDeg = e.shiftKey ? (Math.round(rawDeg / 15) * 15) % 360 : Math.round(rawDeg) % 360;
+        mutateActivePage((p) => ({
+          ...p,
+          shapes: p.shapes.map((s) =>
+            s.id === sid && s.fov
+              ? { ...s, rotation_deg: 0, fov: { ...s.fov, heading_deg: snappedDeg } }
+              : s
+          ),
+        }));
+      } else {
+        const angle = (Math.atan2(worldPt.y - st.rotateCenter.y, worldPt.x - st.rotateCenter.x) * 180) / Math.PI + 90;
+        const snappedDeg = e.shiftKey ? Math.round(angle / 15) * 15 : Math.round(angle);
+        mutateActivePage((p) => ({
+          ...p,
+          shapes: p.shapes.map((s) => (s.id === sid ? { ...s, rotation_deg: snappedDeg } : s)),
+        }));
+      }
     }
   };
 
@@ -4119,14 +4137,29 @@ export default function App() {
                     const y0 = cy + Math.sin(hd - half) * r;
                     const x1 = cx + Math.cos(hd + half) * r;
                     const y1 = cy + Math.sin(hd + half) * r;
+                    const fillCss = `rgba(${s.fov.color_rgba[0]},${s.fov.color_rgba[1]},${s.fov.color_rgba[2]},${(
+                      s.fov.color_rgba[3] / 255
+                    ).toFixed(3)})`;
+                    if (s.fov.angle_deg >= 359) {
+                      return (
+                        <circle
+                          key={`fov-${s.id}`}
+                          cx={cx}
+                          cy={cy}
+                          r={r}
+                          fill={fillCss}
+                          stroke="#00E5E5"
+                          strokeWidth={1}
+                          pointerEvents="none"
+                        />
+                      );
+                    }
                     const large = s.fov.angle_deg > 180 ? 1 : 0;
                     return (
                       <path
                         key={`fov-${s.id}`}
                         d={`M ${cx} ${cy} L ${x0} ${y0} A ${r} ${r} 0 ${large} 1 ${x1} ${y1} Z`}
-                        fill={`rgba(${s.fov.color_rgba[0]},${s.fov.color_rgba[1]},${s.fov.color_rgba[2]},${(
-                          s.fov.color_rgba[3] / 255
-                        ).toFixed(3)})`}
+                        fill={fillCss}
                         stroke="#00E5E5"
                         strokeWidth={1}
                         pointerEvents="none"
@@ -4355,24 +4388,69 @@ export default function App() {
                           onPointerDown={(e) => handleResizePointerDown(e, singleSelectedShape, hName)}
                         />
                       ))}
-                      <line
-                        x1={singleSelectedShape.rect.x + singleSelectedShape.rect.w * 0.5}
-                        y1={singleSelectedShape.rect.y}
-                        x2={singleSelectedShape.rect.x + singleSelectedShape.rect.w * 0.5}
-                        y2={singleSelectedShape.rect.y - 20}
-                        stroke="#8B5CF6"
-                        strokeWidth={1.2}
-                      />
-                      <circle
-                        cx={singleSelectedShape.rect.x + singleSelectedShape.rect.w * 0.5}
-                        cy={singleSelectedShape.rect.y - 22}
-                        r={5}
-                        fill="#8B5CF6"
-                        stroke="#F4F7FB"
-                        strokeWidth={1}
-                        style={{ cursor: "grab" }}
-                        onPointerDown={(e) => handleRotatePointerDown(e, singleSelectedShape)}
-                      />
+                      {singleSelectedShape.fov?.enabled ? (() => {
+                        const stDef = singleSelectedShape.stencil_id
+                          ? stencilMap.get(singleSelectedShape.stencil_id)
+                          : undefined;
+                        const lens = getCameraLensOrigin(singleSelectedShape, stDef);
+                        const rFov = Math.max(24, Math.min(500, singleSelectedShape.fov.range_meters * 12));
+                        const hdRad =
+                          ((singleSelectedShape.fov.heading_deg + (singleSelectedShape.rotation_deg || 0)) * Math.PI) /
+                          180;
+                        const aimX = lens.x + Math.cos(hdRad) * rFov;
+                        const aimY = lens.y + Math.sin(hdRad) * rFov;
+                        return (
+                          <g>
+                            <line
+                              x1={lens.x}
+                              y1={lens.y}
+                              x2={aimX}
+                              y2={aimY}
+                              stroke="#00E5E5"
+                              strokeWidth={1.3}
+                              strokeDasharray="4 3"
+                              pointerEvents="none"
+                            />
+                            <circle
+                              cx={aimX}
+                              cy={aimY}
+                              r={6.5}
+                              fill="#00E5E5"
+                              stroke="#050609"
+                              strokeWidth={1.4}
+                              style={{ cursor: "grab" }}
+                              onPointerDown={(e) => handleRotatePointerDown(e, singleSelectedShape)}
+                            >
+                              <title>
+                                {lang === "fa"
+                                  ? "چرخش جهت زاویه دید دوربین (Shift = ۱۵ درجه)"
+                                  : "Rotate camera FOV angle (Shift = 15°)"}
+                              </title>
+                            </circle>
+                          </g>
+                        );
+                      })() : (
+                        <>
+                          <line
+                            x1={singleSelectedShape.rect.x + singleSelectedShape.rect.w * 0.5}
+                            y1={singleSelectedShape.rect.y}
+                            x2={singleSelectedShape.rect.x + singleSelectedShape.rect.w * 0.5}
+                            y2={singleSelectedShape.rect.y - 20}
+                            stroke="#8B5CF6"
+                            strokeWidth={1.2}
+                          />
+                          <circle
+                            cx={singleSelectedShape.rect.x + singleSelectedShape.rect.w * 0.5}
+                            cy={singleSelectedShape.rect.y - 22}
+                            r={5}
+                            fill="#8B5CF6"
+                            stroke="#F4F7FB"
+                            strokeWidth={1}
+                            style={{ cursor: "grab" }}
+                            onPointerDown={(e) => handleRotatePointerDown(e, singleSelectedShape)}
+                          />
+                        </>
+                      )}
                     </g>
                   )}
 
@@ -4877,23 +4955,107 @@ export default function App() {
                         }}
                       />
                     </div>
-                    <div className="prop-row">
-                      <span>{lang === "fa" ? "چرخش °" : "Rotate °"}</span>
-                      <input
-                        className="input ltr"
-                        type="number"
-                        value={Math.round(singleSelectedShape.rotation_deg)}
-                        onChange={(e) => {
-                          const deg = Number(e.target.value) || 0;
-                          mutateActivePage((p) => ({
-                            ...p,
-                            shapes: p.shapes.map((s) =>
-                              s.id === singleSelectedShape.id ? { ...s, rotation_deg: deg } : s
-                            ),
-                          }));
-                        }}
-                      />
-                    </div>
+                    {singleSelectedShape.fov ? (
+                      <>
+                        <div className="prop-row">
+                          <span>{lang === "fa" ? "نمایش دید" : "Show FOV"}</span>
+                          <input
+                            type="checkbox"
+                            checked={singleSelectedShape.fov.enabled}
+                            onChange={(e) => {
+                              const enabled = e.target.checked;
+                              mutateActivePage((p) => ({
+                                ...p,
+                                shapes: p.shapes.map((s) =>
+                                  s.id === singleSelectedShape.id && s.fov
+                                    ? { ...s, fov: { ...s.fov, enabled } }
+                                    : s
+                                ),
+                              }));
+                            }}
+                          />
+                        </div>
+                        <div className="prop-row">
+                          <span>{lang === "fa" ? "جهت دید °" : "FOV Dir °"}</span>
+                          <input
+                            className="input ltr"
+                            type="number"
+                            value={Math.round(((singleSelectedShape.fov.heading_deg % 360) + 360) % 360)}
+                            onChange={(e) => {
+                              const deg = (((Number(e.target.value) || 0) % 360) + 360) % 360;
+                              mutateActivePage((p) => ({
+                                ...p,
+                                shapes: p.shapes.map((s) =>
+                                  s.id === singleSelectedShape.id && s.fov
+                                    ? { ...s, rotation_deg: 0, fov: { ...s.fov, heading_deg: deg } }
+                                    : s
+                                ),
+                              }));
+                            }}
+                          />
+                        </div>
+                        <div className="prop-row">
+                          <span>{lang === "fa" ? "زاویه دید °" : "FOV Angle °"}</span>
+                          <input
+                            className="input ltr"
+                            type="number"
+                            min={15}
+                            max={360}
+                            value={Math.round(singleSelectedShape.fov.angle_deg)}
+                            onChange={(e) => {
+                              const angle_deg = Math.max(15, Math.min(360, Number(e.target.value) || 90));
+                              mutateActivePage((p) => ({
+                                ...p,
+                                shapes: p.shapes.map((s) =>
+                                  s.id === singleSelectedShape.id && s.fov
+                                    ? { ...s, fov: { ...s.fov, angle_deg } }
+                                    : s
+                                ),
+                              }));
+                            }}
+                          />
+                        </div>
+                        <div className="prop-row">
+                          <span>{lang === "fa" ? "برد دید (متر)" : "FOV Range (m)"}</span>
+                          <input
+                            className="input ltr"
+                            type="number"
+                            min={2}
+                            max={42}
+                            value={Math.round(singleSelectedShape.fov.range_meters)}
+                            onChange={(e) => {
+                              const range_meters = Math.max(2, Math.min(42, Number(e.target.value) || 15));
+                              mutateActivePage((p) => ({
+                                ...p,
+                                shapes: p.shapes.map((s) =>
+                                  s.id === singleSelectedShape.id && s.fov
+                                    ? { ...s, fov: { ...s.fov, range_meters } }
+                                    : s
+                                ),
+                              }));
+                            }}
+                          />
+                        </div>
+                      </>
+                    ) : (
+                      <div className="prop-row">
+                        <span>{lang === "fa" ? "چرخش °" : "Rotate °"}</span>
+                        <input
+                          className="input ltr"
+                          type="number"
+                          value={Math.round(singleSelectedShape.rotation_deg)}
+                          onChange={(e) => {
+                            const deg = Number(e.target.value) || 0;
+                            mutateActivePage((p) => ({
+                              ...p,
+                              shapes: p.shapes.map((s) =>
+                                s.id === singleSelectedShape.id ? { ...s, rotation_deg: deg } : s
+                              ),
+                            }));
+                          }}
+                        />
+                      </div>
+                    )}
                     <div className="prop-row">
                       <span>{lang === "fa" ? "لایه" : "Layer"}</span>
                       <select
