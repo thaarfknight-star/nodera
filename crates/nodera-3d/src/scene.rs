@@ -146,6 +146,7 @@ pub struct SceneSnapshot {
 }
 
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
 enum Undo3DOp {
     Add(SceneNode),
     Remove(SceneNode),
