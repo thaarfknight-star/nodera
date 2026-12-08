@@ -20,6 +20,38 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.21.0",
+    date: "2026-12-08",
+    title: {
+      en: "Nodera3D Milestone 3 — 3D Camera FOV Cones, Ray-Cast Blind-Spot Analysis, Camera View, 3D Cables & Persian Labels",
+      fa: "فاز ۳ موتور سه‌بعدی Nodera3D — مخروط دید ۳بعدی، تحلیل نقاط کور، نمای دوربین، کابل ۳بعدی و برچسب فارسی",
+    },
+    features: {
+      en: [
+        "Volumetric 3D Camera FOV Cones with adjustable FOV angle, range (m), and vertical tilt (plus 360-degree Fisheye coverage ring).",
+        "Ray-Casting Blind-Spot & Coverage Analysis (`n3d_analyze_coverage`): casts rays from every active 3D camera against all Walls and Columns, highlighting covered zones (green), multi-camera overlap (cyan), and blind spots (red) with live coverage %.",
+        "Simulated CCTV Camera View (`Cam View`): snaps the WebGL2 viewport directly into the selected camera lens with live REC HUD (IP, model, FOV, range).",
+        "Automatic 3D Ceiling-Tray Cable Routing (`3D Cable`) with real-world 3D length calculation in meters for BOM.",
+        "3D Persian/RTL Equipment Billboard Labels displaying device name, IP, model, and status.",
+      ],
+      fa: [
+        "مخروط دید ۳بعدی حجمی و شفاف برای دوربین‌ها با تنظیم زاویه FOV، برد متری و شیب عمودی (به‌همراه پوشش ۳۶۰ درجه برای Fisheye).",
+        "تحلیل پوشش دید و نقاط کور با Ray Casting با در نظر گرفتن دیوارها و ستون‌ها: نمایش نقاط پوشش‌داده‌شده (سبز)، هم‌پوشانی چنددوربین (فیروزه‌ای) و نقاط کور (قرمز) به‌همراه درصد پوشش.",
+        "نمای شبیه‌سازی‌شده از دید دوربین مداربسته (`نمای دوربین`) با HUD زنده شامل نام، IP، مدل، زاویه دید و برد.",
+        "مسیریابی خودکار کابل سه‌بعدی روی سینی سقف (`کابل ۳بعدی`) با محاسبه دقیق متراژ واقعی کابل به متر.",
+        "برچسب‌های شناور ۳بعدی (Billboard) با پشتیبانی کامل فارسی/RTL برای نمایش نام، IP و وضعیت تجهیزات.",
+      ],
+    },
+    fixes: {
+      en: [
+        "Added Escape shortcut to exit Simulated Camera View or 3D Cable routing mode cleanly.",
+      ],
+      fa: [
+        "افزودن کلید Esc برای خروج سریع از نمای دوربین یا حالت کابل‌کشی سه‌بعدی.",
+      ],
+    },
+  },
+  {
     version: "1.20.0",
     date: "2026-12-08",
     title: {

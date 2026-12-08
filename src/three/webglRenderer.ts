@@ -213,6 +213,7 @@ export class NoderaWebGL2Renderer {
     displayMode: DisplayMode3D,
     showGrid: boolean,
     isDark: boolean,
+    camOverride?: { eye: { x: number; y: number; z: number }; target: { x: number; y: number; z: number }; fovDeg: number } | null,
   ): Float32Array {
     const gl = this.gl;
     gl.viewport(0, 0, width, height);
@@ -227,11 +228,14 @@ export class NoderaWebGL2Renderer {
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
     const aspect = width / Math.max(1, height);
-    const eye = cameraPosition(cam);
-    const view = mat4LookAt(eye, cam.target, { x: 0, y: 1, z: 0 });
-    const proj = cam.ortho
-      ? mat4Ortho(cam.distance * 0.42, aspect, -200, 400)
-      : mat4Perspective((cam.fovDeg * Math.PI) / 180, aspect, 0.1, 400);
+    const eye = camOverride ? camOverride.eye : cameraPosition(cam);
+    const target = camOverride ? camOverride.target : cam.target;
+    const view = mat4LookAt(eye, target, { x: 0, y: 1, z: 0 });
+    const proj = camOverride
+      ? mat4Perspective((camOverride.fovDeg * Math.PI) / 180, aspect, 0.08, 300)
+      : cam.ortho
+        ? mat4Ortho(cam.distance * 0.42, aspect, -200, 400)
+        : mat4Perspective((cam.fovDeg * Math.PI) / 180, aspect, 0.1, 400);
     const vp = mat4Mul(proj, view);
 
     gl.useProgram(this.program);

@@ -1,6 +1,7 @@
 //! Lightweight Scene Graph, PBR Materials, Lights, Camera, and Undo/Redo Journal for `nodera-3d`.
 
 use crate::building::{generate_building_mesh, BuildingSpec, WallOpening};
+use crate::cctv::{route_cable_path, CableRun3D, DeviceMeta};
 use crate::equipment::{generate_equipment_mesh, EquipmentKind};
 use crate::math::{Aabb, Ray, Vec3};
 use crate::mesh::{generate_primitive_mesh, MeshData, PrimitiveSpec};
@@ -94,6 +95,8 @@ pub struct SceneNode {
     pub scale: Vec3,
     pub kind: NodeKind,
     pub material: PbrMaterial,
+    #[serde(default)]
+    pub meta: DeviceMeta,
 }
 
 impl SceneNode {
@@ -138,6 +141,8 @@ pub struct Light3D {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SceneSnapshot {
     pub nodes: Vec<SceneNode>,
+    pub cables: Vec<CableRun3D>,
+    pub total_cable_meters: f32,
     pub lights: Vec<Light3D>,
     pub material_presets: Vec<PbrMaterial>,
     pub can_undo: bool,
@@ -156,6 +161,7 @@ enum Undo3DOp {
 
 pub struct Scene3D {
     pub nodes: HashMap<u64, SceneNode>,
+    pub cables: Vec<CableRun3D>,
     pub lights: Vec<Light3D>,
     next_id: u64,
     undo_stack: Vec<Undo3DOp>,
@@ -172,6 +178,7 @@ impl Scene3D {
     pub fn new() -> Self {
         let mut s = Self {
             nodes: HashMap::new(),
+            cables: Vec::new(),
             lights: vec![
                 Light3D {
                     name: "Sun Key".into(),
@@ -224,8 +231,11 @@ impl Scene3D {
             .filter_map(|n| n.mesh())
             .map(|m| m.triangle_count())
             .sum();
+        let total_cable_meters: f32 = self.cables.iter().map(|c| c.length_m).sum();
         SceneSnapshot {
             nodes,
+            cables: self.cables.clone(),
+            total_cable_meters,
             lights: self.lights.clone(),
             material_presets: PbrMaterial::presets(),
             can_undo: !self.undo_stack.is_empty(),
@@ -255,6 +265,7 @@ impl Scene3D {
             scale: Vec3::ONE,
             kind: NodeKind::Primitive { spec },
             material,
+            meta: DeviceMeta::default(),
         };
         self.nodes.insert(id, node.clone());
         self.undo_stack.push(Undo3DOp::Add(node.clone()));
@@ -284,6 +295,7 @@ impl Scene3D {
             scale: Vec3::ONE,
             kind: NodeKind::Building { spec },
             material,
+            meta: DeviceMeta::default(),
         };
         self.nodes.insert(id, node.clone());
         self.undo_stack.push(Undo3DOp::Add(node.clone()));
@@ -341,6 +353,7 @@ impl Scene3D {
             position,
             rotation_deg,
             scale: Vec3::ONE,
+            meta: DeviceMeta::for_equipment(equip, &name),
             kind: NodeKind::Equipment { equip },
             material,
         };
@@ -418,6 +431,64 @@ impl Scene3D {
         });
         self.redo_stack.clear();
         Ok(after)
+    }
+
+    pub fn update_meta(&mut self, id: u64, meta: DeviceMeta) -> Result<SceneNode, String> {
+        let before = self
+            .nodes
+            .get(&id)
+            .cloned()
+            .ok_or_else(|| format!("Node {id} not found."))?;
+        let mut after = before.clone();
+        after.meta = meta;
+        self.nodes.insert(id, after.clone());
+        self.undo_stack.push(Undo3DOp::Modify {
+            before,
+            after: after.clone(),
+        });
+        self.redo_stack.clear();
+        Ok(after)
+    }
+
+    pub fn add_cable(
+        &mut self,
+        from_id: u64,
+        to_id: u64,
+        cable_type: String,
+        tray_y: f32,
+    ) -> Result<CableRun3D, String> {
+        if from_id == to_id {
+            return Err("Select two distinct nodes to route a 3D cable.".into());
+        }
+        let a = self
+            .nodes
+            .get(&from_id)
+            .ok_or_else(|| format!("Node {from_id} not found."))?
+            .position;
+        let b = self
+            .nodes
+            .get(&to_id)
+            .ok_or_else(|| format!("Node {to_id} not found."))?
+            .position;
+        let (points, length_m) = route_cable_path(a, b, tray_y);
+        let id = self.next_id;
+        self.next_id += 1;
+        let run = CableRun3D {
+            id,
+            from_id,
+            to_id,
+            cable_type,
+            points,
+            length_m,
+        };
+        self.cables.push(run.clone());
+        Ok(run)
+    }
+
+    pub fn delete_cable(&mut self, cable_id: u64) -> bool {
+        let before = self.cables.len();
+        self.cables.retain(|c| c.id != cable_id);
+        self.cables.len() != before
     }
 
     pub fn toggle_flag(&mut self, id: u64, field: &str) -> Result<SceneNode, String> {
