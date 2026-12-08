@@ -743,6 +743,7 @@ pub fn run() {
     let app_state = AppState {
         launch_file: Mutex::new(initial_file),
         updater_warning: Mutex::new(None),
+        drafting: Mutex::new(nodera_cad::CadDocument::default()),
     };
 
     let result = tauri::Builder::default()
