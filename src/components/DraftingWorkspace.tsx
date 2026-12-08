@@ -5,17 +5,22 @@ import {
   AUTOCAD_ALIASES,
   arcFromThreePoints,
   entityLength,
+  formatDimMeasurement,
+  getEntityGripsLocal,
   linetypeDash,
   parseCadCoordinate,
-  type CadBBox,
-  type CadEntityGeom,
-  type CadLayerDef,
+  type BBox,
+  type CadEntity,
+  type CadLayer,
   type CadLinetype,
-  type CadModelEntity,
-  type CadPoint2,
   type CadStateSummary,
   type CadUnits,
+  type DimKind,
+  type DimStyle,
   type DraftingTool,
+  type EntityGeom,
+  type GripPoint,
+  type Point2,
   type SnapMask,
   type SnapResult,
 } from "../drafting/types";
@@ -24,604 +29,1525 @@ interface DraftingWorkspaceProps {
   lang: "fa" | "en";
 }
 
-interface Camera2D {
-  /** World coordinate at canvas center */
+interface Camera {
   cx: number;
   cy: number;
-  /** Pixels per world unit */
-  scale: number;
+  ppu: number; // pixels per world unit
 }
 
-const DEFAULT_LAYERS: CadLayerDef[] = [
-  { name: "0", on: true, frozen: false, locked: false, color: [230, 236, 245], linetype: "continuous", lineweight_mm: 0.25, plot: true },
-  { name: "Walls", on: true, frozen: false, locked: false, color: [248, 250, 252], linetype: "continuous", lineweight_mm: 0.4, plot: true },
-  { name: "Doors", on: true, frozen: false, locked: false, color: [250, 204, 21], linetype: "continuous", lineweight_mm: 0.25, plot: true },
-  { name: "Windows", on: true, frozen: false, locked: false, color: [56, 189, 248], linetype: "continuous", lineweight_mm: 0.2, plot: true },
-  { name: "CCTV", on: true, frozen: false, locked: false, color: [0, 229, 229], linetype: "continuous", lineweight_mm: 0.25, plot: true },
-  { name: "Network", on: true, frozen: false, locked: false, color: [34, 197, 94], linetype: "dashed", lineweight_mm: 0.25, plot: true },
-  { name: "Power", on: true, frozen: false, locked: false, color: [239, 68, 68], linetype: "dash_dot", lineweight_mm: 0.25, plot: true },
-  { name: "Dimensions", on: true, frozen: false, locked: false, color: [168, 85, 247], linetype: "continuous", lineweight_mm: 0.18, plot: true },
-  { name: "Text", on: true, frozen: false, locked: false, color: [148, 163, 184], linetype: "continuous", lineweight_mm: 0.18, plot: true },
-];
-
-function isTauriRuntime(): boolean {
-  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+interface ActiveGrip {
+  entityId: number;
+  grip: GripPoint;
 }
 
-function rgbStr(c: [number, number, number]): string {
-  return `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
+const DEFAULT_SNAP_MASK: SnapMask = {
+  endpoint: true,
+  midpoint: true,
+  center: true,
+  node: true,
+  quadrant: true,
+  intersection: true,
+  perpendicular: true,
+  nearest: false,
+};
+
+const DEFAULT_DIM_STYLE: DimStyle = {
+  arrow_size: 0.25,
+  text_height: 0.28,
+  precision: 2,
+  show_tolerance: false,
+  tolerance_plus: 0.01,
+  tolerance_minus: 0.01,
+};
+
+function rgbCss(rgb: [number, number, number]): string {
+  return `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
 }
 
-function rgbToHex(c: [number, number, number]): string {
-  return "#" + c.map((v) => v.toString(16).padStart(2, "0")).join("");
+function rgbToHex(rgb: [number, number, number]): string {
+  return (
+    "#" +
+    rgb
+      .map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0"))
+      .join("")
+  );
 }
 
 function hexToRgb(hex: string): [number, number, number] {
-  const h = hex.replace("#", "");
-  if (h.length !== 6) return [230, 236, 245];
-  return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+  const clean = hex.replace("#", "");
+  if (clean.length !== 6) return [230, 236, 245];
+  return [
+    parseInt(clean.slice(0, 2), 16) || 0,
+    parseInt(clean.slice(2, 4), 16) || 0,
+    parseInt(clean.slice(4, 6), 16) || 0,
+  ];
+}
+
+function entityColorCss(ent: CadEntity, layers: CadLayer[]): string {
+  if (ent.color.kind === "rgb") {
+    return `rgb(${ent.color.r}, ${ent.color.g}, ${ent.color.b})`;
+  }
+  const layer = layers.find((l) => l.name === ent.layer);
+  return layer ? rgbCss(layer.color) : "#e6ecf5";
+}
+
+function entityLinetype(ent: CadEntity, layers: CadLayer[]): CadLinetype {
+  if (ent.linetype) return ent.linetype;
+  return layers.find((l) => l.name === ent.layer)?.linetype ?? "continuous";
+}
+
+function entityLineweightMm(ent: CadEntity, layers: CadLayer[]): number {
+  if (ent.lineweight_mm != null) return ent.lineweight_mm;
+  return layers.find((l) => l.name === ent.layer)?.lineweight_mm ?? 0.25;
+}
+
+function entityBBox(ent: CadEntity): BBox {
+  const g = ent.geom;
+  if (g.type === "line") {
+    return {
+      min_x: Math.min(g.start.x, g.end.x),
+      min_y: Math.min(g.start.y, g.end.y),
+      max_x: Math.max(g.start.x, g.end.x),
+      max_y: Math.max(g.start.y, g.end.y),
+    };
+  }
+  if (g.type === "circle" || g.type === "arc") {
+    return {
+      min_x: g.center.x - g.radius,
+      min_y: g.center.y - g.radius,
+      max_x: g.center.x + g.radius,
+      max_y: g.center.y + g.radius,
+    };
+  }
+  if (g.type === "polyline" && g.vertices.length > 0) {
+    let min_x = Infinity;
+    let min_y = Infinity;
+    let max_x = -Infinity;
+    let max_y = -Infinity;
+    for (const v of g.vertices) {
+      min_x = Math.min(min_x, v.x);
+      min_y = Math.min(min_y, v.y);
+      max_x = Math.max(max_x, v.x);
+      max_y = Math.max(max_y, v.y);
+    }
+    return { min_x, min_y, max_x, max_y };
+  }
+  if (g.type === "dimension") {
+    const xs = [g.p1.x, g.p2.x, g.line_pt.x];
+    const ys = [g.p1.y, g.p2.y, g.line_pt.y];
+    if (g.vertex) {
+      xs.push(g.vertex.x);
+      ys.push(g.vertex.y);
+    }
+    return {
+      min_x: Math.min(...xs),
+      min_y: Math.min(...ys),
+      max_x: Math.max(...xs),
+      max_y: Math.max(...ys),
+    };
+  }
+  const p = g.type === "point" || g.type === "text" ? g.pos : { x: 0, y: 0 };
+  return { min_x: p.x, min_y: p.y, max_x: p.x, max_y: p.y };
+}
+
+function drawArrowhead(
+  ctx: CanvasRenderingContext2D,
+  tipX: number,
+  tipY: number,
+  dirX: number,
+  dirY: number,
+  sizePx: number,
+) {
+  const len = Math.hypot(dirX, dirY) || 1;
+  const ux = dirX / len;
+  const uy = dirY / len;
+  const px = -uy;
+  const py = ux;
+  const halfW = sizePx * 0.34;
+  ctx.beginPath();
+  ctx.moveTo(tipX, tipY);
+  ctx.lineTo(tipX + ux * sizePx + px * halfW, tipY + uy * sizePx + py * halfW);
+  ctx.lineTo(tipX + ux * sizePx - px * halfW, tipY + uy * sizePx - py * halfW);
+  ctx.closePath();
+  ctx.fill();
 }
 
 export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) => {
+  const isFa = lang === "fa";
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const wrapRef = useRef<HTMLDivElement | null>(null);
-  const cmdInputRef = useRef<HTMLInputElement | null>(null);
+  const cliInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [camera, setCamera] = useState<Camera>({ cx: 0, cy: 0, ppu: 40 });
+  const prevCameraRef = useRef<Camera[]>([]);
+  const [canvasSize, setCanvasSize] = useState({ w: 1200, h: 720 });
+
+  const [summary, setSummary] = useState<CadStateSummary | null>(null);
+  const [entities, setEntities] = useState<CadEntity[]>([]);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
 
   const [ribbonTab, setRibbonTab] = useState<"home" | "annotate" | "layout" | "view">("home");
-  const [sidePanel, setSidePanel] = useState<"layers" | "properties" | null>("layers");
-  const [units, setUnits] = useState<CadUnits>("m");
-  const [layers, setLayers] = useState<CadLayerDef[]>(DEFAULT_LAYERS);
-  const [currentLayer, setCurrentLayer] = useState<string>("0");
-  const [entities, setEntities] = useState<CadModelEntity[]>([]);
-  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
-  const [canUndo, setCanUndo] = useState(false);
-  const [canRedo, setCanRedo] = useState(false);
-
-  // Camera (Model Space: Y-up like AutoCAD!)
-  const [camera, setCamera] = useState<Camera2D>({ cx: 0, cy: 0, scale: 40 });
-  const prevCameraRef = useRef<Camera2D>({ cx: 0, cy: 0, scale: 40 });
-
-  // Active tool & multi-point drafting state
+  const [sidePanel, setSidePanel] = useState<"layers" | "properties" | "dimstyle" | "none">(
+    "layers",
+  );
   const [tool, setTool] = useState<DraftingTool>("select");
-  const [lastCommand, setLastCommand] = useState<string>("LINE");
-  const [draftPoints, setDraftPoints] = useState<CadPoint2[]>([]);
-  const [cursorWorld, setCursorWorld] = useState<CadPoint2>({ x: 0, y: 0 });
-  const [cursorScreen, setCursorScreen] = useState<{ x: number; y: number } | null>(null);
-  const [activeSnap, setActiveSnap] = useState<SnapResult | null>(null);
-  const [polarRayAngle, setPolarRayAngle] = useState<number | null>(null);
+  const lastCommandRef = useRef<string>("LINE");
 
-  // AutoCAD drafting aids (F-keys)
-  const [showGrid, setShowGrid] = useState(true); // F7
-  const [gridSnap, setGridSnap] = useState(false); // F9
-  const [ortho, setOrtho] = useState(false); // F8
-  const [polar, setPolar] = useState(true); // F10
+  // Drafting Precision Toggles (AutoCAD F-keys)
   const [osnapEnabled, setOsnapEnabled] = useState(true); // F3
+  const [showGrid, setShowGrid] = useState(true); // F7
+  const [ortho, setOrtho] = useState(false); // F8
+  const [gridSnap, setGridSnap] = useState(false); // F9
+  const [polar, setPolar] = useState(true); // F10
   const [dynamicInput, setDynamicInput] = useState(true); // F12
-  const [showLineweight, setShowLineweight] = useState(false); // LWT
-  const [osnapMask] = useState<SnapMask>({
-    endpoint: true,
-    midpoint: true,
-    center: true,
-    node: true,
-    quadrant: true,
-    intersection: true,
-    perpendicular: true,
-    nearest: false,
-  });
+  const [showLineweight, setShowLineweight] = useState(true);
+  const [crosshairFull, setCrosshairFull] = useState(true);
 
-  // Selection box (Window vs Crossing) & Pan drag
-  const [selectBox, setSelectBox] = useState<{ start: CadPoint2; end: CadPoint2 } | null>(null);
-  const panDragRef = useRef<{ active: boolean; sx: number; sy: number; origCx: number; origCy: number }>({
-    active: false,
-    sx: 0,
-    sy: 0,
-    origCx: 0,
-    origCy: 0,
-  });
-
-  // Context menu
+  // Interactive drawing / modify / dimension state
+  const [draftPoints, setDraftPoints] = useState<Point2[]>([]);
+  const [cursorScreen, setCursorScreen] = useState<Point2>({ x: 0, y: 0 });
+  const [cursorWorld, setCursorWorld] = useState<Point2>({ x: 0, y: 0 });
+  const [activeSnap, setActiveSnap] = useState<SnapResult | null>(null);
+  const [boxSelect, setBoxSelect] = useState<{ start: Point2; end: Point2 } | null>(null);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
 
-  // Command Line state
-  const [cmdInput, setCmdInput] = useState("");
-  const [cmdHistory, setCmdHistory] = useState<string[]>([]);
-  const [cmdHistIdx, setCmdHistIdx] = useState(-1);
-  const [cmdLog, setCmdLog] = useState<string[]>([
-    lang === "fa"
-      ? "Nodera Drafting Mode (AutoCAD 2D Kernel — f64 + R-tree) آماده است. دستور را تایپ کنید (مثلاً L, C, A, PL, REC, LA, Z) یا F3/F7/F8/F10/F12 بزنید."
-      : "Nodera Drafting Mode (f64 + R-tree kernel) ready. Type a command (L, C, A, PL, REC, LA, Z) or toggle F3/F7/F8/F10/F12.",
-  ]);
+  // Milestone 2: Grips, Selection Cycling, Modify Parameters, Last Dimension for Continue/Baseline
+  const [activeGrip, setActiveGrip] = useState<ActiveGrip | null>(null);
+  const [cyclingMenu, setCyclingMenu] = useState<{
+    x: number;
+    y: number;
+    ids: number[];
+  } | null>(null);
+  const [pickedEntityA, setPickedEntityA] = useState<number | null>(null);
+  const [offsetDist, setOffsetDist] = useState<number>(1.0);
+  const [filletRadius, setFilletRadius] = useState<number>(0.5);
+  const [chamferDist, setChamferDist] = useState<number>(0.5);
+  const [stretchWindow, setStretchWindow] = useState<BBox | null>(null);
+  const [lastDimBase, setLastDimBase] = useState<{
+    p1: Point2;
+    p2: Point2;
+    linePt: Point2;
+  } | null>(null);
+  const [dimAssocId, setDimAssocId] = useState<number | null>(null);
 
-  const appendLog = useCallback((msg: string) => {
-    setCmdLog((prev) => [...prev.slice(-30), msg]);
+  // Command Line state
+  const [cliText, setCliText] = useState("");
+  const [cliLog, setCliLog] = useState<string[]>([
+    isFa
+      ? "حالت ترسیم فنی Nodera (فاز ۲ — ویرایش، Grips و اندازه‌گذاری) آماده است. L=خط، M=انتقال، O=آفست، TR=برش، F=فیلت، DIM=اندازه."
+      : "Nodera Drafting Mode (M2: Modify, Grips & Dimensions) ready. L=Line, M=Move, O=Offset, TR=Trim, F=Fillet, DIM=Dim.",
+  ]);
+  const cliHistoryRef = useRef<string[]>([]);
+  const cliHistoryIdxRef = useRef<number>(-1);
+
+  const panDragRef = useRef<{
+    active: boolean;
+    startScreen: Point2;
+    startCam: Camera;
+  }>({ active: false, startScreen: { x: 0, y: 0 }, startCam: { cx: 0, cy: 0, ppu: 40 } });
+
+  const pushLog = useCallback((msg: string) => {
+    setCliLog((prev) => [...prev.slice(-40), msg]);
   }, []);
 
-  const layerMap = useMemo(() => {
-    const m = new Map<string, CadLayerDef>();
-    for (const l of layers) m.set(l.name, l);
-    return m;
-  }, [layers]);
-
-  // Coordinate transforms (AutoCAD Y-up Model Space <-> Canvas Y-down)
-  const screenToWorld = useCallback(
-    (sx: number, sy: number, w: number, h: number, cam = camera): CadPoint2 => ({
-      x: cam.cx + (sx - w * 0.5) / cam.scale,
-      y: cam.cy - (sy - h * 0.5) / cam.scale,
-    }),
-    [camera]
-  );
-
+  // Coordinate transforms (AutoCAD Y-up world space!)
   const worldToScreen = useCallback(
-    (pt: CadPoint2, w: number, h: number, cam = camera): { x: number; y: number } => ({
-      x: w * 0.5 + (pt.x - cam.cx) * cam.scale,
-      y: h * 0.5 - (pt.y - cam.cy) * cam.scale,
+    (p: Point2, cam: Camera = camera): Point2 => ({
+      x: canvasSize.w * 0.5 + (p.x - cam.cx) * cam.ppu,
+      y: canvasSize.h * 0.5 - (p.y - cam.cy) * cam.ppu,
     }),
-    [camera]
+    [camera, canvasSize],
   );
 
-  // Sync from Rust nodera-cad backend
-  const refreshFromBackend = useCallback(async () => {
-    if (!isTauriRuntime()) return;
-    try {
-      const summary = await invoke<CadStateSummary>("cad_get_state");
-      setUnits(summary.units);
-      setLayers(summary.layers);
-      setCurrentLayer(summary.current_layer);
-      setCanUndo(summary.can_undo);
-      setCanRedo(summary.can_redo);
-      const canvas = canvasRef.current;
-      const w = canvas?.clientWidth || 1200;
-      const h = canvas?.clientHeight || 700;
-      const halfW = (w / camera.scale) * 0.75;
-      const halfH = (h / camera.scale) * 0.75;
-      const vis = await invoke<CadModelEntity[]>("cad_query_viewport", {
-        minX: camera.cx - halfW,
-        minY: camera.cy - halfH,
-        maxX: camera.cx + halfW,
-        maxY: camera.cy + halfH,
-      });
-      setEntities(vis);
-    } catch {
-      // fallback to local state in browser preview
-    }
-  }, [camera.cx, camera.cy, camera.scale]);
+  const screenToWorld = useCallback(
+    (s: Point2, cam: Camera = camera): Point2 => ({
+      x: cam.cx + (s.x - canvasSize.w * 0.5) / cam.ppu,
+      y: cam.cy - (s.y - canvasSize.h * 0.5) / cam.ppu,
+    }),
+    [camera, canvasSize],
+  );
+
+  // Sync state & visible viewport from Rust kernel
+  const refreshFromKernel = useCallback(
+    async (camOverride?: Camera) => {
+      const cam = camOverride ?? camera;
+      const halfW = (canvasSize.w * 0.5) / cam.ppu + 5;
+      const halfH = (canvasSize.h * 0.5) / cam.ppu + 5;
+      const view: BBox = {
+        min_x: cam.cx - halfW,
+        min_y: cam.cy - halfH,
+        max_x: cam.cx + halfW,
+        max_y: cam.cy + halfH,
+      };
+      try {
+        const [sum, vis] = await Promise.all([
+          invoke<CadStateSummary>("cad_get_state"),
+          invoke<CadEntity[]>("cad_query_viewport", { view }),
+        ]);
+        setSummary(sum);
+        setEntities(vis);
+      } catch (err) {
+        pushLog(`Kernel sync error: ${String(err)}`);
+      }
+    },
+    [camera, canvasSize, pushLog],
+  );
 
   useEffect(() => {
-    void refreshFromBackend();
-  }, [refreshFromBackend]);
+    void refreshFromKernel();
+  }, [refreshFromKernel]);
 
-  // Add entity through Rust kernel (or local fallback in dev browser)
-  const commitEntity = useCallback(
-    async (geom: CadEntityGeom) => {
-      if (isTauriRuntime()) {
-        try {
-          const created = await invoke<CadModelEntity>("cad_add_entity", {
-            geom,
-            layer: currentLayer,
-          });
-          setEntities((prev) => [...prev, created]);
-          setCanUndo(true);
-          setCanRedo(false);
-          return created;
-        } catch (err) {
-          appendLog(`Error: ${String(err)}`);
-          return null;
-        }
+  // ResizeObserver for crisp HiDPI Canvas2D
+  useEffect(() => {
+    const el = canvasRef.current?.parentElement;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const w = Math.max(300, Math.floor(entry.contentRect.width));
+        const h = Math.max(240, Math.floor(entry.contentRect.height));
+        setCanvasSize({ w, h });
       }
-      const localEnt: CadModelEntity = {
-        id: Date.now() + Math.floor(Math.random() * 1000),
-        layer: currentLayer,
-        color: { kind: "by_layer" },
-        linetype: null,
-        lineweight_mm: null,
-        ltscale: 1,
-        geom,
-      };
-      setEntities((prev) => [...prev, localEnt]);
-      return localEnt;
-    },
-    [appendLog, currentLayer]
-  );
-
-  const deleteSelected = useCallback(async () => {
-    if (selectedIds.size === 0) return;
-    const ids = Array.from(selectedIds);
-    if (isTauriRuntime()) {
-      await invoke<number[]>("cad_delete_entities", { ids });
-      await refreshFromBackend();
-    } else {
-      setEntities((prev) => prev.filter((e) => !selectedIds.has(e.id)));
-    }
-    setSelectedIds(new Set());
-    appendLog(lang === "fa" ? `${ids.length} موجودیت حذف شد.` : `Erased ${ids.length} object(s).`);
-  }, [appendLog, lang, refreshFromBackend, selectedIds]);
-
-  const handleUndo = useCallback(async () => {
-    if (isTauriRuntime()) {
-      const ok = await invoke<boolean>("cad_undo");
-      if (ok) {
-        await refreshFromBackend();
-        appendLog("UNDO");
-      }
-    }
-  }, [appendLog, refreshFromBackend]);
-
-  const handleRedo = useCallback(async () => {
-    if (isTauriRuntime()) {
-      const ok = await invoke<boolean>("cad_redo");
-      if (ok) {
-        await refreshFromBackend();
-        appendLog("REDO");
-      }
-    }
-  }, [appendLog, refreshFromBackend]);
-
-  const zoomToExtents = useCallback(async () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const w = canvas.clientWidth || 1000;
-    const h = canvas.clientHeight || 600;
-    let ext: CadBBox | null = null;
-    if (isTauriRuntime()) {
-      ext = await invoke<CadBBox | null>("cad_extents");
-    }
-    if (!ext) {
-      prevCameraRef.current = camera;
-      setCamera({ cx: 0, cy: 0, scale: 40 });
-      return;
-    }
-    const bw = Math.max(0.1, ext.max_x - ext.min_x);
-    const bh = Math.max(0.1, ext.max_y - ext.min_y);
-    const scale = Math.min((w * 0.82) / bw, (h * 0.82) / bh);
-    prevCameraRef.current = camera;
-    setCamera({
-      cx: (ext.min_x + ext.max_x) * 0.5,
-      cy: (ext.min_y + ext.max_y) * 0.5,
-      scale: Math.max(0.05, Math.min(20000, scale)),
     });
-    appendLog("ZOOM Extents");
-  }, [appendLog, camera]);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
-  // Apply Ortho (F8) / Polar Tracking (F10) / Grid Snap (F9) to a raw world point
+  // Apply Ortho / Polar / Grid Snap constraints relative to base point
   const constrainPoint = useCallback(
-    (raw: CadPoint2, base: CadPoint2 | null): { pt: CadPoint2; polarAngle: number | null } => {
-      let pt = { ...raw };
-      let polarAngle: number | null = null;
+    (raw: Point2, base: Point2 | null): Point2 => {
+      let pt = raw;
       if (gridSnap) {
-        const step = camera.scale > 60 ? 0.5 : camera.scale > 15 ? 1 : 5;
-        pt = { x: Math.round(pt.x / step) * step, y: Math.round(pt.y / step) * step };
+        const step = camera.ppu > 80 ? 0.25 : camera.ppu > 20 ? 0.5 : 1.0;
+        pt = {
+          x: Math.round(pt.x / step) * step,
+          y: Math.round(pt.y / step) * step,
+        };
       }
       if (base) {
         const dx = pt.x - base.x;
         const dy = pt.y - base.y;
         const dist = Math.hypot(dx, dy);
-        if (dist > 1e-6) {
-          if (ortho) {
-            if (Math.abs(dx) >= Math.abs(dy)) {
-              pt = { x: pt.x, y: base.y };
-              polarAngle = dx >= 0 ? 0 : Math.PI;
-            } else {
-              pt = { x: base.x, y: pt.y };
-              polarAngle = dy >= 0 ? Math.PI / 2 : -Math.PI / 2;
-            }
-          } else if (polar) {
-            const deg = (Math.atan2(dy, dx) * 180) / Math.PI;
-            const stepDeg = 15;
-            const nearest = Math.round(deg / stepDeg) * stepDeg;
-            if (Math.abs(deg - nearest) <= 3.5) {
-              const rad = (nearest * Math.PI) / 180;
-              pt = { x: base.x + dist * Math.cos(rad), y: base.y + dist * Math.sin(rad) };
-              polarAngle = rad;
-            }
+        if (ortho) {
+          if (Math.abs(dx) >= Math.abs(dy)) {
+            pt = { x: pt.x, y: base.y };
+          } else {
+            pt = { x: base.x, y: pt.y };
+          }
+        } else if (polar && dist > 1e-6) {
+          const deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+          const snapDeg = Math.round(deg / 45) * 45;
+          if (Math.abs(deg - snapDeg) <= 4.5) {
+            const rad = (snapDeg * Math.PI) / 180;
+            pt = { x: base.x + dist * Math.cos(rad), y: base.y + dist * Math.sin(rad) };
           }
         }
       }
-      return { pt, polarAngle };
+      return pt;
     },
-    [camera.scale, gridSnap, ortho, polar]
+    [gridSnap, ortho, polar, camera.ppu],
   );
 
-  // Accept a point for the active drawing command (used by both Canvas click and Command Line coordinates!)
-  const acceptPoint = useCallback(
-    async (pt: CadPoint2) => {
+  // Zoom helpers
+  const pushCamHistory = useCallback((cam: Camera) => {
+    prevCameraRef.current = [...prevCameraRef.current.slice(-15), cam];
+  }, []);
+
+  const zoomExtents = useCallback(async () => {
+    const ext = await invoke<BBox | null>("cad_extents");
+    pushCamHistory(camera);
+    if (!ext) {
+      const next = { cx: 0, cy: 0, ppu: 40 };
+      setCamera(next);
+      await refreshFromKernel(next);
+      return;
+    }
+    const w = Math.max(1e-3, ext.max_x - ext.min_x);
+    const h = Math.max(1e-3, ext.max_y - ext.min_y);
+    const ppu = Math.max(
+      0.01,
+      Math.min((canvasSize.w * 0.82) / w, (canvasSize.h * 0.82) / h, 5000),
+    );
+    const next: Camera = {
+      cx: (ext.min_x + ext.max_x) * 0.5,
+      cy: (ext.min_y + ext.max_y) * 0.5,
+      ppu,
+    };
+    setCamera(next);
+    await refreshFromKernel(next);
+  }, [camera, canvasSize, pushCamHistory, refreshFromKernel]);
+
+  const zoomPrevious = useCallback(async () => {
+    const prev = prevCameraRef.current.pop();
+    if (prev) {
+      setCamera(prev);
+      await refreshFromKernel(prev);
+    }
+  }, [refreshFromKernel]);
+
+  const cancelTool = useCallback(() => {
+    setDraftPoints([]);
+    setBoxSelect(null);
+    setActiveGrip(null);
+    setCyclingMenu(null);
+    setPickedEntityA(null);
+    setStretchWindow(null);
+    setDimAssocId(null);
+    setTool("select");
+  }, []);
+
+  // Commit entity to Rust kernel
+  const commitGeom = useCallback(
+    async (geom: EntityGeom, layerOverride?: string) => {
+      try {
+        const ent = await invoke<CadEntity>("cad_add_entity", {
+          geom,
+          layer: layerOverride ?? null,
+        });
+        await refreshFromKernel();
+        return ent;
+      } catch (err) {
+        pushLog(`Error: ${String(err)}`);
+        return null;
+      }
+    },
+    [refreshFromKernel, pushLog],
+  );
+
+  // Pick single entity (returns top hit or opens Selection Cycling if multiple overlap)
+  const pickEntityAt = useCallback(
+    async (worldPt: Point2, screenPt?: Point2, allowCycling = false): Promise<number | null> => {
+      const tol = 10 / camera.ppu;
+      const cands = await invoke<number[]>("cad_pick_candidates", {
+        pt: worldPt,
+        tolerance: tol,
+      });
+      if (cands.length === 0) return null;
+      if (allowCycling && cands.length > 1 && screenPt) {
+        setCyclingMenu({ x: screenPt.x, y: screenPt.y, ids: cands.slice(0, 8) });
+        return null;
+      }
+      return cands[0];
+    },
+    [camera.ppu],
+  );
+
+  // Handle a world-space point click/input for Draw, Modify, Grips, and Dimensions
+  const handleWorldPoint = useCallback(
+    async (pt: Point2, screenPt?: Point2) => {
+      // 0. Active hot-grip drag commit
+      if (activeGrip) {
+        try {
+          await invoke("cad_move_grip", {
+            id: activeGrip.entityId,
+            gripIndex: activeGrip.grip.index,
+            newPos: pt,
+          });
+          pushLog(`GRIP: moved handle #${activeGrip.grip.index} on #${activeGrip.entityId}.`);
+          setActiveGrip(null);
+          await refreshFromKernel();
+        } catch (err) {
+          pushLog(`GRIP error: ${String(err)}`);
+        }
+        return;
+      }
+
+      // 1. Draw Primitives
+      if (tool === "point") {
+        await commitGeom({ type: "point", pos: pt });
+        pushLog(`POINT (${pt.x.toFixed(2)}, ${pt.y.toFixed(2)})`);
+        return;
+      }
       if (tool === "line") {
         if (draftPoints.length === 0) {
           setDraftPoints([pt]);
-          appendLog(`LINE: ${pt.x.toFixed(3)}, ${pt.y.toFixed(3)} → Specify next point or [Esc]:`);
         } else {
           const prev = draftPoints[draftPoints.length - 1];
-          if (Math.hypot(pt.x - prev.x, pt.y - prev.y) > 1e-6) {
-            await commitEntity({ type: "line", start: prev, end: pt });
-            setDraftPoints([pt]);
-          }
+          await commitGeom({ type: "line", start: prev, end: pt });
+          setDraftPoints([pt]);
         }
-      } else if (tool === "polyline") {
+        return;
+      }
+      if (tool === "polyline") {
         setDraftPoints((prev) => [...prev, pt]);
-        appendLog(
-          draftPoints.length === 0
-            ? `PLINE: First point (${pt.x.toFixed(2)}, ${pt.y.toFixed(2)}) — click next points, Enter/Right-Click to finish, C to close`
-            : `PLINE: Vertex #${draftPoints.length + 1} (${pt.x.toFixed(2)}, ${pt.y.toFixed(2)})`
-        );
-      } else if (tool === "circle") {
+        return;
+      }
+      if (tool === "circle") {
         if (draftPoints.length === 0) {
           setDraftPoints([pt]);
-          appendLog(`CIRCLE: Center (${pt.x.toFixed(2)}, ${pt.y.toFixed(2)}) — specify radius or click point:`);
         } else {
           const c = draftPoints[0];
           const r = Math.hypot(pt.x - c.x, pt.y - c.y);
           if (r > 1e-6) {
-            await commitEntity({ type: "circle", center: c, radius: r });
+            await commitGeom({ type: "circle", center: c, radius: r });
           }
           setDraftPoints([]);
-          setTool("select");
         }
-      } else if (tool === "arc") {
+        return;
+      }
+      if (tool === "rectangle") {
+        if (draftPoints.length === 0) {
+          setDraftPoints([pt]);
+        } else {
+          const a = draftPoints[0];
+          await commitGeom({
+            type: "polyline",
+            closed: true,
+            width: 0,
+            vertices: [
+              { x: a.x, y: a.y, bulge: 0 },
+              { x: pt.x, y: a.y, bulge: 0 },
+              { x: pt.x, y: pt.y, bulge: 0 },
+              { x: a.x, y: pt.y, bulge: 0 },
+            ],
+          });
+          setDraftPoints([]);
+        }
+        return;
+      }
+      if (tool === "arc") {
         if (draftPoints.length < 2) {
           setDraftPoints((prev) => [...prev, pt]);
-          appendLog(
-            draftPoints.length === 0
-              ? "ARC: Specify second point on arc:"
-              : "ARC: Specify end point of arc:"
-          );
         } else {
           const arc = arcFromThreePoints(draftPoints[0], draftPoints[1], pt);
           if (arc) {
-            await commitEntity({ type: "arc", ...arc });
+            await commitGeom({ type: "arc", ...arc });
           } else {
-            appendLog("ARC: Points are collinear.");
+            pushLog("ARC: points are collinear.");
           }
           setDraftPoints([]);
-          setTool("select");
         }
-      } else if (tool === "rectangle") {
+        return;
+      }
+
+      // 2. Milestone 2 Modify Commands
+      const selArr = Array.from(selectedIds);
+      if (tool === "move" || tool === "copy") {
+        if (selArr.length === 0) {
+          const id = await pickEntityAt(pt, screenPt, false);
+          if (id != null) {
+            setSelectedIds(new Set([id]));
+            pushLog(`${tool.toUpperCase()}: selected #${id}. Specify base point.`);
+          }
+          return;
+        }
         if (draftPoints.length === 0) {
           setDraftPoints([pt]);
-          appendLog("RECTANG: Specify opposite corner:");
         } else {
-          const p0 = draftPoints[0];
-          if (Math.abs(pt.x - p0.x) > 1e-6 && Math.abs(pt.y - p0.y) > 1e-6) {
-            await commitEntity({
-              type: "polyline",
-              closed: true,
-              width: 0,
-              vertices: [
-                { x: p0.x, y: p0.y, bulge: 0 },
-                { x: pt.x, y: p0.y, bulge: 0 },
-                { x: pt.x, y: pt.y, bulge: 0 },
-                { x: p0.x, y: pt.y, bulge: 0 },
-              ],
-            });
+          const dx = pt.x - draftPoints[0].x;
+          const dy = pt.y - draftPoints[0].y;
+          if (tool === "move") {
+            await invoke("cad_move", { ids: selArr, dx, dy });
+            pushLog(`MOVE: ${selArr.length} object(s) by (${dx.toFixed(2)}, ${dy.toFixed(2)}).`);
+            cancelTool();
+          } else {
+            await invoke("cad_copy", { ids: selArr, dx, dy });
+            pushLog(`COPY: copied ${selArr.length} object(s) by (${dx.toFixed(2)}, ${dy.toFixed(2)}).`);
+            // Stay in COPY mode for multiple copies like AutoCAD!
           }
+          await refreshFromKernel();
+        }
+        return;
+      }
+
+      if (tool === "rotate") {
+        if (selArr.length === 0) {
+          const id = await pickEntityAt(pt);
+          if (id != null) setSelectedIds(new Set([id]));
+          return;
+        }
+        if (draftPoints.length === 0) {
+          setDraftPoints([pt]);
+        } else {
+          const c = draftPoints[0];
+          const ang = Math.atan2(pt.y - c.y, pt.x - c.x);
+          await invoke("cad_rotate", { ids: selArr, center: c, angleRad: ang });
+          pushLog(`ROTATE: rotated ${selArr.length} object(s) by ${((ang * 180) / Math.PI).toFixed(1)}°.`);
+          cancelTool();
+          await refreshFromKernel();
+        }
+        return;
+      }
+
+      if (tool === "scale") {
+        if (selArr.length === 0) {
+          const id = await pickEntityAt(pt);
+          if (id != null) setSelectedIds(new Set([id]));
+          return;
+        }
+        if (draftPoints.length === 0) {
+          setDraftPoints([pt]);
+        } else {
+          const base = draftPoints[0];
+          const factor = Math.max(0.05, Math.hypot(pt.x - base.x, pt.y - base.y));
+          await invoke("cad_scale", { ids: selArr, base, factor });
+          pushLog(`SCALE: scaled ${selArr.length} object(s) by ${factor.toFixed(2)}x.`);
+          cancelTool();
+          await refreshFromKernel();
+        }
+        return;
+      }
+
+      if (tool === "mirror") {
+        if (selArr.length === 0) {
+          const id = await pickEntityAt(pt);
+          if (id != null) setSelectedIds(new Set([id]));
+          return;
+        }
+        if (draftPoints.length === 0) {
+          setDraftPoints([pt]);
+        } else {
+          await invoke("cad_mirror", {
+            ids: selArr,
+            axisA: draftPoints[0],
+            axisB: pt,
+            eraseSource: false,
+          });
+          pushLog(`MIRROR: mirrored ${selArr.length} object(s).`);
+          cancelTool();
+          await refreshFromKernel();
+        }
+        return;
+      }
+
+      if (tool === "offset") {
+        if (pickedEntityA == null) {
+          const id = await pickEntityAt(pt);
+          if (id != null) {
+            setPickedEntityA(id);
+            pushLog(`OFFSET (${offsetDist}): object #${id} picked. Click side to offset.`);
+          }
+        } else {
+          try {
+            await invoke("cad_offset", {
+              id: pickedEntityA,
+              distance: offsetDist,
+              sidePoint: pt,
+            });
+            pushLog(`OFFSET: created parallel copy at distance ${offsetDist}.`);
+            setPickedEntityA(null);
+            await refreshFromKernel();
+          } catch (err) {
+            pushLog(`OFFSET error: ${String(err)}`);
+            setPickedEntityA(null);
+          }
+        }
+        return;
+      }
+
+      if (tool === "trim") {
+        const id = await pickEntityAt(pt);
+        if (id != null) {
+          try {
+            await invoke("cad_trim", {
+              targetId: id,
+              pickPt: pt,
+              cuttingIds: selArr.filter((x) => x !== id),
+            });
+            pushLog(`TRIM: trimmed #${id}.`);
+            await refreshFromKernel();
+          } catch (err) {
+            pushLog(`TRIM: ${String(err)}`);
+          }
+        }
+        return;
+      }
+
+      if (tool === "extend") {
+        const id = await pickEntityAt(pt);
+        if (id != null) {
+          try {
+            await invoke("cad_extend", {
+              targetId: id,
+              pickPt: pt,
+              boundaryIds: selArr.filter((x) => x !== id),
+            });
+            pushLog(`EXTEND: extended #${id}.`);
+            await refreshFromKernel();
+          } catch (err) {
+            pushLog(`EXTEND: ${String(err)}`);
+          }
+        }
+        return;
+      }
+
+      if (tool === "fillet" || tool === "chamfer") {
+        const id = await pickEntityAt(pt);
+        if (id == null) return;
+        if (pickedEntityA == null) {
+          setPickedEntityA(id);
+          pushLog(`${tool.toUpperCase()}: first line #${id} selected. Pick second line.`);
+        } else {
+          try {
+            if (tool === "fillet") {
+              await invoke("cad_fillet", { id1: pickedEntityA, id2: id, radius: filletRadius });
+              pushLog(`FILLET (R=${filletRadius}): joined #${pickedEntityA} & #${id}.`);
+            } else {
+              await invoke("cad_chamfer", {
+                id1: pickedEntityA,
+                id2: id,
+                dist1: chamferDist,
+                dist2: chamferDist,
+              });
+              pushLog(`CHAMFER (D=${chamferDist}): beveled #${pickedEntityA} & #${id}.`);
+            }
+            setPickedEntityA(null);
+            await refreshFromKernel();
+          } catch (err) {
+            pushLog(`${tool.toUpperCase()} error: ${String(err)}`);
+            setPickedEntityA(null);
+          }
+        }
+        return;
+      }
+
+      if (tool === "break") {
+        if (pickedEntityA == null) {
+          const id = await pickEntityAt(pt);
+          if (id != null) {
+            setPickedEntityA(id);
+            setDraftPoints([pt]);
+            pushLog(`BREAK: picked #${id} at first break point. Pick second break point.`);
+          }
+        } else {
+          try {
+            await invoke("cad_break", { id: pickedEntityA, p1: draftPoints[0], p2: pt });
+            pushLog(`BREAK: split #${pickedEntityA}.`);
+            setPickedEntityA(null);
+            setDraftPoints([]);
+            await refreshFromKernel();
+          } catch (err) {
+            pushLog(`BREAK error: ${String(err)}`);
+            setPickedEntityA(null);
+            setDraftPoints([]);
+          }
+        }
+        return;
+      }
+
+      if (tool === "stretch") {
+        if (!stretchWindow) {
+          if (draftPoints.length === 0) {
+            setDraftPoints([pt]);
+          } else {
+            const a = draftPoints[0];
+            const w: BBox = {
+              min_x: Math.min(a.x, pt.x),
+              min_y: Math.min(a.y, pt.y),
+              max_x: Math.max(a.x, pt.x),
+              max_y: Math.max(a.y, pt.y),
+            };
+            setStretchWindow(w);
+            setDraftPoints([]);
+            pushLog("STRETCH: window defined. Pick base point.");
+          }
+        } else if (draftPoints.length === 0) {
+          setDraftPoints([pt]);
+        } else {
+          const dx = pt.x - draftPoints[0].x;
+          const dy = pt.y - draftPoints[0].y;
+          const targetIds = selArr.length > 0 ? selArr : entities.map((e) => e.id);
+          await invoke("cad_stretch", { ids: targetIds, window: stretchWindow, dx, dy });
+          pushLog(`STRETCH: stretched by (${dx.toFixed(2)}, ${dy.toFixed(2)}).`);
+          cancelTool();
+          await refreshFromKernel();
+        }
+        return;
+      }
+
+      if (tool === "align") {
+        if (selArr.length === 0) {
+          const id = await pickEntityAt(pt);
+          if (id != null) setSelectedIds(new Set([id]));
+          return;
+        }
+        const next = [...draftPoints, pt];
+        if (next.length < 4) {
+          setDraftPoints(next);
+        } else {
+          try {
+            await invoke("cad_align", {
+              ids: selArr,
+              src1: next[0],
+              dst1: next[1],
+              src2: next[2],
+              dst2: next[3],
+              scaleToFit: false,
+            });
+            pushLog(`ALIGN: aligned ${selArr.length} object(s).`);
+            cancelTool();
+            await refreshFromKernel();
+          } catch (err) {
+            pushLog(`ALIGN error: ${String(err)}`);
+            cancelTool();
+          }
+        }
+        return;
+      }
+
+      if (tool === "lengthen") {
+        const id = await pickEntityAt(pt);
+        if (id != null) {
+          try {
+            await invoke("cad_lengthen", { id, value: offsetDist, isTotal: false, pickPt: pt });
+            pushLog(`LENGTHEN: adjusted #${id} by +${offsetDist}.`);
+            await refreshFromKernel();
+          } catch (err) {
+            pushLog(`LENGTHEN error: ${String(err)}`);
+          }
+        }
+        return;
+      }
+
+      if (tool === "divide") {
+        const id = await pickEntityAt(pt);
+        if (id != null) {
+          const segs = Math.max(2, Math.round(offsetDist) || 4);
+          try {
+            await invoke("cad_divide", { id, segments: segs });
+            pushLog(`DIVIDE: placed ${segs - 1} nodes on #${id}.`);
+            cancelTool();
+            await refreshFromKernel();
+          } catch (err) {
+            pushLog(`DIVIDE error: ${String(err)}`);
+          }
+        }
+        return;
+      }
+
+      if (tool === "measure") {
+        const id = await pickEntityAt(pt);
+        if (id != null) {
+          try {
+            await invoke("cad_measure", { id, interval: Math.max(0.1, offsetDist) });
+            pushLog(`MEASURE: placed nodes every ${offsetDist} on #${id}.`);
+            cancelTool();
+            await refreshFromKernel();
+          } catch (err) {
+            pushLog(`MEASURE error: ${String(err)}`);
+          }
+        }
+        return;
+      }
+
+      if (tool === "match_props") {
+        const id = await pickEntityAt(pt);
+        if (id == null) return;
+        if (pickedEntityA == null) {
+          setPickedEntityA(id);
+          pushLog(`MATCHPROP: source #${id} selected. Pick destination object(s).`);
+        } else {
+          await invoke("cad_match_props", { sourceId: pickedEntityA, targetIds: [id] });
+          pushLog(`MATCHPROP: applied properties from #${pickedEntityA} to #${id}.`);
+          await refreshFromKernel();
+        }
+        return;
+      }
+
+      if (tool === "array_polar") {
+        if (selArr.length === 0) {
+          const id = await pickEntityAt(pt);
+          if (id != null) setSelectedIds(new Set([id]));
+          return;
+        }
+        const count = Math.max(2, Math.round(offsetDist) || 6);
+        await invoke("cad_array_polar", {
+          ids: selArr,
+          center: pt,
+          count,
+          totalAngleRad: Math.PI * 2,
+          rotateItems: true,
+        });
+        pushLog(`ARRAYPOLAR: created ${count} items around (${pt.x.toFixed(2)}, ${pt.y.toFixed(2)}).`);
+        cancelTool();
+        await refreshFromKernel();
+        return;
+      }
+
+      if (tool === "array_path") {
+        if (selArr.length === 0) return;
+        const pathId = await pickEntityAt(pt);
+        if (pathId != null) {
+          const count = Math.max(2, Math.round(offsetDist) || 5);
+          try {
+            await invoke("cad_array_path", { ids: selArr, pathId, count });
+            pushLog(`ARRAYPATH: distributed ${count} items along #${pathId}.`);
+            cancelTool();
+            await refreshFromKernel();
+          } catch (err) {
+            pushLog(`ARRAYPATH error: ${String(err)}`);
+          }
+        }
+        return;
+      }
+
+      // 3. Milestone 2 Dimension Commands
+      if (tool === "dim_linear" || tool === "dim_aligned") {
+        const kind: DimKind = tool === "dim_linear" ? "linear" : "aligned";
+        if (draftPoints.length === 0) {
+          // Check if snapped to a line for associative dimension!
+          if (activeSnap?.entity_id) {
+            setDimAssocId(activeSnap.entity_id);
+          }
+          setDraftPoints([pt]);
+        } else if (draftPoints.length === 1) {
+          setDraftPoints([draftPoints[0], pt]);
+        } else {
+          const [p1, p2] = draftPoints;
+          await commitGeom(
+            {
+              type: "dimension",
+              dim_kind: kind,
+              p1,
+              p2,
+              line_pt: pt,
+              assoc_entity_ids: dimAssocId ? [dimAssocId] : [],
+            },
+            "Dimensions",
+          );
+          setLastDimBase({ p1, p2, linePt: pt });
           setDraftPoints([]);
-          setTool("select");
+          setDimAssocId(null);
+          pushLog(`${kind.toUpperCase()} dimension placed.`);
+        }
+        return;
+      }
+
+      if (tool === "dim_continue" || tool === "dim_baseline") {
+        if (!lastDimBase) {
+          pushLog("Place a Linear/Aligned dimension first before Continue/Baseline.");
+          cancelTool();
+          return;
+        }
+        const p1 = tool === "dim_continue" ? lastDimBase.p2 : lastDimBase.p1;
+        const linePt =
+          tool === "dim_baseline"
+            ? { x: lastDimBase.linePt.x, y: lastDimBase.linePt.y + 0.8 }
+            : lastDimBase.linePt;
+        await commitGeom(
+          {
+            type: "dimension",
+            dim_kind: "linear",
+            p1,
+            p2: pt,
+            line_pt: linePt,
+          },
+          "Dimensions",
+        );
+        setLastDimBase({ p1, p2: pt, linePt });
+        pushLog(`${tool === "dim_continue" ? "DIMCONTINUE" : "DIMBASELINE"} placed.`);
+        return;
+      }
+
+      if (tool === "dim_angular") {
+        if (draftPoints.length < 3) {
+          setDraftPoints((prev) => [...prev, pt]);
+        } else {
+          const [vertex, p1, p2] = draftPoints;
+          await commitGeom(
+            {
+              type: "dimension",
+              dim_kind: "angular",
+              vertex,
+              p1,
+              p2,
+              line_pt: pt,
+            },
+            "Dimensions",
+          );
+          setDraftPoints([]);
+          pushLog("DIMANGULAR placed.");
+        }
+        return;
+      }
+
+      if (tool === "dim_radius" || tool === "dim_diameter" || tool === "dim_arclength") {
+        const id = await pickEntityAt(pt);
+        if (id == null) return;
+        const ent = entities.find((e) => e.id === id);
+        if (!ent || (ent.geom.type !== "circle" && ent.geom.type !== "arc")) {
+          pushLog("Pick a Circle or Arc for Radius/Diameter/Arc Length dimension.");
+          return;
+        }
+        const c = ent.geom.center;
+        const r = ent.geom.radius;
+        const ang = Math.atan2(pt.y - c.y, pt.x - c.x);
+        const rim = { x: c.x + r * Math.cos(ang), y: c.y + r * Math.sin(ang) };
+        const kind: DimKind =
+          tool === "dim_radius"
+            ? "radius"
+            : tool === "dim_diameter"
+              ? "diameter"
+              : "arc_length";
+        await commitGeom(
+          {
+            type: "dimension",
+            dim_kind: kind,
+            p1: c,
+            p2: rim,
+            line_pt: pt,
+            assoc_entity_ids: [ent.id],
+          },
+          "Dimensions",
+        );
+        pushLog(`${kind.toUpperCase()} dimension attached to #${ent.id}.`);
+        return;
+      }
+
+      if (tool === "dim_ordinate") {
+        if (draftPoints.length === 0) {
+          setDraftPoints([pt]);
+        } else {
+          await commitGeom(
+            {
+              type: "dimension",
+              dim_kind: "ordinate",
+              p1: draftPoints[0],
+              p2: pt,
+              line_pt: pt,
+            },
+            "Dimensions",
+          );
+          setDraftPoints([]);
+          pushLog("DIMORDINATE placed.");
         }
       }
     },
-    [appendLog, commitEntity, draftPoints, tool]
+    [
+      activeGrip,
+      activeSnap,
+      cancelTool,
+      chamferDist,
+      commitGeom,
+      dimAssocId,
+      draftPoints,
+      entities,
+      filletRadius,
+      lastDimBase,
+      offsetDist,
+      pickEntityAt,
+      pickedEntityA,
+      pushLog,
+      refreshFromKernel,
+      selectedIds,
+      stretchWindow,
+      tool,
+    ],
   );
 
-  const finishActiveCommand = useCallback(
-    async (closePoly = false) => {
+  // Finish Polyline on Enter/Right-Click
+  const finishPolyline = useCallback(
+    async (closed = false) => {
       if (tool === "polyline" && draftPoints.length >= 2) {
-        await commitEntity({
+        await commitGeom({
           type: "polyline",
-          closed: closePoly && draftPoints.length >= 3,
+          closed,
           width: 0,
           vertices: draftPoints.map((p) => ({ x: p.x, y: p.y, bulge: 0 })),
         });
       }
       setDraftPoints([]);
-      setTool("select");
-      setPolarRayAngle(null);
     },
-    [commitEntity, draftPoints, tool]
+    [tool, draftPoints, commitGeom],
   );
 
-  const startCommand = useCallback(
-    async (rawCmd: string) => {
-      const trimmed = rawCmd.trim();
+  // Execute AutoCAD command string
+  const executeCommand = useCallback(
+    async (raw: string) => {
+      const trimmed = raw.trim();
       if (!trimmed) {
-        // Enter / Space on empty line repeats last command (AutoCAD behavior!)
+        if (tool === "polyline" && draftPoints.length >= 2) {
+          await finishPolyline(false);
+          return;
+        }
         if (tool !== "select") {
-          await finishActiveCommand(false);
-        } else if (lastCommand) {
-          await startCommand(lastCommand);
+          cancelTool();
+          return;
+        }
+        if (lastCommandRef.current) {
+          await executeCommand(lastCommandRef.current);
         }
         return;
       }
 
-      setCmdHistory((prev) => [trimmed, ...prev.filter((c) => c !== trimmed)].slice(0, 60));
-      setCmdHistIdx(-1);
+      cliHistoryRef.current = [...cliHistoryRef.current.slice(-60), trimmed];
+      cliHistoryIdxRef.current = -1;
 
-      // Special sub-options while drawing Polyline / Circle
-      if (tool === "polyline" && (trimmed.toLowerCase() === "c" || trimmed.toLowerCase() === "close")) {
-        await finishActiveCommand(true);
-        return;
-      }
-      if (tool === "circle" && draftPoints.length === 1) {
-        const r = Number(trimmed);
-        if (Number.isFinite(r) && r > 0) {
-          await commitEntity({ type: "circle", center: draftPoints[0], radius: r });
-          setDraftPoints([]);
-          setTool("select");
-          appendLog(`CIRCLE: R = ${r} ${units}`);
+      const base = draftPoints.length > 0 ? draftPoints[draftPoints.length - 1] : null;
+      const curAngle = base
+        ? Math.atan2(cursorWorld.y - base.y, cursorWorld.x - base.x)
+        : 0;
+
+      // Numeric parameter entry for active Modify commands (Offset/Fillet/Chamfer/Scale/Rotate/Divide/Measure/Lengthen)
+      const numVal = Number(trimmed);
+      if (Number.isFinite(numVal)) {
+        if (tool === "offset") {
+          setOffsetDist(Math.abs(numVal));
+          pushLog(`OFFSET distance set to ${Math.abs(numVal)}. Pick object to offset.`);
+          return;
+        }
+        if (tool === "fillet") {
+          setFilletRadius(Math.max(0, numVal));
+          pushLog(`FILLET radius set to ${Math.max(0, numVal)}. Pick first line.`);
+          return;
+        }
+        if (tool === "chamfer") {
+          setChamferDist(Math.max(0, numVal));
+          pushLog(`CHAMFER distance set to ${Math.max(0, numVal)}. Pick first line.`);
+          return;
+        }
+        if (tool === "rotate" && draftPoints.length === 1 && selectedIds.size > 0) {
+          await invoke("cad_rotate", {
+            ids: Array.from(selectedIds),
+            center: draftPoints[0],
+            angleRad: (numVal * Math.PI) / 180,
+          });
+          pushLog(`ROTATE: rotated by ${numVal}°.`);
+          cancelTool();
+          await refreshFromKernel();
+          return;
+        }
+        if (tool === "scale" && draftPoints.length === 1 && selectedIds.size > 0) {
+          await invoke("cad_scale", {
+            ids: Array.from(selectedIds),
+            base: draftPoints[0],
+            factor: numVal,
+          });
+          pushLog(`SCALE: scaled by ${numVal}x.`);
+          cancelTool();
+          await refreshFromKernel();
+          return;
+        }
+        if (tool === "divide" || tool === "measure" || tool === "lengthen" || tool === "array_polar" || tool === "array_path") {
+          setOffsetDist(numVal);
+          pushLog(`${tool.toUpperCase()} value set to ${numVal}. Pick target object/point.`);
           return;
         }
       }
 
-      // Check coordinate input (absolute x,y | relative @dx,dy | polar @dist<angle | direct distance)
-      if (tool !== "select" && tool !== "pan" && tool !== "erase") {
-        const base = draftPoints.length > 0 ? draftPoints[draftPoints.length - 1] : null;
-        const dir = base
-          ? polarRayAngle ?? Math.atan2(cursorWorld.y - base.y, cursorWorld.x - base.x)
-          : 0;
-        const parsedPt = parseCadCoordinate(trimmed, base, dir);
-        if (parsedPt) {
-          await acceptPoint(parsedPt);
+      // Check coordinate input when drawing or dragging a grip
+      if (tool !== "select" || activeGrip) {
+        if (tool === "polyline" && trimmed.toUpperCase() === "C" && draftPoints.length >= 3) {
+          await finishPolyline(true);
+          pushLog("POLYLINE closed.");
+          return;
+        }
+        const parsed = parseCadCoordinate(trimmed, base, curAngle);
+        if (parsed) {
+          await handleWorldPoint(parsed);
           return;
         }
       }
 
-      const [head, ...rest] = trimmed.split(/\s+/);
-      const canonical = AUTOCAD_ALIASES[head.toLowerCase()] ?? head.toUpperCase();
+      const parts = trimmed.split(/\s+/);
+      const token = parts[0].toUpperCase();
+      const canonical = AUTOCAD_ALIASES[token] ?? token;
+      const arg1 = parts[1];
+      const selArr = Array.from(selectedIds);
 
       switch (canonical) {
         case "LINE":
-          setLastCommand("LINE");
-          setTool("line");
+          lastCommandRef.current = "LINE";
           setDraftPoints([]);
-          appendLog("LINE — Specify first point:");
+          setTool("line");
+          pushLog("LINE: Specify first point (or type x,y):");
           break;
         case "POLYLINE":
-          setLastCommand("POLYLINE");
-          setTool("polyline");
+          lastCommandRef.current = "POLYLINE";
           setDraftPoints([]);
-          appendLog("PLINE — Specify start point:");
+          setTool("polyline");
+          pushLog("PLINE: Specify start point (type C to close, Enter to finish):");
           break;
         case "CIRCLE":
-          setLastCommand("CIRCLE");
-          setTool("circle");
+          lastCommandRef.current = "CIRCLE";
           setDraftPoints([]);
-          appendLog("CIRCLE — Specify center point:");
+          setTool("circle");
+          pushLog("CIRCLE: Specify center point:");
           break;
         case "ARC":
-          setLastCommand("ARC");
-          setTool("arc");
+          lastCommandRef.current = "ARC";
           setDraftPoints([]);
-          appendLog("ARC — Specify start point of 3-point arc:");
+          setTool("arc");
+          pushLog("ARC: Specify start point (3-point arc):");
           break;
         case "RECTANGLE":
-          setLastCommand("RECTANGLE");
-          setTool("rectangle");
+          lastCommandRef.current = "RECTANGLE";
           setDraftPoints([]);
-          appendLog("RECTANG — Specify first corner:");
+          setTool("rectangle");
+          pushLog("RECTANGLE: Specify first corner:");
+          break;
+        case "POINT":
+          lastCommandRef.current = "POINT";
+          setDraftPoints([]);
+          setTool("point");
+          pushLog("POINT: Specify point:");
           break;
         case "ERASE":
-          if (selectedIds.size > 0) {
-            await deleteSelected();
+          if (selArr.length > 0) {
+            await invoke("cad_delete_entities", { ids: selArr });
+            setSelectedIds(new Set());
+            pushLog(`ERASE: deleted ${selArr.length} object(s).`);
+            await refreshFromKernel();
           } else {
             setTool("erase");
-            appendLog("ERASE — Click objects to erase:");
+            pushLog("ERASE: Click object to erase.");
           }
           break;
-        case "LAYER":
-          setSidePanel((p) => (p === "layers" ? null : "layers"));
+        // Milestone 2 Modify Commands
+        case "MOVE":
+          lastCommandRef.current = "MOVE";
+          setDraftPoints([]);
+          setTool("move");
+          pushLog(selArr.length ? "MOVE: Specify base point:" : "MOVE: Select object, then base point:");
           break;
-        case "ZOOM": {
-          const sub = (rest[0] || "e").toLowerCase();
-          if (sub === "e" || sub === "extents") await zoomToExtents();
-          else if (sub === "w" || sub === "window") {
-            setTool("zoom_window");
-            appendLog("ZOOM Window — Drag window area:");
-          } else if (sub === "p" || sub === "prev" || sub === "previous") {
-            const prev = prevCameraRef.current;
-            prevCameraRef.current = camera;
-            setCamera(prev);
-            appendLog("ZOOM Previous");
+        case "COPY":
+          lastCommandRef.current = "COPY";
+          setDraftPoints([]);
+          setTool("copy");
+          pushLog(selArr.length ? "COPY: Specify base point:" : "COPY: Select object, then base point:");
+          break;
+        case "ROTATE":
+          lastCommandRef.current = "ROTATE";
+          setDraftPoints([]);
+          setTool("rotate");
+          pushLog("ROTATE: Specify base point (then click or type degrees):");
+          break;
+        case "SCALE":
+          lastCommandRef.current = "SCALE";
+          setDraftPoints([]);
+          setTool("scale");
+          pushLog("SCALE: Specify base point (then click or type scale factor):");
+          break;
+        case "MIRROR":
+          lastCommandRef.current = "MIRROR";
+          setDraftPoints([]);
+          setTool("mirror");
+          pushLog("MIRROR: Specify first point of mirror line:");
+          break;
+        case "OFFSET":
+          lastCommandRef.current = "OFFSET";
+          if (arg1 && Number.isFinite(Number(arg1))) setOffsetDist(Math.abs(Number(arg1)));
+          setPickedEntityA(null);
+          setTool("offset");
+          pushLog(`OFFSET (dist=${offsetDist}): Pick object, then click side (or type distance).`);
+          break;
+        case "TRIM":
+          lastCommandRef.current = "TRIM";
+          setTool("trim");
+          pushLog("TRIM: Click segment to trim against intersecting edges.");
+          break;
+        case "EXTEND":
+          lastCommandRef.current = "EXTEND";
+          setTool("extend");
+          pushLog("EXTEND: Click near line endpoint to extend to boundary.");
+          break;
+        case "FILLET":
+          lastCommandRef.current = "FILLET";
+          if (arg1 && Number.isFinite(Number(arg1))) setFilletRadius(Math.max(0, Number(arg1)));
+          setPickedEntityA(null);
+          setTool("fillet");
+          pushLog(`FILLET (R=${filletRadius}): Pick first line (or type new radius).`);
+          break;
+        case "CHAMFER":
+          lastCommandRef.current = "CHAMFER";
+          if (arg1 && Number.isFinite(Number(arg1))) setChamferDist(Math.max(0, Number(arg1)));
+          setPickedEntityA(null);
+          setTool("chamfer");
+          pushLog(`CHAMFER (D=${chamferDist}): Pick first line (or type new distance).`);
+          break;
+        case "BREAK":
+          lastCommandRef.current = "BREAK";
+          setPickedEntityA(null);
+          setDraftPoints([]);
+          setTool("break");
+          pushLog("BREAK: Click first break point on line, then second point.");
+          break;
+        case "JOIN":
+          if (selArr.length < 2) {
+            pushLog("JOIN: Select at least 2 touching lines/polylines first.");
+          } else {
+            try {
+              const joined = await invoke<CadEntity>("cad_join", { ids: selArr });
+              setSelectedIds(new Set([joined.id]));
+              pushLog(`JOIN: combined ${selArr.length} objects into Polyline #${joined.id}.`);
+              await refreshFromKernel();
+            } catch (err) {
+              pushLog(`JOIN error: ${String(err)}`);
+            }
+          }
+          break;
+        case "EXPLODE":
+          if (selArr.length === 0) {
+            pushLog("EXPLODE: Select polyline/rectangle first.");
+          } else {
+            const res = await invoke<CadEntity[]>("cad_explode", { ids: selArr });
+            setSelectedIds(new Set(res.map((e) => e.id)));
+            pushLog(`EXPLODE: exploded into ${res.length} segment(s).`);
+            await refreshFromKernel();
+          }
+          break;
+        case "STRETCH":
+          lastCommandRef.current = "STRETCH";
+          setStretchWindow(null);
+          setDraftPoints([]);
+          setTool("stretch");
+          pushLog("STRETCH: Pick two corners of stretch window, then base & displacement.");
+          break;
+        case "ARRAY":
+        case "ARRAYRECT": {
+          if (selArr.length === 0) {
+            pushLog("ARRAY: Select object(s) first. Usage: AR [rows] [cols] [rowGap] [colGap]");
+            break;
+          }
+          const rows = Math.max(1, Number(parts[1]) || 2);
+          const cols = Math.max(1, Number(parts[2]) || 3);
+          const rowSpacing = Number(parts[3]) || 2.0;
+          const colSpacing = Number(parts[4]) || 2.0;
+          const created = await invoke<CadEntity[]>("cad_array_rect", {
+            ids: selArr,
+            rows,
+            cols,
+            rowSpacing,
+            colSpacing,
+          });
+          pushLog(`ARRAYRECT: created ${created.length} copies (${rows}x${cols}).`);
+          await refreshFromKernel();
+          break;
+        }
+        case "ARRAYPOLAR":
+          if (arg1 && Number.isFinite(Number(arg1))) setOffsetDist(Number(arg1));
+          setTool("array_polar");
+          pushLog("ARRAYPOLAR: Click center point of polar array (type count first if desired).");
+          break;
+        case "ARRAYPATH":
+          if (arg1 && Number.isFinite(Number(arg1))) setOffsetDist(Number(arg1));
+          setTool("array_path");
+          pushLog("ARRAYPATH: Click path curve to distribute selected objects.");
+          break;
+        case "ALIGN":
+          lastCommandRef.current = "ALIGN";
+          setDraftPoints([]);
+          setTool("align");
+          pushLog("ALIGN: Pick Src1, Dst1, Src2, Dst2.");
+          break;
+        case "LENGTHEN":
+          if (arg1 && Number.isFinite(Number(arg1))) setOffsetDist(Number(arg1));
+          setTool("lengthen");
+          pushLog(`LENGTHEN (delta=${offsetDist}): Click near line end to adjust.`);
+          break;
+        case "DIVIDE":
+          setOffsetDist(arg1 && Number.isFinite(Number(arg1)) ? Number(arg1) : 4);
+          setTool("divide");
+          pushLog("DIVIDE: Click entity to divide into equal segments (type count to change).");
+          break;
+        case "MEASURE":
+          if (arg1 && Number.isFinite(Number(arg1))) setOffsetDist(Number(arg1));
+          setTool("measure");
+          pushLog(`MEASURE (interval=${offsetDist}): Click entity to place nodes.`);
+          break;
+        case "MATCHPROP":
+          setPickedEntityA(null);
+          setTool("match_props");
+          pushLog("MATCHPROP: Pick source object, then target object(s).");
+          break;
+        case "PEDIT": {
+          if (selArr.length !== 1) {
+            pushLog("PEDIT: Select 1 line/polyline first. Usage: PE [close|open|reverse|convert|width <w>]");
+            break;
+          }
+          const sub = (parts[1] ?? "close").toLowerCase();
+          const op =
+            sub === "open"
+              ? { op: "open" }
+              : sub === "reverse"
+                ? { op: "reverse" }
+                : sub === "convert"
+                  ? { op: "convert_line" }
+                  : sub === "width"
+                    ? { op: "width", width: Number(parts[2]) || 0.1 }
+                    : { op: "close" };
+          try {
+            await invoke("cad_pedit", { id: selArr[0], op });
+            pushLog(`PEDIT: applied '${sub}' to #${selArr[0]}.`);
+            await refreshFromKernel();
+          } catch (err) {
+            pushLog(`PEDIT error: ${String(err)}`);
           }
           break;
         }
+        case "QSELECT": {
+          const layerArg = parts[1] && parts[1] !== "*" ? parts[1] : null;
+          const kindArg = parts[2] ? parts[2].toLowerCase() : null;
+          const matched = await invoke<number[]>("cad_quick_select", {
+            layer: layerArg,
+            geomKind: kindArg,
+          });
+          setSelectedIds(new Set(matched));
+          pushLog(`QSELECT: selected ${matched.length} object(s).`);
+          break;
+        }
+        // Milestone 2 Dimensions
+        case "DIMLINEAR":
+          lastCommandRef.current = "DIMLINEAR";
+          setDraftPoints([]);
+          setTool("dim_linear");
+          pushLog("DIMLINEAR: Pick 1st extension origin, 2nd origin, then dimension line location.");
+          break;
+        case "DIMALIGNED":
+          lastCommandRef.current = "DIMALIGNED";
+          setDraftPoints([]);
+          setTool("dim_aligned");
+          pushLog("DIMALIGNED: Pick 1st origin, 2nd origin, then dimension line location.");
+          break;
+        case "DIMANGULAR":
+          lastCommandRef.current = "DIMANGULAR";
+          setDraftPoints([]);
+          setTool("dim_angular");
+          pushLog("DIMANGULAR: Pick vertex, 1st ray point, 2nd ray point, then arc position.");
+          break;
+        case "DIMRADIUS":
+          setTool("dim_radius");
+          pushLog("DIMRADIUS: Pick a Circle or Arc.");
+          break;
+        case "DIMDIAMETER":
+          setTool("dim_diameter");
+          pushLog("DIMDIAMETER: Pick a Circle or Arc.");
+          break;
+        case "DIMARC":
+          setTool("dim_arclength");
+          pushLog("DIMARC: Pick an Arc.");
+          break;
+        case "DIMORDINATE":
+          setDraftPoints([]);
+          setTool("dim_ordinate");
+          pushLog("DIMORDINATE: Pick feature location, then leader endpoint.");
+          break;
+        case "DIMCONTINUE":
+          setTool("dim_continue");
+          pushLog("DIMCONTINUE: Pick next extension origin.");
+          break;
+        case "DIMBASELINE":
+          setTool("dim_baseline");
+          pushLog("DIMBASELINE: Pick next extension origin from baseline.");
+          break;
+        case "QDIM": {
+          let added = 0;
+          for (const id of selArr) {
+            const e = entities.find((x) => x.id === id);
+            if (e?.geom.type === "line") {
+              const m = {
+                x: (e.geom.start.x + e.geom.end.x) * 0.5,
+                y: (e.geom.start.y + e.geom.end.y) * 0.5 + 0.8,
+              };
+              await commitGeom(
+                {
+                  type: "dimension",
+                  dim_kind: "aligned",
+                  p1: e.geom.start,
+                  p2: e.geom.end,
+                  line_pt: m,
+                  assoc_entity_ids: [e.id],
+                },
+                "Dimensions",
+              );
+              added++;
+            }
+          }
+          pushLog(`QDIM: placed ${added} quick associative dimension(s).`);
+          break;
+        }
+        case "DIMSTYLE":
+          setSidePanel("dimstyle");
+          pushLog("DIMSTYLE: opened Dimension Style Manager.");
+          break;
+        // View & Document commands
+        case "PAN":
+          setTool("pan");
+          pushLog("PAN: Drag canvas to pan (Esc to exit).");
+          break;
+        case "ZOOM":
         case "ZOOM_EXTENTS":
-          await zoomToExtents();
+          await zoomExtents();
+          pushLog("ZOOM Extents.");
           break;
         case "ZOOM_WINDOW":
           setTool("zoom_window");
-          appendLog("ZOOM Window — Drag window area:");
+          pushLog("ZOOM Window: Drag rectangle to zoom.");
           break;
-        case "ZOOM_PREV": {
-          const prev = prevCameraRef.current;
-          prevCameraRef.current = camera;
-          setCamera(prev);
-          appendLog("ZOOM Previous");
-          break;
-        }
-        case "PAN":
-          setTool("pan");
-          appendLog("PAN — Drag canvas (Esc to exit)");
+        case "ZOOM_PREVIOUS":
+          await zoomPrevious();
+          pushLog("ZOOM Previous.");
           break;
         case "UNDO":
-          await handleUndo();
+          if (await invoke<boolean>("cad_undo")) {
+            pushLog("UNDO.");
+            await refreshFromKernel();
+          } else {
+            pushLog("Nothing to undo.");
+          }
+          break;
+        case "UNDO_MARK":
+          await invoke("cad_undo_mark");
+          pushLog("UNDO Mark placed.");
           break;
         case "REDO":
-          await handleRedo();
+          if (await invoke<boolean>("cad_redo")) {
+            pushLog("REDO.");
+            await refreshFromKernel();
+          } else {
+            pushLog("Nothing to redo.");
+          }
           break;
-        case "ORTHO":
-          setOrtho((v) => !v);
-          break;
-        case "POLAR":
-          setPolar((v) => !v);
-          break;
-        case "OSNAP":
-          setOsnapEnabled((v) => !v);
-          break;
-        case "GRID":
-          setShowGrid((v) => !v);
-          break;
-        case "SNAP":
-          setGridSnap((v) => !v);
-          break;
-        case "DYN":
-          setDynamicInput((v) => !v);
-          break;
-        case "LWT":
-          setShowLineweight((v) => !v);
+        case "LAYER":
+          setSidePanel((p) => (p === "layers" ? "none" : "layers"));
           break;
         case "UNITS": {
-          const u = (rest[0] || "").toLowerCase() as CadUnits;
+          const u = (arg1 ?? "m").toLowerCase() as CadUnits;
           if (["mm", "cm", "m", "inch", "ft"].includes(u)) {
-            setUnits(u);
-            if (isTauriRuntime()) await invoke("cad_set_units", { units: u });
-            appendLog(`UNITS set to ${u}`);
+            await invoke("cad_set_units", { units: u });
+            pushLog(`UNITS set to ${u}.`);
+            await refreshFromKernel();
           } else {
-            appendLog("Usage: UNITS mm | cm | m | inch | ft");
+            pushLog("Usage: UNITS mm | cm | m | inch | ft");
           }
           break;
         }
         case "CLEAR":
-          if (isTauriRuntime()) {
-            await invoke("cad_clear_all");
-            await refreshFromBackend();
-          } else {
-            setEntities([]);
-          }
+          await invoke("cad_clear_all");
           setSelectedIds(new Set());
-          appendLog("Cleared Model Space (UNDO to restore).");
-          break;
-        case "SELECT":
-          setTool("select");
-          setDraftPoints([]);
+          pushLog("Cleared all entities.");
+          await refreshFromKernel();
           break;
         default:
-          appendLog(`Unknown command "${trimmed}". Try: L, PL, C, A, REC, E, LA, Z, P, U, REDO, UNITS.`);
+          pushLog(`Unknown command: "${trimmed}" (try L, M, CO, RO, SC, MI, O, TR, EX, F, CHA, DIM)`);
       }
     },
     [
-      acceptPoint,
-      appendLog,
-      camera,
-      commitEntity,
-      cursorWorld.x,
-      cursorWorld.y,
-      deleteSelected,
+      activeGrip,
+      cancelTool,
+      chamferDist,
+      commitGeom,
+      cursorWorld,
       draftPoints,
-      finishActiveCommand,
-      handleRedo,
-      handleUndo,
-      lastCommand,
-      polarRayAngle,
-      refreshFromBackend,
-      selectedIds.size,
+      entities,
+      filletRadius,
+      finishPolyline,
+      handleWorldPoint,
+      offsetDist,
+      pushLog,
+      refreshFromKernel,
+      selectedIds,
       tool,
-      units,
-      zoomToExtents,
-    ]
+      zoomExtents,
+      zoomPrevious,
+    ],
   );
 
   // Global AutoCAD F-key & keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const inInput = target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.tagName === "SELECT";
+      const inInput =
+        document.activeElement instanceof HTMLInputElement ||
+        document.activeElement instanceof HTMLTextAreaElement ||
+        document.activeElement instanceof HTMLSelectElement;
 
       if (e.key === "F3") {
         e.preventDefault();
@@ -655,728 +1581,1073 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
       }
       if (e.key === "Escape") {
         e.preventDefault();
-        setDraftPoints([]);
-        setTool("select");
+        cancelTool();
         setSelectedIds(new Set());
-        setSelectBox(null);
-        setCtxMenu(null);
-        setPolarRayAngle(null);
         return;
       }
-      if (inInput) return;
-
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+      if (!inInput && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
         e.preventDefault();
-        if (e.shiftKey) void handleRedo();
-        else void handleUndo();
+        setSelectedIds(new Set(entities.map((ent) => ent.id)));
+        pushLog(`Selected all (${entities.length} objects).`);
         return;
       }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
+      if (!inInput && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
-        void handleRedo();
+        void executeCommand(e.shiftKey ? "REDO" : "UNDO");
         return;
       }
-      if (e.key === "Delete" || e.key === "Backspace") {
-        if (selectedIds.size > 0) {
-          e.preventDefault();
-          void deleteSelected();
-        }
-        return;
-      }
-      if (e.key === "Enter" || e.key === " ") {
+      if (!inInput && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
         e.preventDefault();
-        void startCommand("");
+        void executeCommand("REDO");
         return;
       }
-      // Typing any letter/number focuses the AutoCAD Command Line seamlessly!
-      if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        cmdInputRef.current?.focus();
+      if (!inInput && (e.key === "Delete" || e.key === "Backspace") && selectedIds.size > 0) {
+        e.preventDefault();
+        void executeCommand("ERASE");
+        return;
+      }
+      if (!inInput && (e.key === "Enter" || e.key === " ")) {
+        e.preventDefault();
+        void executeCommand("");
+        return;
+      }
+      if (!inInput && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        cliInputRef.current?.focus();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [deleteSelected, handleRedo, handleUndo, selectedIds.size, startCommand]);
+  }, [cancelTool, entities, executeCommand, pushLog, selectedIds]);
 
-  // High-FPS Canvas2D Render Loop
+  // Pointer handlers on Canvas2D
+  const handlePointerMove = useCallback(
+    async (e: React.PointerEvent<HTMLCanvasElement>) => {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const s = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+      setCursorScreen(s);
+
+      if (panDragRef.current.active) {
+        const dx = s.x - panDragRef.current.startScreen.x;
+        const dy = s.y - panDragRef.current.startScreen.y;
+        const next: Camera = {
+          ...panDragRef.current.startCam,
+          cx: panDragRef.current.startCam.cx - dx / panDragRef.current.startCam.ppu,
+          cy: panDragRef.current.startCam.cy + dy / panDragRef.current.startCam.ppu,
+        };
+        setCamera(next);
+        return;
+      }
+
+      const rawWorld = screenToWorld(s);
+      if (boxSelect) {
+        setBoxSelect({ ...boxSelect, end: rawWorld });
+        setCursorWorld(rawWorld);
+        return;
+      }
+
+      const base = activeGrip
+        ? activeGrip.grip.point
+        : draftPoints.length > 0
+          ? draftPoints[draftPoints.length - 1]
+          : null;
+      let effective = constrainPoint(rawWorld, base);
+
+      if (osnapEnabled && (tool !== "select" || activeGrip)) {
+        try {
+          const snapRadiusWorld = 14 / camera.ppu;
+          const snap = await invoke<SnapResult | null>("cad_snap_point", {
+            cursor: rawWorld,
+            radius: snapRadiusWorld,
+            fromPt: base,
+            mask: DEFAULT_SNAP_MASK,
+          });
+          setActiveSnap(snap);
+          if (snap) effective = snap.point;
+        } catch {
+          setActiveSnap(null);
+        }
+      } else {
+        setActiveSnap(null);
+      }
+      setCursorWorld(effective);
+    },
+    [activeGrip, boxSelect, camera.ppu, constrainPoint, draftPoints, osnapEnabled, screenToWorld, tool],
+  );
+
+  const handlePointerDown = useCallback(
+    async (e: React.PointerEvent<HTMLCanvasElement>) => {
+      setCtxMenu(null);
+      setCyclingMenu(null);
+      const rect = e.currentTarget.getBoundingClientRect();
+      const s = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+
+      // Middle mouse button or Pan tool -> Pan
+      if (e.button === 1 || (e.button === 0 && tool === "pan")) {
+        e.preventDefault();
+        panDragRef.current = { active: true, startScreen: s, startCam: camera };
+        return;
+      }
+
+      // Right-click -> Finish Polyline or open AutoCAD Context Menu
+      if (e.button === 2) {
+        e.preventDefault();
+        if (tool === "polyline" && draftPoints.length >= 2) {
+          await finishPolyline(false);
+        } else if (tool !== "select" || activeGrip) {
+          cancelTool();
+        } else {
+          setCtxMenu({ x: e.clientX, y: e.clientY });
+        }
+        return;
+      }
+
+      if (e.button !== 0) return;
+      const worldPt = activeSnap ? activeSnap.point : cursorWorld;
+
+      if (tool === "zoom_window") {
+        setBoxSelect({ start: worldPt, end: worldPt });
+        return;
+      }
+
+      if (tool === "erase") {
+        const hit = await pickEntityAt(worldPt);
+        if (hit != null) {
+          await invoke("cad_delete_entities", { ids: [hit] });
+          await refreshFromKernel();
+        }
+        return;
+      }
+
+      if (tool === "select") {
+        // If already dragging a hot grip, commit it!
+        if (activeGrip) {
+          await handleWorldPoint(worldPt, s);
+          return;
+        }
+        // Check if user clicked a grip handle on any currently selected entity
+        for (const id of selectedIds) {
+          const ent = entities.find((x) => x.id === id);
+          if (!ent) continue;
+          for (const g of getEntityGripsLocal(ent)) {
+            const gs = worldToScreen(g.point);
+            if (Math.hypot(gs.x - s.x, gs.y - s.y) <= 8) {
+              setActiveGrip({ entityId: ent.id, grip: g });
+              pushLog(`GRIP: dragging ${g.kind} handle on #${ent.id} (click or type coords).`);
+              return;
+            }
+          }
+        }
+        // Otherwise check direct pick (with Selection Cycling if overlapping!)
+        const hit = await pickEntityAt(worldPt, { x: e.clientX, y: e.clientY }, true);
+        if (hit != null) {
+          setSelectedIds((prev) => {
+            const next = new Set(e.shiftKey ? prev : []);
+            if (next.has(hit)) next.delete(hit);
+            else next.add(hit);
+            return next;
+          });
+        } else if (!cyclingMenu) {
+          setBoxSelect({ start: worldPt, end: worldPt });
+        }
+        return;
+      }
+
+      await handleWorldPoint(worldPt, s);
+    },
+    [
+      activeGrip,
+      activeSnap,
+      camera,
+      cancelTool,
+      cursorWorld,
+      cyclingMenu,
+      draftPoints.length,
+      entities,
+      finishPolyline,
+      handleWorldPoint,
+      pickEntityAt,
+      pushLog,
+      refreshFromKernel,
+      selectedIds,
+      tool,
+      worldToScreen,
+    ],
+  );
+
+  const handlePointerUp = useCallback(async () => {
+    if (panDragRef.current.active) {
+      panDragRef.current.active = false;
+      await refreshFromKernel();
+      return;
+    }
+    if (boxSelect) {
+      const { start, end } = boxSelect;
+      setBoxSelect(null);
+      const minX = Math.min(start.x, end.x);
+      const maxX = Math.max(start.x, end.x);
+      const minY = Math.min(start.y, end.y);
+      const maxY = Math.max(start.y, end.y);
+      if (tool === "zoom_window" && maxX - minX > 1e-4 && maxY - minY > 1e-4) {
+        pushCamHistory(camera);
+        const ppu = Math.max(
+          0.01,
+          Math.min(canvasSize.w / (maxX - minX), canvasSize.h / (maxY - minY), 5000),
+        );
+        const next: Camera = { cx: (minX + maxX) * 0.5, cy: (minY + maxY) * 0.5, ppu };
+        setCamera(next);
+        setTool("select");
+        await refreshFromKernel(next);
+        return;
+      }
+      // Window (left-to-right, blue) vs Crossing (right-to-left, green)
+      const isCrossing = end.x < start.x;
+      const picked = new Set<number>();
+      for (const ent of entities) {
+        const b = entityBBox(ent);
+        const inside =
+          b.min_x >= minX && b.max_x <= maxX && b.min_y >= minY && b.max_y <= maxY;
+        const intersects =
+          b.min_x <= maxX && b.max_x >= minX && b.min_y <= maxY && b.max_y >= minY;
+        if (isCrossing ? intersects : inside) {
+          picked.add(ent.id);
+        }
+      }
+      setSelectedIds(picked);
+    }
+  }, [boxSelect, camera, canvasSize, entities, pushCamHistory, refreshFromKernel, tool]);
+
+  const handleWheel = useCallback(
+    (e: React.WheelEvent<HTMLCanvasElement>) => {
+      e.preventDefault();
+      const rect = e.currentTarget.getBoundingClientRect();
+      const s = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+      const worldBefore = screenToWorld(s);
+      const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
+      const newPpu = Math.max(0.05, Math.min(10000, camera.ppu * factor));
+      const next: Camera = {
+        cx: worldBefore.x - (s.x - canvasSize.w * 0.5) / newPpu,
+        cy: worldBefore.y + (s.y - canvasSize.h * 0.5) / newPpu,
+        ppu: newPpu,
+      };
+      setCamera(next);
+    },
+    [camera.ppu, canvasSize, screenToWorld],
+  );
+
+  // Main 60 FPS Canvas2D Renderer
   useEffect(() => {
     const canvas = canvasRef.current;
-    const wrap = wrapRef.current;
-    if (!canvas || !wrap) return;
-
+    if (!canvas) return;
     const dpr = window.devicePixelRatio || 1;
-    const w = wrap.clientWidth;
-    const h = wrap.clientHeight;
-    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
-      canvas.width = Math.round(w * dpr);
-      canvas.height = Math.round(h * dpr);
-    }
+    canvas.width = Math.floor(canvasSize.w * dpr);
+    canvas.height = Math.floor(canvasSize.h * dpr);
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
     ctx.save();
     ctx.scale(dpr, dpr);
 
-    // 1. Classic AutoCAD dark Model Space background
-    ctx.fillStyle = "#11141B";
-    ctx.fillRect(0, 0, w, h);
+    // 1. AutoCAD dark model-space background
+    ctx.fillStyle = "#141821";
+    ctx.fillRect(0, 0, canvasSize.w, canvasSize.h);
 
-    // 2. Adaptive Infinite Grid (F7)
+    // 2. Adaptive World Grid + Origin Axes
     if (showGrid) {
-      let step = 1;
-      while (step * camera.scale < 18) step *= 5;
-      while (step * camera.scale > 95) step /= 5;
-      const majorStep = step * 5;
-      const minX = camera.cx - (w * 0.5) / camera.scale;
-      const maxX = camera.cx + (w * 0.5) / camera.scale;
-      const minY = camera.cy - (h * 0.5) / camera.scale;
-      const maxY = camera.cy + (h * 0.5) / camera.scale;
-
-      const startX = Math.floor(minX / step) * step;
-      const startY = Math.floor(minY / step) * step;
+      const targetPx = 48;
+      const rawStep = targetPx / camera.ppu;
+      const pow10 = Math.pow(10, Math.floor(Math.log10(Math.max(1e-6, rawStep))));
+      const step =
+        rawStep / pow10 < 2 ? pow10 : rawStep / pow10 < 5 ? pow10 * 2 : pow10 * 5;
+      const tl = screenToWorld({ x: 0, y: 0 });
+      const br = screenToWorld({ x: canvasSize.w, y: canvasSize.h });
+      const startX = Math.floor(tl.x / step) * step;
+      const endX = Math.ceil(br.x / step) * step;
+      const startY = Math.floor(br.y / step) * step;
+      const endY = Math.ceil(tl.y / step) * step;
 
       ctx.lineWidth = 1;
-      for (let x = startX; x <= maxX; x += step) {
-        const sx = Math.round(w * 0.5 + (x - camera.cx) * camera.scale) + 0.5;
-        const isMajor = Math.abs(Math.round(x / majorStep) * majorStep - x) < step * 0.01;
+      for (let x = startX; x <= endX; x += step) {
+        const sx = Math.round(worldToScreen({ x, y: 0 }).x) + 0.5;
+        const isMajor = Math.abs(Math.round(x / step) % 5) === 0;
         ctx.strokeStyle = isMajor ? "rgba(148,163,184,0.14)" : "rgba(148,163,184,0.06)";
         ctx.beginPath();
         ctx.moveTo(sx, 0);
-        ctx.lineTo(sx, h);
+        ctx.lineTo(sx, canvasSize.h);
         ctx.stroke();
       }
-      for (let y = startY; y <= maxY; y += step) {
-        const sy = Math.round(h * 0.5 - (y - camera.cy) * camera.scale) + 0.5;
-        const isMajor = Math.abs(Math.round(y / majorStep) * majorStep - y) < step * 0.01;
+      for (let y = startY; y <= endY; y += step) {
+        const sy = Math.round(worldToScreen({ x: 0, y }).y) + 0.5;
+        const isMajor = Math.abs(Math.round(y / step) % 5) === 0;
         ctx.strokeStyle = isMajor ? "rgba(148,163,184,0.14)" : "rgba(148,163,184,0.06)";
         ctx.beginPath();
         ctx.moveTo(0, sy);
-        ctx.lineTo(w, sy);
+        ctx.lineTo(canvasSize.w, sy);
         ctx.stroke();
       }
     }
 
-    // 3. UCS Origin Axes (Red X, Green Y)
-    const origin = worldToScreen({ x: 0, y: 0 }, w, h);
-    ctx.lineWidth = 1.25;
-    ctx.strokeStyle = "rgba(239, 68, 68, 0.55)";
+    // UCS Origin Axes (Red X, Green Y)
+    const orig = worldToScreen({ x: 0, y: 0 });
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = "rgba(239, 68, 68, 0.45)";
     ctx.beginPath();
-    ctx.moveTo(0, origin.y);
-    ctx.lineTo(w, origin.y);
+    ctx.moveTo(0, orig.y);
+    ctx.lineTo(canvasSize.w, orig.y);
     ctx.stroke();
-    ctx.strokeStyle = "rgba(34, 197, 94, 0.55)";
+    ctx.strokeStyle = "rgba(34, 197, 94, 0.45)";
     ctx.beginPath();
-    ctx.moveTo(origin.x, 0);
-    ctx.lineTo(origin.x, h);
+    ctx.moveTo(orig.x, 0);
+    ctx.lineTo(orig.x, canvasSize.h);
     ctx.stroke();
 
-    // 4. Render Visible Entities
+    // 3. Render Entities
+    const layers = summary?.layers ?? [];
+    const dimStyle = summary?.dim_style ?? DEFAULT_DIM_STYLE;
+    const units = summary?.units ?? "m";
+
     for (const ent of entities) {
-      const layer = layerMap.get(ent.layer);
-      if (layer && (!layer.on || layer.frozen)) continue;
       const isSel = selectedIds.has(ent.id);
-      const col =
-        ent.color.kind === "rgb"
-          ? rgbStr([ent.color.r, ent.color.g, ent.color.b])
-          : layer
-          ? rgbStr(layer.color)
-          : "#E6ECF5";
-      const lt = ent.linetype ?? layer?.linetype ?? "continuous";
-      const lwMm = ent.lineweight_mm ?? layer?.lineweight_mm ?? 0.25;
-
-      ctx.strokeStyle = isSel ? "#38BDF8" : col;
-      ctx.lineWidth = isSel ? 2.4 : showLineweight ? Math.max(1, lwMm * 5.5) : 1.35;
+      const color = isSel ? "#38bdf8" : entityColorCss(ent, layers);
+      const lt = entityLinetype(ent, layers);
+      const lwMm = entityLineweightMm(ent, layers);
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = showLineweight ? Math.max(1, lwMm * 5.2) : 1.3;
       ctx.setLineDash(isSel ? [6, 3] : linetypeDash(lt, ent.ltscale));
 
       const g = ent.geom;
-      ctx.beginPath();
       if (g.type === "line") {
-        const a = worldToScreen(g.start, w, h);
-        const b = worldToScreen(g.end, w, h);
+        const a = worldToScreen(g.start);
+        const b = worldToScreen(g.end);
+        ctx.beginPath();
         ctx.moveTo(a.x, a.y);
         ctx.lineTo(b.x, b.y);
-      } else if (g.type === "polyline" && g.vertices.length > 0) {
-        const p0 = worldToScreen(g.vertices[0], w, h);
+        ctx.stroke();
+      } else if (g.type === "polyline" && g.vertices.length >= 2) {
+        if (g.width && g.width > 0) {
+          ctx.lineWidth = Math.max(ctx.lineWidth, g.width * camera.ppu);
+        }
+        ctx.beginPath();
+        const p0 = worldToScreen(g.vertices[0]);
         ctx.moveTo(p0.x, p0.y);
         for (let i = 1; i < g.vertices.length; i++) {
-          const pi = worldToScreen(g.vertices[i], w, h);
-          ctx.lineTo(pi.x, pi.y);
+          const p = worldToScreen(g.vertices[i]);
+          ctx.lineTo(p.x, p.y);
         }
         if (g.closed) ctx.closePath();
+        ctx.stroke();
       } else if (g.type === "circle") {
-        const c = worldToScreen(g.center, w, h);
-        ctx.arc(c.x, c.y, g.radius * camera.scale, 0, Math.PI * 2);
+        const c = worldToScreen(g.center);
+        ctx.beginPath();
+        ctx.arc(c.x, c.y, Math.max(0.5, g.radius * camera.ppu), 0, Math.PI * 2);
+        ctx.stroke();
       } else if (g.type === "arc") {
-        const c = worldToScreen(g.center, w, h);
-        // Y-up to Canvas Y-down flips angles
-        ctx.arc(c.x, c.y, g.radius * camera.scale, -g.start_angle, -g.end_angle, true);
+        const c = worldToScreen(g.center);
+        ctx.beginPath();
+        ctx.arc(c.x, c.y, Math.max(0.5, g.radius * camera.ppu), -g.start_angle, -g.end_angle, true);
+        ctx.stroke();
       } else if (g.type === "point") {
-        const p = worldToScreen(g.pos, w, h);
-        ctx.moveTo(p.x - 4, p.y);
-        ctx.lineTo(p.x + 4, p.y);
-        ctx.moveTo(p.x, p.y - 4);
-        ctx.lineTo(p.x, p.y + 4);
+        const p = worldToScreen(g.pos);
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.moveTo(p.x - 4, p.y - 4);
+        ctx.lineTo(p.x + 4, p.y + 4);
+        ctx.moveTo(p.x + 4, p.y - 4);
+        ctx.lineTo(p.x - 4, p.y + 4);
+        ctx.stroke();
+      } else if (g.type === "text") {
+        const p = worldToScreen(g.pos);
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(-(g.rotation ?? 0));
+        ctx.font = `600 ${Math.max(10, Math.min(48, g.height * camera.ppu))}px "Exo 2", "Vazirmatn", sans-serif`;
+        ctx.fillText(g.text, 0, 0);
+        ctx.restore();
+      } else if (g.type === "dimension") {
+        ctx.setLineDash([]);
+        ctx.lineWidth = isSel ? 1.8 : 1.1;
+        const label = formatDimMeasurement(g, dimStyle, units);
+        const arrowPx = Math.max(6, Math.min(16, dimStyle.arrow_size * camera.ppu));
+        const fontPx = Math.max(10, Math.min(18, dimStyle.text_height * camera.ppu));
+        ctx.font = `600 ${fontPx}px "Exo 2", "Vazirmatn", sans-serif`;
+
+        const s1 = worldToScreen(g.p1);
+        const s2 = worldToScreen(g.p2);
+        const sl = worldToScreen(g.line_pt);
+
+        if (g.dim_kind === "linear") {
+          const midX = (g.p1.x + g.p2.x) * 0.5;
+          const midY = (g.p1.y + g.p2.y) * 0.5;
+          const isVert = Math.abs(g.line_pt.x - midX) > Math.abs(g.line_pt.y - midY);
+          const d1 = isVert ? { x: sl.x, y: s1.y } : { x: s1.x, y: sl.y };
+          const d2 = isVert ? { x: sl.x, y: s2.y } : { x: s2.x, y: sl.y };
+          // Extension lines
+          ctx.beginPath();
+          ctx.moveTo(s1.x, s1.y);
+          ctx.lineTo(d1.x, d1.y);
+          ctx.moveTo(s2.x, s2.y);
+          ctx.lineTo(d2.x, d2.y);
+          // Dimension line
+          ctx.moveTo(d1.x, d1.y);
+          ctx.lineTo(d2.x, d2.y);
+          ctx.stroke();
+          drawArrowhead(ctx, d1.x, d1.y, d2.x - d1.x, d2.y - d1.y, arrowPx);
+          drawArrowhead(ctx, d2.x, d2.y, d1.x - d2.x, d1.y - d2.y, arrowPx);
+          ctx.textAlign = "center";
+          ctx.fillText(label, (d1.x + d2.x) * 0.5, (d1.y + d2.y) * 0.5 - 6);
+          ctx.textAlign = "start";
+        } else if (g.dim_kind === "aligned" || g.dim_kind === "arc_length") {
+          const dx = s2.x - s1.x;
+          const dy = s2.y - s1.y;
+          const len = Math.hypot(dx, dy) || 1;
+          const nx = -dy / len;
+          const ny = dx / len;
+          const off = (sl.x - s1.x) * nx + (sl.y - s1.y) * ny;
+          const d1 = { x: s1.x + nx * off, y: s1.y + ny * off };
+          const d2 = { x: s2.x + nx * off, y: s2.y + ny * off };
+          ctx.beginPath();
+          ctx.moveTo(s1.x, s1.y);
+          ctx.lineTo(d1.x, d1.y);
+          ctx.moveTo(s2.x, s2.y);
+          ctx.lineTo(d2.x, d2.y);
+          ctx.moveTo(d1.x, d1.y);
+          ctx.lineTo(d2.x, d2.y);
+          ctx.stroke();
+          drawArrowhead(ctx, d1.x, d1.y, d2.x - d1.x, d2.y - d1.y, arrowPx);
+          drawArrowhead(ctx, d2.x, d2.y, d1.x - d2.x, d1.y - d2.y, arrowPx);
+          ctx.textAlign = "center";
+          ctx.fillText(label, (d1.x + d2.x) * 0.5, (d1.y + d2.y) * 0.5 - 6);
+          ctx.textAlign = "start";
+        } else if (g.dim_kind === "radius" || g.dim_kind === "diameter") {
+          const opp =
+            g.dim_kind === "diameter"
+              ? { x: 2 * s1.x - s2.x, y: 2 * s1.y - s2.y }
+              : s1;
+          ctx.beginPath();
+          ctx.moveTo(opp.x, opp.y);
+          ctx.lineTo(s2.x, s2.y);
+          ctx.lineTo(sl.x, sl.y);
+          ctx.stroke();
+          drawArrowhead(ctx, s2.x, s2.y, opp.x - s2.x, opp.y - s2.y, arrowPx);
+          if (g.dim_kind === "diameter") {
+            drawArrowhead(ctx, opp.x, opp.y, s2.x - opp.x, s2.y - opp.y, arrowPx);
+          }
+          ctx.fillText(label, sl.x + 4, sl.y - 4);
+        } else if (g.dim_kind === "angular") {
+          const sv = worldToScreen(g.vertex ?? { x: 0, y: 0 });
+          const r = Math.max(16, Math.hypot(sl.x - sv.x, sl.y - sv.y));
+          const a1 = Math.atan2(s1.y - sv.y, s1.x - sv.x);
+          const a2 = Math.atan2(s2.y - sv.y, s2.x - sv.x);
+          ctx.beginPath();
+          ctx.moveTo(sv.x, sv.y);
+          ctx.lineTo(s1.x, s1.y);
+          ctx.moveTo(sv.x, sv.y);
+          ctx.lineTo(s2.x, s2.y);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(sv.x, sv.y, r, a1, a2, false);
+          ctx.stroke();
+          ctx.fillText(label, sl.x + 6, sl.y - 6);
+        } else if (g.dim_kind === "ordinate") {
+          ctx.beginPath();
+          ctx.moveTo(s1.x, s1.y);
+          ctx.lineTo(sl.x, sl.y);
+          ctx.stroke();
+          ctx.fillText(label, sl.x + 5, sl.y - 4);
+        }
       }
-      ctx.stroke();
     }
     ctx.setLineDash([]);
 
-    // 5. Polar Tracking Ray (F10)
-    if (polarRayAngle !== null && draftPoints.length > 0) {
-      const base = worldToScreen(draftPoints[draftPoints.length - 1], w, h);
-      const len = Math.max(w, h) * 1.5;
-      ctx.strokeStyle = "rgba(34, 197, 94, 0.55)";
-      ctx.lineWidth = 1;
-      ctx.setLineDash([5, 5]);
+    // 4. Render Interactive Grips on Selected Entities
+    if (tool === "select" && selectedIds.size > 0 && selectedIds.size <= 25) {
+      for (const id of selectedIds) {
+        const ent = entities.find((x) => x.id === id);
+        if (!ent) continue;
+        for (const g of getEntityGripsLocal(ent)) {
+          const gs = worldToScreen(g.point);
+          const isHot = activeGrip?.entityId === ent.id && activeGrip.grip.index === g.index;
+          ctx.fillStyle = isHot ? "#ef4444" : "#3b82f6";
+          ctx.strokeStyle = "#ffffff";
+          ctx.lineWidth = 1;
+          ctx.fillRect(gs.x - 4, gs.y - 4, 8, 8);
+          ctx.strokeRect(gs.x - 4, gs.y - 4, 8, 8);
+        }
+      }
+    }
+
+    // 5. Rubber-band preview for Active Grip / Draw / Modify / Dimensions
+    const curS = worldToScreen(cursorWorld);
+    if (activeGrip) {
+      const fromS = worldToScreen(activeGrip.grip.point);
+      ctx.strokeStyle = "#ef4444";
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([5, 4]);
       ctx.beginPath();
-      ctx.moveTo(base.x - Math.cos(polarRayAngle) * len, base.y + Math.sin(polarRayAngle) * len);
-      ctx.lineTo(base.x + Math.cos(polarRayAngle) * len, base.y - Math.sin(polarRayAngle) * len);
+      ctx.moveTo(fromS.x, fromS.y);
+      ctx.lineTo(curS.x, curS.y);
       ctx.stroke();
       ctx.setLineDash([]);
     }
 
-    // 6. Live Rubber-band Preview for Active Tool
-    const effCursor = activeSnap ? activeSnap.point : cursorWorld;
     if (draftPoints.length > 0) {
-      ctx.strokeStyle = "#00E5E5";
-      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 1.5;
       ctx.setLineDash([6, 4]);
-      ctx.beginPath();
-      if (tool === "line") {
-        const a = worldToScreen(draftPoints[0], w, h);
-        const b = worldToScreen(effCursor, w, h);
-        ctx.moveTo(a.x, a.y);
-        ctx.lineTo(b.x, b.y);
+      if (
+        tool === "line" ||
+        tool === "move" ||
+        tool === "copy" ||
+        tool === "rotate" ||
+        tool === "scale" ||
+        tool === "mirror" ||
+        tool === "break" ||
+        tool === "dim_ordinate"
+      ) {
+        const p0 = worldToScreen(draftPoints[draftPoints.length - 1]);
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+        ctx.lineTo(curS.x, curS.y);
+        ctx.stroke();
       } else if (tool === "polyline") {
-        const p0 = worldToScreen(draftPoints[0], w, h);
+        ctx.beginPath();
+        const p0 = worldToScreen(draftPoints[0]);
         ctx.moveTo(p0.x, p0.y);
         for (let i = 1; i < draftPoints.length; i++) {
-          const pi = worldToScreen(draftPoints[i], w, h);
+          const pi = worldToScreen(draftPoints[i]);
           ctx.lineTo(pi.x, pi.y);
         }
-        const curS = worldToScreen(effCursor, w, h);
         ctx.lineTo(curS.x, curS.y);
+        ctx.stroke();
       } else if (tool === "circle") {
-        const c = worldToScreen(draftPoints[0], w, h);
-        const r = Math.hypot(effCursor.x - draftPoints[0].x, effCursor.y - draftPoints[0].y);
-        ctx.arc(c.x, c.y, r * camera.scale, 0, Math.PI * 2);
+        const c = worldToScreen(draftPoints[0]);
+        const rPx = Math.hypot(curS.x - c.x, curS.y - c.y);
+        ctx.beginPath();
+        ctx.arc(c.x, c.y, rPx, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (tool === "rectangle" || (tool === "stretch" && !stretchWindow)) {
+        const a = worldToScreen(draftPoints[0]);
+        ctx.strokeRect(
+          Math.min(a.x, curS.x),
+          Math.min(a.y, curS.y),
+          Math.abs(curS.x - a.x),
+          Math.abs(curS.y - a.y),
+        );
       } else if (tool === "arc") {
+        const p0 = worldToScreen(draftPoints[0]);
         if (draftPoints.length === 1) {
-          const a = worldToScreen(draftPoints[0], w, h);
-          const b = worldToScreen(effCursor, w, h);
-          ctx.moveTo(a.x, a.y);
-          ctx.lineTo(b.x, b.y);
+          ctx.beginPath();
+          ctx.moveTo(p0.x, p0.y);
+          ctx.lineTo(curS.x, curS.y);
+          ctx.stroke();
         } else {
-          const arc = arcFromThreePoints(draftPoints[0], draftPoints[1], effCursor);
+          const arc = arcFromThreePoints(draftPoints[0], draftPoints[1], cursorWorld);
           if (arc) {
-            const c = worldToScreen(arc.center, w, h);
-            ctx.arc(c.x, c.y, arc.radius * camera.scale, -arc.start_angle, -arc.end_angle, true);
+            const c = worldToScreen(arc.center);
+            ctx.beginPath();
+            ctx.arc(c.x, c.y, arc.radius * camera.ppu, -arc.start_angle, -arc.end_angle, true);
+            ctx.stroke();
           }
         }
-      } else if (tool === "rectangle") {
-        const p0 = worldToScreen(draftPoints[0], w, h);
-        const p1 = worldToScreen(effCursor, w, h);
-        ctx.rect(p0.x, p0.y, p1.x - p0.x, p1.y - p0.y);
+      } else if ((tool === "dim_linear" || tool === "dim_aligned") && draftPoints.length >= 1) {
+        const s1 = worldToScreen(draftPoints[0]);
+        const s2 = draftPoints.length >= 2 ? worldToScreen(draftPoints[1]) : curS;
+        ctx.beginPath();
+        ctx.moveTo(s1.x, s1.y);
+        ctx.lineTo(s2.x, s2.y);
+        ctx.stroke();
       }
-      ctx.stroke();
       ctx.setLineDash([]);
     }
 
-    // 7. Window (Blue Solid) vs Crossing (Green Dashed) Selection Box
-    if (selectBox) {
-      const a = worldToScreen(selectBox.start, w, h);
-      const b = worldToScreen(selectBox.end, w, h);
-      const isCrossing = selectBox.end.x < selectBox.start.x;
-      ctx.fillStyle = isCrossing ? "rgba(34,197,94,0.12)" : "rgba(56,189,248,0.14)";
-      ctx.strokeStyle = isCrossing ? "#22C55E" : "#38BDF8";
-      ctx.lineWidth = 1.25;
-      ctx.setLineDash(isCrossing ? [6, 4] : []);
-      ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
-      ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
+    // 6. Window (Blue) / Crossing (Green) Selection Box
+    if (boxSelect) {
+      const a = worldToScreen(boxSelect.start);
+      const b = worldToScreen(boxSelect.end);
+      const isCrossing = boxSelect.end.x < boxSelect.start.x;
+      ctx.fillStyle = isCrossing ? "rgba(34, 197, 94, 0.14)" : "rgba(56, 189, 248, 0.14)";
+      ctx.strokeStyle = isCrossing ? "#22c55e" : "#38bdf8";
+      ctx.lineWidth = 1.2;
+      if (isCrossing) ctx.setLineDash([5, 4]);
+      const rx = Math.min(a.x, b.x);
+      const ry = Math.min(a.y, b.y);
+      const rw = Math.abs(b.x - a.x);
+      const rh = Math.abs(b.y - a.y);
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.strokeRect(rx, ry, rw, rh);
       ctx.setLineDash([]);
     }
 
-    // 8. AutoCAD Geometric OSNAP Marker + Tooltip
-    if (osnapEnabled && activeSnap) {
-      const sp = worldToScreen(activeSnap.point, w, h);
-      ctx.strokeStyle = "#22C55E";
+    // 7. AutoCAD Geometric OSNAP Marker + Tooltip
+    if (activeSnap) {
+      const sp = worldToScreen(activeSnap.point);
+      ctx.strokeStyle = "#22c55e";
       ctx.lineWidth = 2;
-      const r = 6;
-      ctx.beginPath();
-      switch (activeSnap.kind) {
-        case "endpoint":
-          ctx.rect(sp.x - r, sp.y - r, r * 2, r * 2);
-          break;
-        case "midpoint":
-          ctx.moveTo(sp.x, sp.y - r);
-          ctx.lineTo(sp.x + r, sp.y + r);
-          ctx.lineTo(sp.x - r, sp.y + r);
-          ctx.closePath();
-          break;
-        case "center":
-          ctx.arc(sp.x, sp.y, r, 0, Math.PI * 2);
-          break;
-        case "quadrant":
-          ctx.moveTo(sp.x, sp.y - r);
-          ctx.lineTo(sp.x + r, sp.y);
-          ctx.lineTo(sp.x, sp.y + r);
-          ctx.lineTo(sp.x - r, sp.y);
-          ctx.closePath();
-          break;
-        case "intersection":
-          ctx.moveTo(sp.x - r, sp.y - r);
-          ctx.lineTo(sp.x + r, sp.y + r);
-          ctx.moveTo(sp.x + r, sp.y - r);
-          ctx.lineTo(sp.x - r, sp.y + r);
-          break;
-        case "perpendicular":
-          ctx.moveTo(sp.x - r, sp.y + r);
-          ctx.lineTo(sp.x + r, sp.y + r);
-          ctx.moveTo(sp.x, sp.y - r);
-          ctx.lineTo(sp.x, sp.y + r);
-          break;
-        default:
-          ctx.arc(sp.x, sp.y, r * 0.7, 0, Math.PI * 2);
+      const sz = 6;
+      if (activeSnap.kind === "endpoint") {
+        ctx.strokeRect(sp.x - sz, sp.y - sz, sz * 2, sz * 2);
+      } else if (activeSnap.kind === "midpoint") {
+        ctx.beginPath();
+        ctx.moveTo(sp.x, sp.y - sz - 1);
+        ctx.lineTo(sp.x - sz, sp.y + sz);
+        ctx.lineTo(sp.x + sz, sp.y + sz);
+        ctx.closePath();
+        ctx.stroke();
+      } else if (activeSnap.kind === "center" || activeSnap.kind === "node") {
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, sz, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (activeSnap.kind === "quadrant") {
+        ctx.beginPath();
+        ctx.moveTo(sp.x, sp.y - sz - 1);
+        ctx.lineTo(sp.x + sz + 1, sp.y);
+        ctx.lineTo(sp.x, sp.y + sz + 1);
+        ctx.lineTo(sp.x - sz - 1, sp.y);
+        ctx.closePath();
+        ctx.stroke();
+      } else if (activeSnap.kind === "intersection") {
+        ctx.beginPath();
+        ctx.moveTo(sp.x - sz, sp.y - sz);
+        ctx.lineTo(sp.x + sz, sp.y + sz);
+        ctx.moveTo(sp.x + sz, sp.y - sz);
+        ctx.lineTo(sp.x - sz, sp.y + sz);
+        ctx.stroke();
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(sp.x - sz, sp.y + sz);
+        ctx.lineTo(sp.x + sz, sp.y + sz);
+        ctx.moveTo(sp.x - sz, sp.y + sz);
+        ctx.lineTo(sp.x - sz, sp.y - sz);
+        ctx.stroke();
       }
-      ctx.stroke();
-
-      ctx.fillStyle = "rgba(15,23,42,0.9)";
-      ctx.fillRect(sp.x + 10, sp.y - 20, 82, 17);
-      ctx.fillStyle = "#86EFAC";
-      ctx.font = '10.5px "Exo 2", monospace';
-      ctx.fillText(activeSnap.kind.toUpperCase(), sp.x + 14, sp.y - 8);
+      ctx.font = '11px "Exo 2", sans-serif';
+      const label = activeSnap.kind.toUpperCase();
+      const tw = ctx.measureText(label).width;
+      ctx.fillStyle = "rgba(15, 23, 42, 0.9)";
+      ctx.fillRect(sp.x + 10, sp.y - 22, tw + 10, 18);
+      ctx.fillStyle = "#22c55e";
+      ctx.fillText(label, sp.x + 15, sp.y - 9);
     }
 
-    // 9. Full-Screen AutoCAD Crosshair + Pickbox + Dynamic Input (F12)
-    if (cursorScreen) {
-      const { x: mx, y: my } = cursorScreen;
-      ctx.strokeStyle = "rgba(226, 232, 240, 0.42)";
+    // 8. Full-Screen AutoCAD Crosshair + Pickbox
+    const cx = cursorScreen.x;
+    const cy = cursorScreen.y;
+    ctx.strokeStyle = "rgba(226, 232, 240, 0.55)";
+    ctx.lineWidth = 1;
+    const arm = crosshairFull ? Math.max(canvasSize.w, canvasSize.h) : 28;
+    ctx.beginPath();
+    ctx.moveTo(cx - arm, cy);
+    ctx.lineTo(cx + arm, cy);
+    ctx.moveTo(cx, cy - arm);
+    ctx.lineTo(cx, cy + arm);
+    ctx.stroke();
+    if (tool === "select" && !activeGrip) {
+      ctx.strokeRect(cx - 5, cy - 5, 10, 10);
+    }
+
+    // 9. Dynamic Input HUD beside cursor (F12)
+    if (dynamicInput) {
+      const base = activeGrip
+        ? activeGrip.grip.point
+        : draftPoints.length > 0
+          ? draftPoints[draftPoints.length - 1]
+          : null;
+      let hudText = `${cursorWorld.x.toFixed(2)}, ${cursorWorld.y.toFixed(2)}`;
+      if (base) {
+        const dist = Math.hypot(cursorWorld.x - base.x, cursorWorld.y - base.y);
+        const deg = ((Math.atan2(cursorWorld.y - base.y, cursorWorld.x - base.x) * 180) / Math.PI + 360) % 360;
+        hudText = `L: ${dist.toFixed(2)} ${units}  ∠ ${deg.toFixed(1)}°`;
+      }
+      ctx.font = '11.5px "Exo 2", monospace';
+      const tw = ctx.measureText(hudText).width;
+      ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.55)";
       ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(0, Math.round(my) + 0.5);
-      ctx.lineTo(w, Math.round(my) + 0.5);
-      ctx.moveTo(Math.round(mx) + 0.5, 0);
-      ctx.lineTo(Math.round(mx) + 0.5, h);
-      ctx.stroke();
-
-      if (tool === "select" || tool === "erase") {
-        ctx.strokeStyle = "rgba(248, 250, 252, 0.85)";
-        ctx.strokeRect(mx - 5, my - 5, 10, 10);
-      }
-
-      if (dynamicInput) {
-        const base = draftPoints.length > 0 ? draftPoints[draftPoints.length - 1] : null;
-        let label = `${effCursor.x.toFixed(2)}, ${effCursor.y.toFixed(2)} ${units}`;
-        if (base) {
-          const dist = Math.hypot(effCursor.x - base.x, effCursor.y - base.y);
-          const deg = (((Math.atan2(effCursor.y - base.y, effCursor.x - base.x) * 180) / Math.PI) + 360) % 360;
-          label = `${dist.toFixed(2)} ${units}  ∠${deg.toFixed(1)}°`;
-        }
-        ctx.font = '11px "Exo 2", monospace';
-        const tw = ctx.measureText(label).width + 14;
-        ctx.fillStyle = "rgba(15, 23, 42, 0.9)";
-        ctx.strokeStyle = "rgba(56, 189, 248, 0.65)";
-        ctx.lineWidth = 1;
-        ctx.fillRect(mx + 14, my + 14, tw, 21);
-        ctx.strokeRect(mx + 14, my + 14, tw, 21);
-        ctx.fillStyle = "#E2E8F0";
-        ctx.fillText(label, mx + 21, my + 28);
-      }
+      ctx.fillRect(cx + 14, cy + 14, tw + 14, 22);
+      ctx.strokeRect(cx + 14, cy + 14, tw + 14, 22);
+      ctx.fillStyle = "#e2e8f0";
+      ctx.fillText(hudText, cx + 21, cy + 29);
     }
 
     ctx.restore();
   }, [
+    activeGrip,
     activeSnap,
+    boxSelect,
     camera,
+    canvasSize,
+    crosshairFull,
     cursorScreen,
     cursorWorld,
     draftPoints,
     dynamicInput,
     entities,
-    layerMap,
-    osnapEnabled,
-    polarRayAngle,
-    selectBox,
+    screenToWorld,
     selectedIds,
     showGrid,
     showLineweight,
+    stretchWindow,
+    summary,
     tool,
-    units,
     worldToScreen,
   ]);
 
-  // Pointer interactions on the Drafting Canvas
-  const handlePointerMove = async (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const sx = e.clientX - rect.left;
-    const sy = e.clientY - rect.top;
-    setCursorScreen({ x: sx, y: sy });
+  // Selected entity for Properties panel
+  const selectedEntity = useMemo(() => {
+    if (selectedIds.size !== 1) return null;
+    const id = Array.from(selectedIds)[0];
+    return entities.find((e) => e.id === id) ?? null;
+  }, [entities, selectedIds]);
 
-    if (panDragRef.current.active) {
-      const dx = (sx - panDragRef.current.sx) / camera.scale;
-      const dy = (sy - panDragRef.current.sy) / camera.scale;
-      setCamera((c) => ({ ...c, cx: panDragRef.current.origCx - dx, cy: panDragRef.current.origCy + dy }));
-      return;
-    }
-
-    const rawWorld = screenToWorld(sx, sy, rect.width, rect.height);
-    const base = draftPoints.length > 0 ? draftPoints[draftPoints.length - 1] : null;
-    const { pt: constrained, polarAngle } = constrainPoint(rawWorld, base);
-    setCursorWorld(constrained);
-    setPolarRayAngle(polarAngle);
-
-    if (selectBox) {
-      setSelectBox((sb) => (sb ? { ...sb, end: rawWorld } : null));
-    }
-
-    if (osnapEnabled && isTauriRuntime() && tool !== "pan") {
-      try {
-        const snap = await invoke<SnapResult | null>("cad_snap_point", {
-          x: rawWorld.x,
-          y: rawWorld.y,
-          radius: 14 / camera.scale,
-          fromX: base?.x ?? null,
-          fromY: base?.y ?? null,
-          mask: osnapMask,
-        });
-        setActiveSnap(snap);
-      } catch {
-        setActiveSnap(null);
-      }
-    } else {
-      setActiveSnap(null);
-    }
+  // Layer Manager actions
+  const toggleLayerFlag = async (layer: CadLayer, field: "on" | "frozen" | "locked") => {
+    await invoke("cad_upsert_layer", { layer: { ...layer, [field]: !layer[field] } });
+    await refreshFromKernel();
   };
 
-  const handlePointerDown = async (e: React.PointerEvent<HTMLCanvasElement>) => {
-    setCtxMenu(null);
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const sx = e.clientX - rect.left;
-    const sy = e.clientY - rect.top;
-
-    // Middle mouse button or Pan tool -> Pan
-    if (e.button === 1 || (e.button === 0 && tool === "pan")) {
-      e.preventDefault();
-      panDragRef.current = { active: true, sx, sy, origCx: camera.cx, origCy: camera.cy };
-      canvas.setPointerCapture(e.pointerId);
-      return;
-    }
-    if (e.button !== 0) return;
-
-    const rawWorld = screenToWorld(sx, sy, rect.width, rect.height);
-    const base = draftPoints.length > 0 ? draftPoints[draftPoints.length - 1] : null;
-    const { pt: constrained } = constrainPoint(rawWorld, base);
-    const pt = osnapEnabled && activeSnap ? activeSnap.point : constrained;
-
-    if (tool === "select" || tool === "zoom_window") {
-      setSelectBox({ start: rawWorld, end: rawWorld });
-      return;
-    }
-
-    if (tool === "erase") {
-      const tol = 10 / camera.scale;
-      const hit = entities.find((ent) => {
-        const g = ent.geom;
-        if (g.type === "line") {
-          const dx = g.end.x - g.start.x;
-          const dy = g.end.y - g.start.y;
-          const l2 = dx * dx + dy * dy || 1;
-          const t = Math.max(0, Math.min(1, ((rawWorld.x - g.start.x) * dx + (rawWorld.y - g.start.y) * dy) / l2));
-          return Math.hypot(rawWorld.x - (g.start.x + t * dx), rawWorld.y - (g.start.y + t * dy)) <= tol;
-        }
-        if (g.type === "circle" || g.type === "arc") {
-          return Math.abs(Math.hypot(rawWorld.x - g.center.x, rawWorld.y - g.center.y) - g.radius) <= tol;
-        }
-        if (g.type === "polyline") {
-          return g.vertices.some((v) => Math.hypot(rawWorld.x - v.x, rawWorld.y - v.y) <= tol * 1.5);
-        }
-        return false;
-      });
-      if (hit) {
-        if (isTauriRuntime()) {
-          await invoke("cad_delete_entities", { ids: [hit.id] });
-          await refreshFromBackend();
-        } else {
-          setEntities((prev) => prev.filter((x) => x.id !== hit.id));
-        }
-      }
-      return;
-    }
-
-    await acceptPoint(pt);
-  };
-
-  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (panDragRef.current.active) {
-      panDragRef.current.active = false;
-      try {
-        canvasRef.current?.releasePointerCapture(e.pointerId);
-      } catch {
-        // ignore
-      }
-      return;
-    }
-
-    if (selectBox) {
-      const minX = Math.min(selectBox.start.x, selectBox.end.x);
-      const maxX = Math.max(selectBox.start.x, selectBox.end.x);
-      const minY = Math.min(selectBox.start.y, selectBox.end.y);
-      const maxY = Math.max(selectBox.start.y, selectBox.end.y);
-      const isCrossing = selectBox.end.x < selectBox.start.x;
-      const canvas = canvasRef.current;
-
-      if (tool === "zoom_window" && canvas && maxX - minX > 1e-4 && maxY - minY > 1e-4) {
-        prevCameraRef.current = camera;
-        const scale = Math.min((canvas.clientWidth * 0.9) / (maxX - minX), (canvas.clientHeight * 0.9) / (maxY - minY));
-        setCamera({ cx: (minX + maxX) * 0.5, cy: (minY + maxY) * 0.5, scale });
-        setTool("select");
-      } else if (tool === "select") {
-        const tol = 8 / camera.scale;
-        const nextSel = new Set<number>(e.shiftKey ? selectedIds : []);
-        for (const ent of entities) {
-          const g = ent.geom;
-          let bx0 = 0, by0 = 0, bx1 = 0, by1 = 0;
-          if (g.type === "line") {
-            bx0 = Math.min(g.start.x, g.end.x); bx1 = Math.max(g.start.x, g.end.x);
-            by0 = Math.min(g.start.y, g.end.y); by1 = Math.max(g.start.y, g.end.y);
-          } else if (g.type === "circle" || g.type === "arc") {
-            bx0 = g.center.x - g.radius; bx1 = g.center.x + g.radius;
-            by0 = g.center.y - g.radius; by1 = g.center.y + g.radius;
-          } else if (g.type === "polyline" && g.vertices.length > 0) {
-            bx0 = Math.min(...g.vertices.map((v) => v.x)); bx1 = Math.max(...g.vertices.map((v) => v.x));
-            by0 = Math.min(...g.vertices.map((v) => v.y)); by1 = Math.max(...g.vertices.map((v) => v.y));
-          } else if (g.type === "point") {
-            bx0 = bx1 = g.pos.x; by0 = by1 = g.pos.y;
-          }
-          const inside = bx0 >= minX - tol && bx1 <= maxX + tol && by0 >= minY - tol && by1 <= maxY + tol;
-          const overlaps = bx0 <= maxX + tol && bx1 >= minX - tol && by0 <= maxY + tol && by1 >= minY - tol;
-          if (isCrossing ? overlaps : inside) {
-            nextSel.add(ent.id);
-          }
-        }
-        setSelectedIds(nextSel);
-      }
-      setSelectBox(null);
-    }
-  };
-
-  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    e.preventDefault();
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const sx = e.clientX - rect.left;
-    const sy = e.clientY - rect.top;
-    const before = screenToWorld(sx, sy, rect.width, rect.height);
-    const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
-    const nextScale = Math.max(0.05, Math.min(25000, camera.scale * factor));
-    const nextCx = before.x - (sx - rect.width * 0.5) / nextScale;
-    const nextCy = before.y + (sy - rect.height * 0.5) / nextScale;
-    setCamera({ cx: nextCx, cy: nextCy, scale: nextScale });
-  };
-
-  const updateLayer = async (updated: CadLayerDef) => {
-    setLayers((prev) => prev.map((l) => (l.name === updated.name ? updated : l)));
-    if (isTauriRuntime()) {
-      await invoke("cad_upsert_layer", { layer: updated });
-      await refreshFromBackend();
-    }
+  const changeLayerColor = async (layer: CadLayer, hex: string) => {
+    await invoke("cad_upsert_layer", { layer: { ...layer, color: hexToRgb(hex) } });
+    await refreshFromKernel();
   };
 
   const addNewLayer = async () => {
-    const name = window.prompt(lang === "fa" ? "نام لایه جدید:" : "New Layer Name:", `Layer_${layers.length}`);
-    if (!name || !name.trim()) return;
-    const clean = name.trim();
-    if (layers.some((l) => l.name === clean)) return;
-    const newL: CadLayerDef = {
-      name: clean,
-      on: true,
-      frozen: false,
-      locked: false,
-      color: [56, 189, 248],
-      linetype: "continuous",
-      lineweight_mm: 0.25,
-      plot: true,
-    };
-    setLayers((prev) => [...prev, newL]);
-    if (isTauriRuntime()) {
-      await invoke("cad_upsert_layer", { layer: newL });
+    const idx = (summary?.layers.length ?? 0) + 1;
+    await invoke("cad_upsert_layer", {
+      layer: {
+        name: `Layer_${idx}`,
+        on: true,
+        frozen: false,
+        locked: false,
+        color: [56, 189, 248],
+        linetype: "continuous",
+        lineweight_mm: 0.25,
+        plot: true,
+      },
+    });
+    await refreshFromKernel();
+  };
+
+  const updateDimStyle = async (patch: Partial<DimStyle>) => {
+    const next: DimStyle = { ...(summary?.dim_style ?? DEFAULT_DIM_STYLE), ...patch };
+    await invoke("cad_set_dim_style", { style: next });
+    await refreshFromKernel();
+  };
+
+  const onCliKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      const cmd = cliText;
+      setCliText("");
+      void executeCommand(cmd);
+    } else if (e.key === "Tab") {
+      e.preventDefault();
+      const q = cliText.trim().toUpperCase();
+      if (!q) return;
+      const match = ALL_COMMAND_NAMES.find((c) => c.startsWith(q));
+      if (match) setCliText(match);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      const hist = cliHistoryRef.current;
+      if (hist.length === 0) return;
+      const nextIdx =
+        cliHistoryIdxRef.current < 0
+          ? hist.length - 1
+          : Math.max(0, cliHistoryIdxRef.current - 1);
+      cliHistoryIdxRef.current = nextIdx;
+      setCliText(hist[nextIdx]);
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      const hist = cliHistoryRef.current;
+      if (cliHistoryIdxRef.current < 0) return;
+      const nextIdx = cliHistoryIdxRef.current + 1;
+      if (nextIdx >= hist.length) {
+        cliHistoryIdxRef.current = -1;
+        setCliText("");
+      } else {
+        cliHistoryIdxRef.current = nextIdx;
+        setCliText(hist[nextIdx]);
+      }
     }
   };
 
-  const firstSelected = useMemo(
-    () => (selectedIds.size === 1 ? entities.find((e) => selectedIds.has(e.id)) ?? null : null),
-    [entities, selectedIds]
-  );
-
-  // Command autocomplete suggestion
-  const autocompleteHint = useMemo(() => {
-    const q = cmdInput.trim().toUpperCase();
-    if (!q) return "";
-    return ALL_COMMAND_NAMES.find((c) => c.startsWith(q) && c !== q) ?? "";
-  }, [cmdInput]);
+  const dimStyle = summary?.dim_style ?? DEFAULT_DIM_STYLE;
 
   return (
-    <div className="drafting-shell" dir={lang === "fa" ? "rtl" : "ltr"}>
-      {/* AutoCAD-style Ribbon */}
+    <div className="drafting-shell">
+      {/* AutoCAD-style Categorized Ribbon */}
       <div className="drafting-ribbon">
         <div className="drafting-ribbon-tabs">
           {(
             [
-              ["home", lang === "fa" ? "خانه (Home)" : "Home"],
-              ["annotate", lang === "fa" ? "اندازه‌گذاری (Annotate)" : "Annotate"],
-              ["layout", lang === "fa" ? "چیدمان (Layout)" : "Layout"],
-              ["view", lang === "fa" ? "نما (View)" : "View"],
+              ["home", isFa ? "خانه (Home)" : "Home"],
+              ["annotate", isFa ? "حاشیه‌نویسی (Annotate)" : "Annotate"],
+              ["layout", isFa ? "چیدمان (Layout)" : "Layout"],
+              ["view", isFa ? "نما (View)" : "View"],
             ] as const
-          ).map(([id, lbl]) => (
+          ).map(([id, label]) => (
             <button
               key={id}
               className={`drafting-tab ${ribbonTab === id ? "active" : ""}`}
               onClick={() => setRibbonTab(id)}
             >
-              {lbl}
+              {label}
             </button>
           ))}
-          <div style={{ flex: 1 }} />
-          <label className="drafting-inline-field">
-            <span>{lang === "fa" ? "واحد:" : "Units:"}</span>
-            <select
-              className="select"
-              value={units}
-              onChange={(e) => void startCommand(`UNITS ${e.target.value}`)}
-            >
-              <option value="mm">mm</option>
-              <option value="cm">cm</option>
-              <option value="m">m</option>
-              <option value="inch">inch</option>
-              <option value="ft">ft</option>
-            </select>
-          </label>
-          <label className="drafting-inline-field">
-            <span>{lang === "fa" ? "لایه:" : "Layer:"}</span>
-            <select
-              className="select"
-              value={currentLayer}
-              onChange={async (e) => {
-                setCurrentLayer(e.target.value);
-                if (isTauriRuntime()) await invoke("cad_set_current_layer", { name: e.target.value });
-              }}
-            >
-              {layers.map((l) => (
-                <option key={l.name} value={l.name}>
-                  {l.name}
-                </option>
-              ))}
-            </select>
-          </label>
         </div>
 
         <div className="drafting-ribbon-bar">
           {ribbonTab === "home" && (
             <>
               <div className="drafting-group">
-                <button className={`btn ${tool === "select" ? "active" : ""}`} onClick={() => void startCommand("SELECT")}>
-                  ↖ {lang === "fa" ? "انتخاب" : "Select"}
+                <button className={`btn ${tool === "select" ? "active" : ""}`} onClick={cancelTool}>
+                  ↖ {isFa ? "انتخاب" : "Select"}
                 </button>
-                <button className={`btn ${tool === "line" ? "active" : ""}`} onClick={() => void startCommand("LINE")}>
-                  ╱ {lang === "fa" ? "خط (L)" : "Line (L)"}
+                <button className={`btn ${tool === "line" ? "active" : ""}`} onClick={() => void executeCommand("LINE")}>
+                  ╱ {isFa ? "خط (L)" : "Line"}
                 </button>
-                <button className={`btn ${tool === "polyline" ? "active" : ""}`} onClick={() => void startCommand("POLYLINE")}>
-                  ⟋ {lang === "fa" ? "پلی‌لاین (PL)" : "Polyline (PL)"}
+                <button className={`btn ${tool === "polyline" ? "active" : ""}`} onClick={() => void executeCommand("POLYLINE")}>
+                  ⌇ {isFa ? "چندخطی (PL)" : "Pline"}
                 </button>
-                <button className={`btn ${tool === "circle" ? "active" : ""}`} onClick={() => void startCommand("CIRCLE")}>
-                  ◯ {lang === "fa" ? "دایره (C)" : "Circle (C)"}
+                <button className={`btn ${tool === "circle" ? "active" : ""}`} onClick={() => void executeCommand("CIRCLE")}>
+                  ◯ {isFa ? "دایره (C)" : "Circle"}
                 </button>
-                <button className={`btn ${tool === "arc" ? "active" : ""}`} onClick={() => void startCommand("ARC")}>
-                  ◠ {lang === "fa" ? "کمان (A)" : "Arc (A)"}
+                <button className={`btn ${tool === "arc" ? "active" : ""}`} onClick={() => void executeCommand("ARC")}>
+                  ⌒ {isFa ? "کمان (A)" : "Arc"}
                 </button>
-                <button className={`btn ${tool === "rectangle" ? "active" : ""}`} onClick={() => void startCommand("RECTANGLE")}>
-                  ▭ {lang === "fa" ? "مستطیل (REC)" : "Rect (REC)"}
+                <button className={`btn ${tool === "rectangle" ? "active" : ""}`} onClick={() => void executeCommand("RECTANGLE")}>
+                  ▭ {isFa ? "مستطیل (REC)" : "Rect"}
+                </button>
+              </div>
+
+              <div className="drafting-group">
+                <button className={`btn ${tool === "move" ? "active" : ""}`} onClick={() => void executeCommand("MOVE")}>
+                  ✥ {isFa ? "انتقال (M)" : "Move"}
+                </button>
+                <button className={`btn ${tool === "copy" ? "active" : ""}`} onClick={() => void executeCommand("COPY")}>
+                  ❐ {isFa ? "کپی (CO)" : "Copy"}
+                </button>
+                <button className={`btn ${tool === "rotate" ? "active" : ""}`} onClick={() => void executeCommand("ROTATE")}>
+                  ↻ {isFa ? "چرخش (RO)" : "Rotate"}
+                </button>
+                <button className={`btn ${tool === "scale" ? "active" : ""}`} onClick={() => void executeCommand("SCALE")}>
+                  ⤢ {isFa ? "مقیاس (SC)" : "Scale"}
+                </button>
+                <button className={`btn ${tool === "mirror" ? "active" : ""}`} onClick={() => void executeCommand("MIRROR")}>
+                  ⇋ {isFa ? "آینه (MI)" : "Mirror"}
+                </button>
+                <button className={`btn ${tool === "offset" ? "active" : ""}`} onClick={() => void executeCommand("OFFSET")}>
+                  ∥ {isFa ? "آفست (O)" : "Offset"}
+                </button>
+                <button className={`btn ${tool === "trim" ? "active" : ""}`} onClick={() => void executeCommand("TRIM")}>
+                  ✂ {isFa ? "برش (TR)" : "Trim"}
+                </button>
+                <button className={`btn ${tool === "extend" ? "active" : ""}`} onClick={() => void executeCommand("EXTEND")}>
+                  ↦ {isFa ? "امتداد (EX)" : "Extend"}
+                </button>
+                <button className={`btn ${tool === "fillet" ? "active" : ""}`} onClick={() => void executeCommand("FILLET")}>
+                  ╭ {isFa ? "فیلت (F)" : "Fillet"}
+                </button>
+                <button className={`btn ${tool === "chamfer" ? "active" : ""}`} onClick={() => void executeCommand("CHAMFER")}>
+                  ⟋ {isFa ? "پخ (CHA)" : "Chamfer"}
+                </button>
+                <button className={`btn ${tool === "stretch" ? "active" : ""}`} onClick={() => void executeCommand("STRETCH")}>
+                  ⇔ {isFa ? "کشش (S)" : "Stretch"}
+                </button>
+                <button className="btn" onClick={() => void executeCommand("JOIN")}>
+                  ⛓ {isFa ? "اتصال (J)" : "Join"}
+                </button>
+                <button className="btn" onClick={() => void executeCommand("EXPLODE")}>
+                  ✸ {isFa ? "تجزیه (X)" : "Explode"}
+                </button>
+                <button className={`btn ${tool === "match_props" ? "active" : ""}`} onClick={() => void executeCommand("MATCHPROP")}>
+                  🖌 {isFa ? "تطبیق (MA)" : "Match"}
+                </button>
+                <button className={`btn ${tool === "erase" ? "active" : ""}`} onClick={() => void executeCommand("ERASE")}>
+                  ⌫ {isFa ? "حذف (E)" : "Erase"}
+                </button>
+              </div>
+
+              <div className="drafting-group">
+                <button className="btn" onClick={() => void executeCommand("UNDO")} disabled={!summary?.can_undo}>
+                  ↶
+                </button>
+                <button className="btn" onClick={() => void executeCommand("REDO")} disabled={!summary?.can_redo}>
+                  ↷
+                </button>
+                <label className="drafting-inline-field">
+                  <select
+                    className="select"
+                    value={summary?.current_layer ?? "0"}
+                    onChange={async (e) => {
+                      await invoke("cad_set_current_layer", { name: e.target.value });
+                      await refreshFromKernel();
+                    }}
+                  >
+                    {(summary?.layers ?? []).map((l) => (
+                      <option key={l.name} value={l.name}>
+                        {l.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            </>
+          )}
+
+          {ribbonTab === "annotate" && (
+            <>
+              <div className="drafting-group">
+                <button className={`btn ${tool === "dim_linear" ? "active" : ""}`} onClick={() => void executeCommand("DIMLINEAR")}>
+                  ↔ {isFa ? "خطی (DLI)" : "Linear"}
+                </button>
+                <button className={`btn ${tool === "dim_aligned" ? "active" : ""}`} onClick={() => void executeCommand("DIMALIGNED")}>
+                  ⤢ {isFa ? "هم‌راستا (DAL)" : "Aligned"}
+                </button>
+                <button className={`btn ${tool === "dim_angular" ? "active" : ""}`} onClick={() => void executeCommand("DIMANGULAR")}>
+                  ∠ {isFa ? "زاویه (DAN)" : "Angular"}
+                </button>
+                <button className={`btn ${tool === "dim_radius" ? "active" : ""}`} onClick={() => void executeCommand("DIMRADIUS")}>
+                  R {isFa ? "شعاع (DRA)" : "Radius"}
+                </button>
+                <button className={`btn ${tool === "dim_diameter" ? "active" : ""}`} onClick={() => void executeCommand("DIMDIAMETER")}>
+                  Ø {isFa ? "قطر (DDI)" : "Diameter"}
+                </button>
+                <button className={`btn ${tool === "dim_arclength" ? "active" : ""}`} onClick={() => void executeCommand("DIMARC")}>
+                  ⌒ {isFa ? "طول کمان (DAR)" : "Arc Len"}
+                </button>
+                <button className={`btn ${tool === "dim_ordinate" ? "active" : ""}`} onClick={() => void executeCommand("DIMORDINATE")}>
+                  ⌖ {isFa ? "مختصات (DOR)" : "Ordinate"}
                 </button>
               </div>
               <div className="drafting-group">
-                <button className={`btn ${tool === "erase" ? "active" : ""}`} onClick={() => void startCommand("ERASE")}>
-                  🧹 {lang === "fa" ? "حذف (E)" : "Erase (E)"}
+                <button className={`btn ${tool === "dim_continue" ? "active" : ""}`} onClick={() => void executeCommand("DIMCONTINUE")}>
+                  ↦ {isFa ? "ادامه (DCO)" : "Continue"}
                 </button>
-                <button className="btn" disabled={!canUndo} onClick={() => void handleUndo()}>
-                  ↶ {lang === "fa" ? "بازگشت (U)" : "Undo"}
+                <button className={`btn ${tool === "dim_baseline" ? "active" : ""}`} onClick={() => void executeCommand("DIMBASELINE")}>
+                  ⫢ {isFa ? "مبنا (DBA)" : "Baseline"}
                 </button>
-                <button className="btn" disabled={!canRedo} onClick={() => void handleRedo()}>
-                  ↷ {lang === "fa" ? "تکرار" : "Redo"}
+                <button className="btn" onClick={() => void executeCommand("QDIM")}>
+                  ⚡ {isFa ? "سریع (QDIM)" : "Quick Dim"}
                 </button>
-              </div>
-              <div className="drafting-group">
-                <button className={`btn ${sidePanel === "layers" ? "active" : ""}`} onClick={() => setSidePanel((p) => (p === "layers" ? null : "layers"))}>
-                  ☰ {lang === "fa" ? "لایه‌ها (LA)" : "Layers (LA)"}
-                </button>
-                <button className={`btn ${sidePanel === "properties" ? "active" : ""}`} onClick={() => setSidePanel((p) => (p === "properties" ? null : "properties"))}>
-                  ⚙ {lang === "fa" ? "مشخصات" : "Properties"}
+                <button
+                  className={`btn ${sidePanel === "dimstyle" ? "active" : ""}`}
+                  onClick={() => setSidePanel((p) => (p === "dimstyle" ? "none" : "dimstyle"))}
+                >
+                  ⚙ {isFa ? "سبک اندازه (D)" : "DimStyle"}
                 </button>
               </div>
             </>
           )}
-          {ribbonTab === "view" && (
+
+          {ribbonTab === "layout" && (
             <div className="drafting-group">
-              <button className="btn" onClick={() => void zoomToExtents()}>
-                ⊞ {lang === "fa" ? "نمای کامل (ZE)" : "Zoom Extents (ZE)"}
-              </button>
-              <button className={`btn ${tool === "zoom_window" ? "active" : ""}`} onClick={() => void startCommand("ZW")}>
-                🔍 {lang === "fa" ? "زوم پنجره‌ای (ZW)" : "Zoom Window (ZW)"}
-              </button>
-              <button className="btn" onClick={() => void startCommand("ZP")}>
-                ↩ {lang === "fa" ? "نمای قبلی (ZP)" : "Zoom Prev (ZP)"}
-              </button>
-              <button className={`btn ${tool === "pan" ? "active" : ""}`} onClick={() => void startCommand("PAN")}>
-                ✋ {lang === "fa" ? "جابه‌جایی (P)" : "Pan (P)"}
-              </button>
+              <span style={{ opacity: 0.78, fontSize: 12 }}>
+                {isFa
+                  ? "Paper Space، Viewport و خروجی DXF/PDF در فاز ۳ اضافه می‌شوند."
+                  : "Paper Space, Viewports & DXF/PDF export arrive in Milestone 3."}
+              </span>
             </div>
           )}
-          {(ribbonTab === "annotate" || ribbonTab === "layout") && (
-            <div style={{ fontSize: 12, color: "var(--text-muted)", padding: "4px 8px" }}>
-              {ribbonTab === "annotate"
-                ? lang === "fa"
-                  ? "ابزارهای Dimension / MText / Leader در Milestone 2 و 3 فعال می‌شوند."
-                  : "Dimension / MText / Leader tools arrive in Milestone 2 & 3."
-                : lang === "fa"
-                ? "فضای کاغذ (Paper Space)، Viewport با مقیاس 1:50 / 1:100 و Plot PDF در Milestone 3 اضافه می‌شود."
-                : "Paper Space Layouts, scaled Viewports (1:50 / 1:100) & Vector PDF Plot arrive in Milestone 3."}
+
+          {ribbonTab === "view" && (
+            <div className="drafting-group">
+              <button className="btn" onClick={() => void zoomExtents()}>
+                ⊞ {isFa ? "زوم کامل (ZE)" : "Zoom Extents"}
+              </button>
+              <button className={`btn ${tool === "zoom_window" ? "active" : ""}`} onClick={() => void executeCommand("ZOOM_WINDOW")}>
+                ⬚ {isFa ? "زوم پنجره‌ای (ZW)" : "Zoom Window"}
+              </button>
+              <button className="btn" onClick={() => void zoomPrevious()}>
+                ↩ {isFa ? "زوم قبلی (ZP)" : "Zoom Prev"}
+              </button>
+              <button className={`btn ${tool === "pan" ? "active" : ""}`} onClick={() => void executeCommand("PAN")}>
+                ✋ {isFa ? "جابجایی (P)" : "Pan"}
+              </button>
+              <button className="btn" onClick={() => setCrosshairFull((v) => !v)}>
+                ✛ {crosshairFull ? "Crosshair 100%" : "Crosshair Small"}
+              </button>
+              <label className="drafting-inline-field">
+                <span>{isFa ? "واحد:" : "Units:"}</span>
+                <select
+                  className="select"
+                  value={summary?.units ?? "m"}
+                  onChange={async (e) => {
+                    await invoke("cad_set_units", { units: e.target.value });
+                    await refreshFromKernel();
+                  }}
+                >
+                  <option value="mm">mm</option>
+                  <option value="cm">cm</option>
+                  <option value="m">m</option>
+                  <option value="inch">inch</option>
+                  <option value="ft">ft</option>
+                </select>
+              </label>
+              <button
+                className={`btn ${sidePanel === "layers" ? "active" : ""}`}
+                onClick={() => setSidePanel((p) => (p === "layers" ? "none" : "layers"))}
+              >
+                ⛁ {isFa ? "لایه‌ها" : "Layers"}
+              </button>
+              <button
+                className={`btn ${sidePanel === "properties" ? "active" : ""}`}
+                onClick={() => setSidePanel((p) => (p === "properties" ? "none" : "properties"))}
+              >
+                ≡ {isFa ? "ویژگی‌ها" : "Properties"}
+              </button>
             </div>
           )}
         </div>
       </div>
 
-      {/* Main Drafting Body: Canvas + Collapsible Layer/Properties Panel */}
+      {/* Main Viewport + Right Docked Panel */}
       <div className="drafting-body">
-        <div className="drafting-canvas-wrap" ref={wrapRef}>
+        <div className="drafting-canvas-wrap">
           <canvas
             ref={canvasRef}
             className="drafting-canvas"
             onPointerMove={(e) => void handlePointerMove(e)}
             onPointerDown={(e) => void handlePointerDown(e)}
-            onPointerUp={handlePointerUp}
-            onPointerLeave={() => setCursorScreen(null)}
+            onPointerUp={() => void handlePointerUp()}
             onWheel={handleWheel}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              if (tool !== "select" && draftPoints.length > 0) {
-                void finishActiveCommand(false);
-              } else {
-                setCtxMenu({ x: e.clientX, y: e.clientY });
-              }
-            }}
+            onContextMenu={(e) => e.preventDefault()}
           />
 
           {/* Simple ViewCube */}
-          <div className="drafting-viewcube" dir="ltr">
-            <div className="vc-dir vc-n">N</div>
-            <button className="vc-face" title="Top Plan View / Zoom Extents" onClick={() => void zoomToExtents()}>
+          <div className="drafting-viewcube" title={isFa ? "کلیک برای زوم کامل (TOP)" : "Click for Zoom Extents (TOP)"}>
+            <span className="vc-dir vc-n">N</span>
+            <button className="vc-face" onClick={() => void zoomExtents()}>
               TOP
             </button>
-            <div className="vc-dir vc-s">S</div>
+            <span className="vc-dir vc-s">S</span>
           </div>
+
+          {/* Selection Cycling Floating Menu */}
+          {cyclingMenu && (
+            <div
+              className="drafting-ctx-menu"
+              style={{ left: cyclingMenu.x, top: cyclingMenu.y }}
+              onMouseLeave={() => setCyclingMenu(null)}
+            >
+              <div style={{ fontSize: 11, color: "#38bdf8", padding: "3px 8px", fontWeight: 700 }}>
+                {isFa ? "انتخاب موجودیت (Selection Cycling)" : "Selection Cycling"}
+              </div>
+              {cyclingMenu.ids.map((id) => {
+                const ent = entities.find((e) => e.id === id);
+                return (
+                  <button
+                    key={id}
+                    onClick={() => {
+                      setSelectedIds(new Set([id]));
+                      setCyclingMenu(null);
+                    }}
+                  >
+                    #{id} — {ent?.geom.type.toUpperCase()} ({ent?.layer})
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {/* Right-Click Context Menu */}
           {ctxMenu && (
@@ -1385,193 +2656,276 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
               style={{ left: ctxMenu.x, top: ctxMenu.y }}
               onMouseLeave={() => setCtxMenu(null)}
             >
-              <button onClick={() => { setCtxMenu(null); void startCommand(lastCommand); }}>
-                ↻ {lang === "fa" ? `تکرار ${lastCommand}` : `Repeat ${lastCommand}`}
+              <button onClick={() => { setCtxMenu(null); void executeCommand(lastCommandRef.current); }}>
+                ↻ {isFa ? `تکرار ${lastCommandRef.current}` : `Repeat ${lastCommandRef.current}`}
               </button>
-              <button onClick={() => { setCtxMenu(null); void zoomToExtents(); }}>
-                ⊞ {lang === "fa" ? "نمای کامل (ZE)" : "Zoom Extents"}
+              <button onClick={() => { setCtxMenu(null); void executeCommand("MOVE"); }}>
+                ✥ {isFa ? "انتقال (Move)" : "Move"}
+              </button>
+              <button onClick={() => { setCtxMenu(null); void executeCommand("COPY"); }}>
+                ❐ {isFa ? "کپی (Copy)" : "Copy"}
+              </button>
+              <button onClick={() => { setCtxMenu(null); void executeCommand("ROTATE"); }}>
+                ↻ {isFa ? "چرخش (Rotate)" : "Rotate"}
+              </button>
+              <button onClick={() => { setCtxMenu(null); void zoomExtents(); }}>
+                ⊞ {isFa ? "زوم کامل (ZE)" : "Zoom Extents"}
               </button>
               {selectedIds.size > 0 && (
-                <button onClick={() => { setCtxMenu(null); void deleteSelected(); }}>
-                  🧹 {lang === "fa" ? "حذف انتخاب‌شده‌ها" : "Erase Selected"}
+                <button onClick={() => { setCtxMenu(null); void executeCommand("ERASE"); }}>
+                  ⌫ {isFa ? "حذف انتخاب‌شده‌ها" : "Erase Selected"}
                 </button>
               )}
-              <button onClick={() => { setCtxMenu(null); setTool("select"); setDraftPoints([]); }}>
-                ✕ {lang === "fa" ? "لغو (Esc)" : "Cancel"}
-              </button>
             </div>
           )}
         </div>
 
-        {/* Right/Left Collapsible Panel: Layer Manager or Properties */}
-        {sidePanel && (
+        {/* Docked Layer Manager / Properties / DimStyle Panel */}
+        {sidePanel !== "none" && (
           <aside className="drafting-panel">
-            {sidePanel === "layers" ? (
-              <>
-                <div className="drafting-panel-header">
-                  <strong>{lang === "fa" ? "مدیریت لایه‌ها (Layer Manager)" : "Layer Manager"}</strong>
-                  <button className="btn" onClick={() => void addNewLayer()}>
-                    + {lang === "fa" ? "جدید" : "New"}
+            <div className="drafting-panel-header">
+              <span>
+                {sidePanel === "layers"
+                  ? isFa
+                    ? "مدیریت لایه‌ها (LA)"
+                    : "Layer Manager"
+                  : sidePanel === "dimstyle"
+                    ? isFa
+                      ? "سبک اندازه‌گذاری (DIMSTYLE)"
+                      : "Dimension Style"
+                    : isFa
+                      ? "ویژگی‌ها (Properties)"
+                      : "Properties"}
+              </span>
+              <div style={{ display: "flex", gap: 4 }}>
+                {sidePanel === "layers" && (
+                  <button className="btn" style={{ padding: "2px 7px", fontSize: 11 }} onClick={() => void addNewLayer()}>
+                    +
                   </button>
-                </div>
-                <div className="drafting-layer-list">
-                  {layers.map((l) => (
-                    <div
-                      key={l.name}
-                      className={`drafting-layer-row ${currentLayer === l.name ? "current" : ""}`}
-                      onClick={async () => {
-                        setCurrentLayer(l.name);
-                        if (isTauriRuntime()) await invoke("cad_set_current_layer", { name: l.name });
+                )}
+                <button onClick={() => setSidePanel("none")}>✕</button>
+              </div>
+            </div>
+
+            {sidePanel === "layers" && (
+              <div className="drafting-layer-list">
+                {(summary?.layers ?? []).map((l) => (
+                  <div
+                    key={l.name}
+                    className={`drafting-layer-row ${summary?.current_layer === l.name ? "current" : ""}`}
+                    onClick={async () => {
+                      await invoke("cad_set_current_layer", { name: l.name });
+                      await refreshFromKernel();
+                    }}
+                  >
+                    <input
+                      type="color"
+                      value={rgbToHex(l.color)}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => void changeLayerColor(l, e.target.value)}
+                      style={{ width: 18, height: 18, border: "none", background: "transparent", cursor: "pointer" }}
+                    />
+                    <span className="drafting-layer-name">{l.name}</span>
+                    <button
+                      className={`mini-flag ${l.on ? "on" : ""}`}
+                      title="On/Off"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void toggleLayerFlag(l, "on");
                       }}
                     >
-                      <input
-                        type="color"
-                        value={rgbToHex(l.color)}
-                        onClick={(e) => e.stopPropagation()}
-                        onChange={(e) => void updateLayer({ ...l, color: hexToRgb(e.target.value) })}
-                        style={{ width: 20, height: 20, border: "none", background: "transparent", cursor: "pointer" }}
-                      />
-                      <span className="drafting-layer-name">{l.name}</span>
-                      <button
-                        title="On/Off"
-                        className={`mini-flag ${l.on ? "on" : ""}`}
-                        onClick={(e) => { e.stopPropagation(); void updateLayer({ ...l, on: !l.on }); }}
-                      >
-                        💡
-                      </button>
-                      <button
-                        title="Freeze"
-                        className={`mini-flag ${l.frozen ? "warn" : ""}`}
-                        onClick={(e) => { e.stopPropagation(); void updateLayer({ ...l, frozen: !l.frozen }); }}
-                      >
-                        ❄
-                      </button>
-                      <button
-                        title="Lock"
-                        className={`mini-flag ${l.locked ? "warn" : ""}`}
-                        onClick={(e) => { e.stopPropagation(); void updateLayer({ ...l, locked: !l.locked }); }}
-                      >
-                        {l.locked ? "🔒" : "🔓"}
-                      </button>
-                      <select
-                        className="select"
-                        style={{ width: 72, fontSize: 10.5, padding: "1px 3px" }}
-                        value={l.linetype}
-                        onClick={(e) => e.stopPropagation()}
-                        onChange={(e) => void updateLayer({ ...l, linetype: e.target.value as CadLinetype })}
-                      >
-                        <option value="continuous">Cont</option>
-                        <option value="dashed">Dash</option>
-                        <option value="center">Center</option>
-                        <option value="hidden">Hidden</option>
-                        <option value="dash_dot">DashDot</option>
-                      </select>
+                      {l.on ? "👁" : "—"}
+                    </button>
+                    <button
+                      className={`mini-flag ${l.frozen ? "warn" : ""}`}
+                      title="Freeze"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void toggleLayerFlag(l, "frozen");
+                      }}
+                    >
+                      ❄
+                    </button>
+                    <button
+                      className={`mini-flag ${l.locked ? "warn" : ""}`}
+                      title="Lock"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void toggleLayerFlag(l, "locked");
+                      }}
+                    >
+                      🔒
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {sidePanel === "properties" && (
+              <div style={{ padding: 12, display: "flex", flexDirection: "column", gap: 8 }}>
+                {selectedEntity ? (
+                  <>
+                    <div><strong>ID:</strong> #{selectedEntity.id}</div>
+                    <div><strong>{isFa ? "نوع:" : "Type:"}</strong> {selectedEntity.geom.type.toUpperCase()}</div>
+                    <div><strong>{isFa ? "لایه:" : "Layer:"}</strong> {selectedEntity.layer}</div>
+                    <div>
+                      <strong>{isFa ? "طول / محیط:" : "Length:"}</strong>{" "}
+                      {entityLength(selectedEntity)?.toFixed(3) ?? "—"} {summary?.units ?? "m"}
                     </div>
-                  ))}
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="drafting-panel-header">
-                  <strong>{lang === "fa" ? "مشخصات (Properties)" : "Properties"}</strong>
-                </div>
-                <div style={{ padding: 10, fontSize: 12, display: "flex", flexDirection: "column", gap: 8 }}>
-                  {firstSelected ? (
-                    <>
-                      <div>ID: <code>#{firstSelected.id}</code></div>
-                      <div>Type: <strong>{firstSelected.geom.type.toUpperCase()}</strong></div>
-                      <div>Layer: <strong>{firstSelected.layer}</strong></div>
-                      <div>
-                        Length: <strong>{entityLength(firstSelected.geom).toFixed(3)} {units}</strong>
-                      </div>
-                      {firstSelected.geom.type === "circle" && (
-                        <div>Radius: <strong>{firstSelected.geom.radius.toFixed(3)} {units}</strong></div>
-                      )}
-                    </>
-                  ) : (
-                    <div style={{ color: "var(--text-muted)" }}>
-                      {selectedIds.size > 1
-                        ? `${selectedIds.size} ${lang === "fa" ? "موجودیت انتخاب شده" : "entities selected"}`
-                        : lang === "fa"
-                        ? "موجودیتی انتخاب نشده است."
+                    <div><strong>Linetype Scale:</strong> {selectedEntity.ltscale}</div>
+                  </>
+                ) : (
+                  <div style={{ opacity: 0.7 }}>
+                    {selectedIds.size > 1
+                      ? `${selectedIds.size} ${isFa ? "موجودیت انتخاب شده" : "entities selected"}`
+                      : isFa
+                        ? "هیچ موجودیتی انتخاب نشده است."
                         : "No selection."}
-                    </div>
-                  )}
-                </div>
-              </>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {sidePanel === "dimstyle" && (
+              <div style={{ padding: 12, display: "flex", flexDirection: "column", gap: 10 }}>
+                <label className="drafting-inline-field" style={{ justifyContent: "space-between" }}>
+                  <span>{isFa ? "اندازه فلش:" : "Arrow Size:"}</span>
+                  <input
+                    type="number"
+                    step="0.05"
+                    min="0.05"
+                    className="select"
+                    style={{ width: 84 }}
+                    value={dimStyle.arrow_size}
+                    onChange={(e) => void updateDimStyle({ arrow_size: Math.max(0.05, Number(e.target.value) || 0.25) })}
+                  />
+                </label>
+                <label className="drafting-inline-field" style={{ justifyContent: "space-between" }}>
+                  <span>{isFa ? "ارتفاع متن:" : "Text Height:"}</span>
+                  <input
+                    type="number"
+                    step="0.05"
+                    min="0.05"
+                    className="select"
+                    style={{ width: 84 }}
+                    value={dimStyle.text_height}
+                    onChange={(e) => void updateDimStyle({ text_height: Math.max(0.05, Number(e.target.value) || 0.28) })}
+                  />
+                </label>
+                <label className="drafting-inline-field" style={{ justifyContent: "space-between" }}>
+                  <span>{isFa ? "دقت اعشار:" : "Precision:"}</span>
+                  <input
+                    type="number"
+                    step="1"
+                    min="0"
+                    max="6"
+                    className="select"
+                    style={{ width: 84 }}
+                    value={dimStyle.precision}
+                    onChange={(e) => void updateDimStyle({ precision: Math.max(0, Math.min(6, Number(e.target.value) || 0)) })}
+                  />
+                </label>
+                <label className="drafting-inline-field" style={{ justifyContent: "space-between" }}>
+                  <span>{isFa ? "نمایش تلورانس:" : "Show Tolerance:"}</span>
+                  <input
+                    type="checkbox"
+                    checked={dimStyle.show_tolerance}
+                    onChange={(e) => void updateDimStyle({ show_tolerance: e.target.checked })}
+                  />
+                </label>
+                {dimStyle.show_tolerance && (
+                  <>
+                    <label className="drafting-inline-field" style={{ justifyContent: "space-between" }}>
+                      <span>+Tol:</span>
+                      <input
+                        type="number"
+                        step="0.01"
+                        className="select"
+                        style={{ width: 84 }}
+                        value={dimStyle.tolerance_plus}
+                        onChange={(e) => void updateDimStyle({ tolerance_plus: Number(e.target.value) || 0 })}
+                      />
+                    </label>
+                    <label className="drafting-inline-field" style={{ justifyContent: "space-between" }}>
+                      <span>-Tol:</span>
+                      <input
+                        type="number"
+                        step="0.01"
+                        className="select"
+                        style={{ width: 84 }}
+                        value={dimStyle.tolerance_minus}
+                        onChange={(e) => void updateDimStyle({ tolerance_minus: Number(e.target.value) || 0 })}
+                      />
+                    </label>
+                  </>
+                )}
+              </div>
             )}
           </aside>
         )}
       </div>
 
       {/* AutoCAD Command Line */}
-      <div className="drafting-cli" dir="ltr">
+      <div className="drafting-cli">
         <div className="drafting-cli-log">
-          {cmdLog.slice(-3).map((line, i) => (
+          {cliLog.slice(-3).map((line, i) => (
             <div key={i}>{line}</div>
           ))}
         </div>
-        <form
-          className="drafting-cli-row"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const val = cmdInput;
-            setCmdInput("");
-            void startCommand(val);
-          }}
-        >
+        <div className="drafting-cli-row">
           <span className="drafting-cli-prompt">
-            {tool === "select" ? "Command:" : `${tool.toUpperCase()}:`}
+            {activeGrip
+              ? "GRIP >"
+              : tool === "select"
+                ? "Command:"
+                : `${tool.toUpperCase()} >`}
           </span>
           <input
-            ref={cmdInputRef}
+            ref={cliInputRef}
             className="drafting-cli-input"
-            value={cmdInput}
-            onChange={(e) => setCmdInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Tab" && autocompleteHint) {
-                e.preventDefault();
-                setCmdInput(autocompleteHint);
-              } else if (e.key === "ArrowUp" && cmdHistory.length > 0) {
-                e.preventDefault();
-                const idx = Math.min(cmdHistory.length - 1, cmdHistIdx + 1);
-                setCmdHistIdx(idx);
-                setCmdInput(cmdHistory[idx]);
-              } else if (e.key === "ArrowDown") {
-                e.preventDefault();
-                if (cmdHistIdx <= 0) {
-                  setCmdHistIdx(-1);
-                  setCmdInput("");
-                } else {
-                  const idx = cmdHistIdx - 1;
-                  setCmdHistIdx(idx);
-                  setCmdInput(cmdHistory[idx]);
-                }
-              }
-            }}
+            value={cliText}
+            onChange={(e) => setCliText(e.target.value)}
+            onKeyDown={onCliKeyDown}
             placeholder={
-              autocompleteHint
-                ? `Tab → ${autocompleteHint}`
-                : "Type command (L, PL, C, A, REC, E, LA, Z, U) or coords (10,20 | @5,0 | @10<45 | 5)"
+              isFa
+                ? "دستور (L, M, CO, RO, O, TR, F, DIM) یا مختصات (10,5 | @5,0 | @4<45)..."
+                : "Type command (L, M, CO, RO, O, TR, F, DIM) or coords (10,5 | @5,0 | @4<45)..."
             }
           />
-        </form>
+        </div>
       </div>
 
       {/* AutoCAD Status Bar */}
-      <div className="drafting-statusbar" dir="ltr">
+      <div className="drafting-statusbar">
         <span className="drafting-coords">
-          X: {cursorWorld.x.toFixed(3)} &nbsp; Y: {cursorWorld.y.toFixed(3)} &nbsp; ({units})
+          X: {cursorWorld.x.toFixed(3)} &nbsp; Y: {cursorWorld.y.toFixed(3)} ({summary?.units ?? "m"})
         </span>
-        <span style={{ opacity: 0.65 }}>Model Space • {entities.length} obj</span>
-        <div style={{ flex: 1 }} />
-        <button className={`st-toggle ${showGrid ? "active" : ""}`} onClick={() => setShowGrid((v) => !v)}>GRID (F7)</button>
-        <button className={`st-toggle ${gridSnap ? "active" : ""}`} onClick={() => setGridSnap((v) => !v)}>SNAP (F9)</button>
-        <button className={`st-toggle ${ortho ? "active" : ""}`} onClick={() => setOrtho((v) => !v)}>ORTHO (F8)</button>
-        <button className={`st-toggle ${polar ? "active" : ""}`} onClick={() => setPolar((v) => !v)}>POLAR (F10)</button>
-        <button className={`st-toggle ${osnapEnabled ? "active" : ""}`} onClick={() => setOsnapEnabled((v) => !v)}>OSNAP (F3)</button>
-        <button className={`st-toggle ${dynamicInput ? "active" : ""}`} onClick={() => setDynamicInput((v) => !v)}>DYN (F12)</button>
-        <button className={`st-toggle ${showLineweight ? "active" : ""}`} onClick={() => setShowLineweight((v) => !v)}>LWT</button>
+        <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+          <button className={`st-toggle ${showGrid ? "active" : ""}`} onClick={() => setShowGrid((v) => !v)}>
+            GRID (F7)
+          </button>
+          <button className={`st-toggle ${gridSnap ? "active" : ""}`} onClick={() => setGridSnap((v) => !v)}>
+            SNAP (F9)
+          </button>
+          <button className={`st-toggle ${ortho ? "active" : ""}`} onClick={() => setOrtho((v) => !v)}>
+            ORTHO (F8)
+          </button>
+          <button className={`st-toggle ${polar ? "active" : ""}`} onClick={() => setPolar((v) => !v)}>
+            POLAR (F10)
+          </button>
+          <button className={`st-toggle ${osnapEnabled ? "active" : ""}`} onClick={() => setOsnapEnabled((v) => !v)}>
+            OSNAP (F3)
+          </button>
+          <button className={`st-toggle ${dynamicInput ? "active" : ""}`} onClick={() => setDynamicInput((v) => !v)}>
+            DYN (F12)
+          </button>
+          <button className={`st-toggle ${showLineweight ? "active" : ""}`} onClick={() => setShowLineweight((v) => !v)}>
+            LWT
+          </button>
+        </div>
+        <span style={{ opacity: 0.72 }}>
+          {summary?.entity_count ?? 0} {isFa ? "موجودیت" : "entities"}
+        </span>
       </div>
     </div>
   );

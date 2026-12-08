@@ -292,3 +292,71 @@ pub fn arc_from_three_points(
         Some((c, r, a3, a1))
     }
 }
+
+/// Infinite line-line intersection between line `(a1, a2)` and line `(b1, b2)`.
+pub fn intersect_infinite_lines(a1: Point2, a2: Point2, b1: Point2, b2: Point2) -> Option<Point2> {
+    let dxa = a2.x - a1.x;
+    let dya = a2.y - a1.y;
+    let dxb = b2.x - b1.x;
+    let dyb = b2.y - b1.y;
+    let denom = dxa * dyb - dya * dxb;
+    if denom.abs() < EPS {
+        return None;
+    }
+    let t = ((b1.x - a1.x) * dyb - (b1.y - a1.y) * dxb) / denom;
+    Some(Point2::new(a1.x + t * dxa, a1.y + t * dya))
+}
+
+/// Infinite line-circle intersections.
+pub fn intersect_infinite_line_circle(a: Point2, b: Point2, c: Point2, r: f64) -> Vec<Point2> {
+    let mut out = Vec::new();
+    let dx = b.x - a.x;
+    let dy = b.y - a.y;
+    let fx = a.x - c.x;
+    let fy = a.y - c.y;
+    let qa = dx * dx + dy * dy;
+    if qa < EPS {
+        return out;
+    }
+    let qb = 2.0 * (fx * dx + fy * dy);
+    let qc = fx * fx + fy * fy - r * r;
+    let disc = qb * qb - 4.0 * qa * qc;
+    if disc < -EPS {
+        return out;
+    }
+    let sqrt_d = disc.max(0.0).sqrt();
+    for t in [(-qb - sqrt_d) / (2.0 * qa), (-qb + sqrt_d) / (2.0 * qa)] {
+        out.push(Point2::new(a.x + t * dx, a.y + t * dy));
+    }
+    out
+}
+
+#[inline]
+pub fn rotate_point(p: Point2, center: Point2, angle_rad: f64) -> Point2 {
+    let (s, c) = angle_rad.sin_cos();
+    let dx = p.x - center.x;
+    let dy = p.y - center.y;
+    Point2::new(center.x + dx * c - dy * s, center.y + dx * s + dy * c)
+}
+
+#[inline]
+pub fn scale_point(p: Point2, base: Point2, factor: f64) -> Point2 {
+    Point2::new(
+        base.x + (p.x - base.x) * factor,
+        base.y + (p.y - base.y) * factor,
+    )
+}
+
+#[inline]
+pub fn mirror_point(p: Point2, a: Point2, b: Point2) -> Point2 {
+    let dx = b.x - a.x;
+    let dy = b.y - a.y;
+    let len_sq = dx * dx + dy * dy;
+    if len_sq < EPS {
+        return p;
+    }
+    let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / len_sq;
+    let proj_x = a.x + t * dx;
+    let proj_y = a.y + t * dy;
+    Point2::new(2.0 * proj_x - p.x, 2.0 * proj_y - p.y)
+}

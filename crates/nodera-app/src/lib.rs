@@ -738,6 +738,294 @@ fn cad_clear_all(state: tauri::State<'_, AppState>) {
     doc.delete_entities(&ids);
 }
 
+
+#[tauri::command]
+fn cad_move(state: tauri::State<'_, AppState>, ids: Vec<u64>, dx: f64, dy: f64) -> Vec<u64> {
+    let mut doc = state.drafting.lock().unwrap();
+    nodera_cad::move_entities(&mut doc, &ids, dx, dy)
+}
+
+#[tauri::command]
+fn cad_copy(
+    state: tauri::State<'_, AppState>,
+    ids: Vec<u64>,
+    dx: f64,
+    dy: f64,
+) -> Vec<nodera_cad::CadEntity> {
+    let mut doc = state.drafting.lock().unwrap();
+    nodera_cad::copy_entities(&mut doc, &ids, dx, dy)
+}
+
+#[tauri::command]
+fn cad_rotate(
+    state: tauri::State<'_, AppState>,
+    ids: Vec<u64>,
+    center: nodera_cad::Point2,
+    angle_rad: f64,
+) -> Vec<u64> {
+    let mut doc = state.drafting.lock().unwrap();
+    nodera_cad::rotate_entities(&mut doc, &ids, center, angle_rad)
+}
+
+#[tauri::command]
+fn cad_scale(
+    state: tauri::State<'_, AppState>,
+    ids: Vec<u64>,
+    base: nodera_cad::Point2,
+    factor: f64,
+) -> Result<Vec<u64>, String> {
+    let mut doc = state.drafting.lock().unwrap();
+    nodera_cad::scale_entities(&mut doc, &ids, base, factor)
+}
+
+#[tauri::command]
+fn cad_mirror(
+    state: tauri::State<'_, AppState>,
+    ids: Vec<u64>,
+    axis_a: nodera_cad::Point2,
+    axis_b: nodera_cad::Point2,
+    erase_source: bool,
+) -> Vec<nodera_cad::CadEntity> {
+    let mut doc = state.drafting.lock().unwrap();
+    nodera_cad::mirror_entities(&mut doc, &ids, axis_a, axis_b, erase_source)
+}
+
+#[tauri::command]
+fn cad_offset(
+    state: tauri::State<'_, AppState>,
+    id: u64,
+    distance: f64,
+    side_point: nodera_cad::Point2,
+) -> Result<nodera_cad::CadEntity, String> {
+    let mut doc = state.drafting.lock().unwrap();
+    nodera_cad::offset_entity(&mut doc, id, distance, side_point)
+}
+
+#[tauri::command]
+fn cad_trim(
+    state: tauri::State<'_, AppState>,
+    target_id: u64,
+    pick_pt: nodera_cad::Point2,
+    cutting_ids: Vec<u64>,
+) -> Result<Vec<nodera_cad::CadEntity>, String> {
+    let mut doc = state.drafting.lock().unwrap();
+    nodera_cad::trim_entity(&mut doc, target_id, pick_pt, &cutting_ids)
+}
+
+#[tauri::command]
+fn cad_extend(
+    state: tauri::State<'_, AppState>,
+    target_id: u64,
+    pick_pt: nodera_cad::Point2,
+    boundary_ids: Vec<u64>,
+) -> Result<nodera_cad::CadEntity, String> {
+    let mut doc = state.drafting.lock().unwrap();
+    nodera_cad::extend_entity(&mut doc, target_id, pick_pt, &boundary_ids)
+}
+
+#[tauri::command]
+fn cad_fillet(
+    state: tauri::State<'_, AppState>,
+    id1: u64,
+    id2: u64,
+    radius: f64,
+) -> Result<Option<nodera_cad::CadEntity>, String> {
+    let mut doc = state.drafting.lock().unwrap();
+    nodera_cad::fillet_entities(&mut doc, id1, id2, radius)
+}
+
+#[tauri::command]
+fn cad_chamfer(
+    state: tauri::State<'_, AppState>,
+    id1: u64,
+    id2: u64,
+    dist1: f64,
+    dist2: f64,
+) -> Result<Option<nodera_cad::CadEntity>, String> {
+    let mut doc = state.drafting.lock().unwrap();
+    nodera_cad::chamfer_entities(&mut doc, id1, id2, dist1, dist2)
+}
+
+#[tauri::command]
+fn cad_break(
+    state: tauri::State<'_, AppState>,
+    id: u64,
+    p1: nodera_cad::Point2,
+    p2: nodera_cad::Point2,
+) -> Result<Vec<nodera_cad::CadEntity>, String> {
+    let mut doc = state.drafting.lock().unwrap();
+    nodera_cad::break_entity(&mut doc, id, p1, p2)
+}
+
+#[tauri::command]
+fn cad_join(state: tauri::State<'_, AppState>, ids: Vec<u64>) -> Result<nodera_cad::CadEntity, String> {
+    let mut doc = state.drafting.lock().unwrap();
+    nodera_cad::join_entities(&mut doc, &ids)
+}
+
+#[tauri::command]
+fn cad_explode(state: tauri::State<'_, AppState>, ids: Vec<u64>) -> Vec<nodera_cad::CadEntity> {
+    let mut doc = state.drafting.lock().unwrap();
+    nodera_cad::explode_entities(&mut doc, &ids)
+}
+
+#[tauri::command]
+fn cad_stretch(
+    state: tauri::State<'_, AppState>,
+    ids: Vec<u64>,
+    window: nodera_cad::BBox,
+    dx: f64,
+    dy: f64,
+) -> Vec<u64> {
+    let mut doc = state.drafting.lock().unwrap();
+    nodera_cad::stretch_entities(&mut doc, &ids, window, dx, dy)
+}
+
+#[tauri::command]
+fn cad_array_rect(
+    state: tauri::State<'_, AppState>,
+    ids: Vec<u64>,
+    rows: usize,
+    cols: usize,
+    row_spacing: f64,
+    col_spacing: f64,
+) -> Vec<nodera_cad::CadEntity> {
+    let mut doc = state.drafting.lock().unwrap();
+    nodera_cad::array_rectangular(&mut doc, &ids, rows, cols, row_spacing, col_spacing)
+}
+
+#[tauri::command]
+fn cad_array_polar(
+    state: tauri::State<'_, AppState>,
+    ids: Vec<u64>,
+    center: nodera_cad::Point2,
+    count: usize,
+    total_angle_rad: f64,
+    rotate_items: bool,
+) -> Vec<nodera_cad::CadEntity> {
+    let mut doc = state.drafting.lock().unwrap();
+    nodera_cad::array_polar(&mut doc, &ids, center, count, total_angle_rad, rotate_items)
+}
+
+#[tauri::command]
+fn cad_array_path(
+    state: tauri::State<'_, AppState>,
+    ids: Vec<u64>,
+    path_id: u64,
+    count: usize,
+) -> Result<Vec<nodera_cad::CadEntity>, String> {
+    let mut doc = state.drafting.lock().unwrap();
+    nodera_cad::array_path(&mut doc, &ids, path_id, count)
+}
+
+#[tauri::command]
+fn cad_align(
+    state: tauri::State<'_, AppState>,
+    ids: Vec<u64>,
+    src1: nodera_cad::Point2,
+    dst1: nodera_cad::Point2,
+    src2: nodera_cad::Point2,
+    dst2: nodera_cad::Point2,
+    scale_to_fit: bool,
+) -> Result<Vec<u64>, String> {
+    let mut doc = state.drafting.lock().unwrap();
+    nodera_cad::align_entities(&mut doc, &ids, src1, dst1, src2, dst2, scale_to_fit)
+}
+
+#[tauri::command]
+fn cad_lengthen(
+    state: tauri::State<'_, AppState>,
+    id: u64,
+    value: f64,
+    is_total: bool,
+    pick_pt: nodera_cad::Point2,
+) -> Result<nodera_cad::CadEntity, String> {
+    let mut doc = state.drafting.lock().unwrap();
+    nodera_cad::lengthen_entity(&mut doc, id, value, is_total, pick_pt)
+}
+
+#[tauri::command]
+fn cad_divide(
+    state: tauri::State<'_, AppState>,
+    id: u64,
+    segments: usize,
+) -> Result<Vec<nodera_cad::CadEntity>, String> {
+    let mut doc = state.drafting.lock().unwrap();
+    nodera_cad::divide_entity(&mut doc, id, segments)
+}
+
+#[tauri::command]
+fn cad_measure(
+    state: tauri::State<'_, AppState>,
+    id: u64,
+    interval: f64,
+) -> Result<Vec<nodera_cad::CadEntity>, String> {
+    let mut doc = state.drafting.lock().unwrap();
+    nodera_cad::measure_entity(&mut doc, id, interval)
+}
+
+#[tauri::command]
+fn cad_match_props(
+    state: tauri::State<'_, AppState>,
+    source_id: u64,
+    target_ids: Vec<u64>,
+) -> Result<usize, String> {
+    let mut doc = state.drafting.lock().unwrap();
+    doc.match_properties(source_id, &target_ids)
+}
+
+#[tauri::command]
+fn cad_pedit(
+    state: tauri::State<'_, AppState>,
+    id: u64,
+    op: nodera_cad::PeditOp,
+) -> Result<nodera_cad::CadEntity, String> {
+    let mut doc = state.drafting.lock().unwrap();
+    nodera_cad::pedit_entity(&mut doc, id, op)
+}
+
+#[tauri::command]
+fn cad_get_grips(state: tauri::State<'_, AppState>, id: u64) -> Vec<nodera_cad::GripPoint> {
+    let doc = state.drafting.lock().unwrap();
+    nodera_cad::get_entity_grips(&doc, id)
+}
+
+#[tauri::command]
+fn cad_move_grip(
+    state: tauri::State<'_, AppState>,
+    id: u64,
+    grip_index: usize,
+    new_pos: nodera_cad::Point2,
+) -> Result<nodera_cad::CadEntity, String> {
+    let mut doc = state.drafting.lock().unwrap();
+    nodera_cad::move_grip(&mut doc, id, grip_index, new_pos)
+}
+
+#[tauri::command]
+fn cad_pick_candidates(
+    state: tauri::State<'_, AppState>,
+    pt: nodera_cad::Point2,
+    tolerance: f64,
+) -> Vec<u64> {
+    let doc = state.drafting.lock().unwrap();
+    nodera_cad::pick_candidates(&doc, pt, tolerance)
+}
+
+#[tauri::command]
+fn cad_quick_select(
+    state: tauri::State<'_, AppState>,
+    layer: Option<String>,
+    geom_kind: Option<String>,
+) -> Vec<u64> {
+    let doc = state.drafting.lock().unwrap();
+    nodera_cad::quick_select(&doc, layer.as_deref(), geom_kind.as_deref())
+}
+
+#[tauri::command]
+fn cad_set_dim_style(state: tauri::State<'_, AppState>, style: nodera_cad::DimStyle) {
+    state.drafting.lock().unwrap().set_dim_style(style);
+}
+
 pub fn run() {
     let initial_file = extract_launch_nodera_arg();
     let app_state = AppState {
@@ -784,6 +1072,34 @@ pub fn run() {
             cad_set_units,
             cad_extents,
             cad_clear_all,
+            cad_move,
+            cad_copy,
+            cad_rotate,
+            cad_scale,
+            cad_mirror,
+            cad_offset,
+            cad_trim,
+            cad_extend,
+            cad_fillet,
+            cad_chamfer,
+            cad_break,
+            cad_join,
+            cad_explode,
+            cad_stretch,
+            cad_array_rect,
+            cad_array_polar,
+            cad_array_path,
+            cad_align,
+            cad_lengthen,
+            cad_divide,
+            cad_measure,
+            cad_match_props,
+            cad_pedit,
+            cad_get_grips,
+            cad_move_grip,
+            cad_pick_candidates,
+            cad_quick_select,
+            cad_set_dim_style,
             import_vsdx_dialog,
             export_vsdx_dialog,
             export_diagram_dialog,

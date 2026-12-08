@@ -3,14 +3,22 @@
 pub mod commands;
 pub mod geom;
 pub mod model;
+pub mod modify;
 pub mod rtree;
 pub mod snap;
 
 pub use commands::parse_coordinate_input;
 pub use geom::{arc_from_three_points, BBox, Point2};
 pub use model::{
-    CadDocument, CadEntity, CadLayer, CadStateSummary, ColorRef, EntityGeom, Linetype, PolyVertex,
-    Units,
+    CadDocument, CadEntity, CadLayer, CadStateSummary, ColorRef, DimKind, DimStyle, EntityGeom,
+    Linetype, PolyVertex, Units,
+};
+pub use modify::{
+    align_entities, array_path, array_polar, array_rectangular, break_entity, chamfer_entities,
+    copy_entities, divide_entity, explode_entities, extend_entity, fillet_entities,
+    get_entity_grips, join_entities, lengthen_entity, measure_entity, mirror_entities,
+    move_entities, move_grip, offset_entity, pedit_entity, pick_candidates, quick_select,
+    rotate_entities, scale_entities, stretch_entities, trim_entity, GripKind, GripPoint, PeditOp,
 };
 pub use snap::{find_osnap, SnapKind, SnapMask, SnapResult};
 
@@ -88,5 +96,221 @@ mod tests {
         assert!((pol.x - 10.0).abs() < 1e-9 && (pol.y - 30.0).abs() < 1e-9);
         let dde = parse_coordinate_input("5", base, 0.0).unwrap();
         assert!((dde.x - 15.0).abs() < 1e-9 && (dde.y - 20.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn modify_transforms_and_undo_work() {
+        let mut doc = CadDocument::new();
+        let l = doc
+            .add_entity(
+                EntityGeom::Line {
+                    start: Point2::new(0.0, 0.0),
+                    end: Point2::new(10.0, 0.0),
+                },
+                None,
+            )
+            .unwrap();
+
+        // Move
+        move_entities(&mut doc, &[l.id], 5.0, 2.0);
+        if let EntityGeom::Line { start, end } = doc.entities[&l.id].geom {
+            assert!((start.x - 5.0).abs() < 1e-9 && (end.x - 15.0).abs() < 1e-9);
+        } else {
+            panic!("expected line");
+        }
+
+        // Undo move
+        assert!(doc.undo());
+        if let EntityGeom::Line { start, .. } = doc.entities[&l.id].geom {
+            assert!(start.x.abs() < 1e-9);
+        }
+
+        // Copy + Rotate + Scale + Mirror
+        let copies = copy_entities(&mut doc, &[l.id], 0.0, 5.0);
+        assert_eq!(copies.len(), 1);
+        rotate_entities(
+            &mut doc,
+            &[copies[0].id],
+            Point2::new(0.0, 5.0),
+            std::f64::consts::FRAC_PI_2,
+        );
+        scale_entities(&mut doc, &[copies[0].id], Point2::new(0.0, 5.0), 2.0).unwrap();
+        let mirrored = mirror_entities(
+            &mut doc,
+            &[l.id],
+            Point2::new(0.0, 0.0),
+            Point2::new(0.0, 10.0),
+            false,
+        );
+        assert_eq!(mirrored.len(), 1);
+    }
+
+    #[test]
+    fn offset_trim_extend_fillet_chamfer_work() {
+        let mut doc = CadDocument::new();
+        let h = doc
+            .add_entity(
+                EntityGeom::Line {
+                    start: Point2::new(0.0, 0.0),
+                    end: Point2::new(10.0, 0.0),
+                },
+                None,
+            )
+            .unwrap();
+        let v = doc
+            .add_entity(
+                EntityGeom::Line {
+                    start: Point2::new(5.0, -5.0),
+                    end: Point2::new(5.0, 5.0),
+                },
+                None,
+            )
+            .unwrap();
+
+        // Offset
+        let off = offset_entity(&mut doc, h.id, 2.0, Point2::new(5.0, 4.0)).unwrap();
+        if let EntityGeom::Line { start, .. } = off.geom {
+            assert!((start.y - 2.0).abs() < 1e-6);
+        }
+
+        // Trim right half of horizontal line at x=8
+        let kept = trim_entity(&mut doc, h.id, Point2::new(8.0, 0.0), &[v.id]).unwrap();
+        assert_eq!(kept.len(), 1);
+        if let EntityGeom::Line { end, .. } = kept[0].geom {
+            assert!((end.x - 5.0).abs() < 1e-6);
+        }
+
+        // Fillet two perpendicular lines with radius 1.0
+        let a = doc
+            .add_entity(
+                EntityGeom::Line {
+                    start: Point2::new(20.0, 0.0),
+                    end: Point2::new(30.0, 0.0),
+                },
+                None,
+            )
+            .unwrap();
+        let b = doc
+            .add_entity(
+                EntityGeom::Line {
+                    start: Point2::new(30.0, 0.0),
+                    end: Point2::new(30.0, 10.0),
+                },
+                None,
+            )
+            .unwrap();
+        let arc = fillet_entities(&mut doc, a.id, b.id, 1.0).unwrap();
+        assert!(arc.is_some());
+
+        // Chamfer two perpendicular lines
+        let c1 = doc
+            .add_entity(
+                EntityGeom::Line {
+                    start: Point2::new(40.0, 0.0),
+                    end: Point2::new(50.0, 0.0),
+                },
+                None,
+            )
+            .unwrap();
+        let c2 = doc
+            .add_entity(
+                EntityGeom::Line {
+                    start: Point2::new(50.0, 0.0),
+                    end: Point2::new(50.0, 10.0),
+                },
+                None,
+            )
+            .unwrap();
+        let bevel = chamfer_entities(&mut doc, c1.id, c2.id, 2.0, 2.0).unwrap();
+        assert!(bevel.is_some());
+    }
+
+    #[test]
+    fn grips_and_associative_dimension_update_automatically() {
+        let mut doc = CadDocument::new();
+        let line = doc
+            .add_entity(
+                EntityGeom::Line {
+                    start: Point2::new(0.0, 0.0),
+                    end: Point2::new(10.0, 0.0),
+                },
+                None,
+            )
+            .unwrap();
+        let dim = doc
+            .add_entity(
+                EntityGeom::Dimension {
+                    dim_kind: DimKind::Linear,
+                    p1: Point2::new(0.0, 0.0),
+                    p2: Point2::new(10.0, 0.0),
+                    line_pt: Point2::new(5.0, 2.0),
+                    vertex: None,
+                    override_text: None,
+                    assoc_entity_ids: vec![line.id],
+                },
+                Some("Dimensions".into()),
+            )
+            .unwrap();
+
+        let grips = get_entity_grips(&doc, line.id);
+        assert_eq!(grips.len(), 3);
+
+        // Stretch endpoint grip #2 from (10,0) to (18,0)
+        move_grip(&mut doc, line.id, 2, Point2::new(18.0, 0.0)).unwrap();
+
+        // Associative dimension must automatically update p2 to (18, 0)!
+        if let EntityGeom::Dimension { p2, .. } = &doc.entities[&dim.id].geom {
+            assert!((p2.x - 18.0).abs() < 1e-6);
+        } else {
+            panic!("expected dimension");
+        }
+    }
+
+    #[test]
+    fn arrays_join_explode_divide_measure_pedit_work() {
+        let mut doc = CadDocument::new();
+        let l1 = doc
+            .add_entity(
+                EntityGeom::Line {
+                    start: Point2::new(0.0, 0.0),
+                    end: Point2::new(4.0, 0.0),
+                },
+                None,
+            )
+            .unwrap();
+        let l2 = doc
+            .add_entity(
+                EntityGeom::Line {
+                    start: Point2::new(4.0, 0.0),
+                    end: Point2::new(4.0, 4.0),
+                },
+                None,
+            )
+            .unwrap();
+
+        // Join into Polyline, Pedit Close, then Explode into 3 Lines
+        let pl = join_entities(&mut doc, &[l1.id, l2.id]).unwrap();
+        pedit_entity(&mut doc, pl.id, PeditOp::Close).unwrap();
+        let exploded = explode_entities(&mut doc, &[pl.id]);
+        assert_eq!(exploded.len(), 3);
+
+        // Divide & Measure
+        let div_pts = divide_entity(&mut doc, exploded[0].id, 4).unwrap();
+        assert_eq!(div_pts.len(), 3);
+        let meas_pts = measure_entity(&mut doc, exploded[0].id, 1.5).unwrap();
+        assert_eq!(meas_pts.len(), 2);
+
+        // Rectangular & Polar Arrays
+        let rect = array_rectangular(&mut doc, &[exploded[0].id], 2, 3, 5.0, 6.0);
+        assert_eq!(rect.len(), 5);
+        let polar = array_polar(
+            &mut doc,
+            &[exploded[0].id],
+            Point2::new(0.0, 0.0),
+            4,
+            std::f64::consts::TAU,
+            true,
+        );
+        assert_eq!(polar.len(), 3);
     }
 }

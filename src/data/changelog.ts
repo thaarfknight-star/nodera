@@ -20,6 +20,36 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.16.0",
+    date: "2026-12-08",
+    title: {
+      en: "Drafting Mode Milestone 2 — Full Modify Engine, Interactive Grips & Associative Dimensions",
+      fa: "فاز ۲ حالت ترسیم فنی — موتور ویرایش کامل، Grips تعاملی و اندازه‌گذاری هوشمند",
+    },
+    features: {
+      en: [
+        "Complete double-precision Rust Modify engine (`nodera-cad::modify`) with atomic Undo/Redo: Move (`M`), Copy (`CO`), Rotate (`RO`), Scale (`SC`), Mirror (`MI`), Offset (`O`), Trim (`TR`), Extend (`EX`), Fillet (`F`), Chamfer (`CHA`), Break (`BR`), Join (`J`), Explode (`X`), Stretch (`S`), Rectangular/Polar/Path Array (`AR`), Align (`AL`), Lengthen (`LEN`), Divide (`DIV`), Measure (`ME`), Match Properties (`MA`), and Pedit (`PE`).",
+        "Interactive AutoCAD Grips: blue handles on selected entities, click any handle for hot-grip stretch/move with OSNAP, Ortho, and live Dynamic Input.",
+        "Selection Cycling popup for overlapping geometry, Quick Select (`QSELECT`), Select All (`Ctrl+A`), and seamless Noun-Verb / Verb-Noun selection.",
+        "Full Dimension & Annotation suite on the Annotate Ribbon: Linear (`DLI`), Aligned (`DAL`), Angular (`DAN`), Radius (`DRA`), Diameter (`DDI`), Arc Length (`DAR`), Ordinate (`DOR`), Baseline (`DBA`), Continue (`DCO`), Quick Dim (`QDIM`), editable DimStyle (`D`), and Associative Dimensions that auto-update when geometry moves or grips are dragged.",
+      ],
+      fa: [
+        "موتور ویرایش کامل Rust با دقت `f64` و Undo/Redo اتمی: انتقال (`M`)، کپی (`CO`)، چرخش (`RO`)، مقیاس (`SC`)، آینه (`MI`)، آفست (`O`)، برش (`TR`)، امتداد (`EX`)، فیلت (`F`)، پخ (`CHA`)، شکست (`BR`)، اتصال (`J`)، تجزیه (`X`)، کشش (`S`)، آرایه مستطیلی/قطبی/مسیری (`AR`)، هم‌ترازی (`AL`)، تغییر طول (`LEN`)، تقسیم (`DIV`)، اندازه‌گذاری نقطه‌ای (`ME`)، تطبیق ویژگی (`MA`) و ویرایش چندخطی (`PE`).",
+        "گیره‌های تعاملی AutoCAD (Grips): نمایش مربع‌های آبی روی موجودیت انتخاب‌شده و امکان کشیدن/جابجایی مستقیم با OSNAP، Ortho و Dynamic Input.",
+        "منوی Selection Cycling برای انتخاب دقیق موجودیت‌های روی‌هم‌افتاده، Quick Select (`QSELECT`)، انتخاب همه (`Ctrl+A`) و انتخاب پیشینی/پسینی.",
+        "مجموعه کامل اندازه‌گذاری در نوار Annotate: خطی (`DLI`)، هم‌راستا (`DAL`)، زاویه (`DAN`)، شعاع (`DRA`)، قطر (`DDI`)، طول کمان (`DAR`)، مختصات (`DOR`)، مبنا (`DBA`)، ادامه (`DCO`)، سریع (`QDIM`)، ویرایشگر DimStyle (`D`) و اندازه‌گذاری Associative که با تغییر هندسه به‌طور خودکار به‌روز می‌شود.",
+      ],
+    },
+    fixes: {
+      en: [
+        "Added atomic Modify undo entries in `nodera-cad` so transformations, grip edits, and associative dimension updates revert in a single step.",
+      ],
+      fa: [
+        "افزودن ثبت اتمی Undo برای تمام عملیات ویرایش، Grips و به‌روزرسانی خودکار Dimensionها.",
+      ],
+    },
+  },
+  {
     version: "1.15.0",
     date: "2026-12-08",
     title: {
