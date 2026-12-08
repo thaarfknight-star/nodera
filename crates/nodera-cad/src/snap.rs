@@ -266,6 +266,18 @@ pub fn find_osnap(
                     consider(SnapKind::Endpoint, *p2, ent.id);
                 }
             }
+            EntityGeom::MText { pos, .. } | EntityGeom::BlockInsert { pos, .. } => {
+                if mask.node {
+                    consider(SnapKind::Node, *pos, ent.id);
+                }
+            }
+            EntityGeom::Hatch { boundary, .. } => {
+                if mask.endpoint {
+                    for p in boundary {
+                        consider(SnapKind::Endpoint, *p, ent.id);
+                    }
+                }
+            }
         }
     }
 

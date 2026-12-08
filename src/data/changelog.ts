@@ -20,6 +20,38 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.17.0",
+    date: "2026-12-08",
+    title: {
+      en: "Drafting Mode Milestone 3 (Blocks, Hatch, RTL Text, Paper Space & DXF 2013/PDF) + Windows Taskbar Maximize Fix",
+      fa: "فاز ۳ حالت ترسیم فنی (بلوک‌ها، هاشور، متن فارسی، Paper Space و DXF/PDF) + رفع کامل باگ تمام‌صفحه زیر تسک‌بار",
+    },
+    features: {
+      en: [
+        "Built-in Block Library (`DOOR_90`, `WINDOW_120`, `CAMERA_BULLET`, `CAMERA_DOME`, `RACK_19`, `SWITCH_24`, `OUTLET_220V`) + custom `BLOCK` (`B`), `INSERT` (`I`), `EXPLODE` (`X`), and interactive Block Palette.",
+        "Hatch engine (`H`) with ANSI31, ANSI32, ANSI37, ISO02, Solid, and Grid patterns.",
+        "Single-line `TEXT` (`T`) and multiline `MTEXT` (`MT`) with full Persian/RTL rendering in `Vazirmatn` + `Exo 2`.",
+        "Paper Space `Layout1` sheet view with A4/A3/A2/A1 frame, scaled Viewport (`1:20`, `1:50`, `1:100`, `1:200`), and Title Block.",
+        "Standard ASCII DXF 2013 (`AC1027`) Import & Export (`DXFIN`/`DXFOUT`), vector SVG Export (`SVGOUT`), vector Print/Save-to-PDF (`PLOT`), native `.nodcad` save/load, and DWG free converter guidance.",
+      ],
+      fa: [
+        "کتابخانه داخلی بلوک‌ها (درب، پنجره، دوربین بولت/دام، رک ۱۹ اینچ، سوئیچ، پریز برق) به همراه ساخت بلوک سفارشی (`BLOCK`)، درج (`INSERT`)، تجزیه (`EXPLODE`) و پنل Block Palette.",
+        "ابزار هاشور (`HATCH` / `H`) با الگوهای استاندارد ANSI31، ANSI32، ANSI37، ISO02، Solid و Grid.",
+        "متن تک‌خطی (`TEXT`) و چندخطی (`MTEXT`) با پشتیبانی کامل فارسی و RTL با فونت وزیرمتن.",
+        "فضای کاغذ (Paper Space / `Layout1`) با قاب استاندارد A4/A3/A2/A1، تنظیم مقیاس Viewport (`1:20` تا `1:200`) و Title Block.",
+        "ورود و خروج استاندارد DXF 2013 (`AC1027`)، خروجی برداری SVG، چاپ / خروجی PDF برداری (`PLOT`)، ذخیره و بارگذاری بومی `.nodcad` و راهنمای تبدیل رایگان DWG به DXF.",
+      ],
+    },
+    fixes: {
+      en: [
+        "Fixed Windows frameless maximized window extending underneath the Windows taskbar by clamping maximize and startup geometry strictly to `monitor.work_area()`.",
+      ],
+      fa: [
+        "رفع کامل مشکل رفتن پنجره تمام‌صفحه برنامه زیر تسک‌بار ویندوز با تنظیم دقیق ابعاد پنجره روی ناحیه قابل‌استفاده مانیتور (`monitor.work_area()`) در تمام حالت‌ها.",
+      ],
+    },
+  },
+  {
     version: "1.16.0",
     date: "2026-12-08",
     title: {

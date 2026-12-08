@@ -1,17 +1,22 @@
 //! `nodera-cad` — Double-precision (`f64`) 2D CAD geometric kernel for Nodera Drafting Mode.
 
+pub mod blocks;
 pub mod commands;
+pub mod dxf_io;
 pub mod geom;
 pub mod model;
 pub mod modify;
 pub mod rtree;
 pub mod snap;
 
+pub use blocks::{builtin_blocks, define_block, insert_block};
 pub use commands::parse_coordinate_input;
+pub use dxf_io::{export_dxf_2013, export_svg, import_dxf_2013};
 pub use geom::{arc_from_three_points, BBox, Point2};
 pub use model::{
-    CadDocument, CadEntity, CadLayer, CadStateSummary, ColorRef, DimKind, DimStyle, EntityGeom,
-    Linetype, PolyVertex, Units,
+    BlockDef, CadDocument, CadEntity, CadLayer, CadLayout, CadStateSummary, ColorRef, DimKind,
+    DimStyle, EntityGeom, HatchPattern, LayoutViewport, Linetype, NodCadFile, PaperSize,
+    PolyVertex, TitleBlock, Units,
 };
 pub use modify::{
     align_entities, array_path, array_polar, array_rectangular, break_entity, chamfer_entities,
@@ -312,5 +317,58 @@ mod tests {
             true,
         );
         assert_eq!(polar.len(), 3);
+    }
+
+    #[test]
+    fn blocks_hatch_and_dxf_2013_roundtrip_work() {
+        let mut doc = CadDocument::new();
+        assert!(doc.blocks.len() >= 7);
+
+        // Insert built-in DOOR_90 block & explode it
+        let door =
+            insert_block(&mut doc, "DOOR_90", Point2::new(2.0, 3.0), 1.0, 0.0, None).unwrap();
+        let exploded = explode_entities(&mut doc, &[door.id]);
+        assert_eq!(exploded.len(), 2);
+
+        // Add Persian RTL MText and ANSI31 Hatch
+        doc.add_entity(
+            EntityGeom::MText {
+                pos: Point2::new(1.0, 1.0),
+                text: "اتاق سرور مرکزی".into(),
+                height: 0.4,
+                width: 4.0,
+                rotation: 0.0,
+                rtl: true,
+            },
+            Some("Text".into()),
+        )
+        .unwrap();
+        doc.add_entity(
+            EntityGeom::Hatch {
+                boundary: vec![
+                    Point2::new(0.0, 0.0),
+                    Point2::new(4.0, 0.0),
+                    Point2::new(4.0, 3.0),
+                    Point2::new(0.0, 3.0),
+                ],
+                pattern: HatchPattern::Ansi31,
+                scale: 1.0,
+                angle_deg: 45.0,
+            },
+            None,
+        )
+        .unwrap();
+
+        // Export DXF 2013 (AC1027) and re-import into a fresh document
+        let dxf = export_dxf_2013(&doc);
+        assert!(dxf.contains("AC1027"));
+        assert!(dxf.contains("DOOR_90"));
+        let mut doc2 = CadDocument::new();
+        let imported = import_dxf_2013(&mut doc2, &dxf).unwrap();
+        assert!(imported >= 4);
+
+        // Export Paper Space SVG
+        let svg = export_svg(&doc, Some("Layout1"));
+        assert!(svg.contains("<svg") && svg.contains("Nodera CAD Project"));
     }
 }

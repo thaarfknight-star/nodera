@@ -37,6 +37,10 @@ pub enum PeditOp {
 }
 
 /// Transform a single `EntityGeom` by an arbitrary point transform + scale/rotation hints.
+pub(crate) fn translate_geom_pub(geom: &EntityGeom, dx: f64, dy: f64) -> EntityGeom {
+    transform_geom_translate(geom, dx, dy)
+}
+
 fn transform_geom_translate(geom: &EntityGeom, dx: f64, dy: f64) -> EntityGeom {
     let mv = |p: Point2| Point2::new(p.x + dx, p.y + dy);
     match geom {
@@ -103,6 +107,45 @@ fn transform_geom_translate(geom: &EntityGeom, dx: f64, dy: f64) -> EntityGeom {
             vertex: vertex.map(mv),
             override_text: override_text.clone(),
             assoc_entity_ids: assoc_entity_ids.clone(),
+        },
+        EntityGeom::MText {
+            pos,
+            text,
+            height,
+            width,
+            rotation,
+            rtl,
+        } => EntityGeom::MText {
+            pos: mv(*pos),
+            text: text.clone(),
+            height: *height,
+            width: *width,
+            rotation: *rotation,
+            rtl: *rtl,
+        },
+        EntityGeom::Hatch {
+            boundary,
+            pattern,
+            scale,
+            angle_deg,
+        } => EntityGeom::Hatch {
+            boundary: boundary.iter().map(|p| mv(*p)).collect(),
+            pattern: *pattern,
+            scale: *scale,
+            angle_deg: *angle_deg,
+        },
+        EntityGeom::BlockInsert {
+            block_name,
+            pos,
+            scale,
+            rotation,
+            attribute_tag,
+        } => EntityGeom::BlockInsert {
+            block_name: block_name.clone(),
+            pos: mv(*pos),
+            scale: *scale,
+            rotation: *rotation,
+            attribute_tag: attribute_tag.clone(),
         },
     }
 }
@@ -177,6 +220,45 @@ fn transform_geom_rotate(geom: &EntityGeom, center: Point2, angle_rad: f64) -> E
             override_text: override_text.clone(),
             assoc_entity_ids: assoc_entity_ids.clone(),
         },
+        EntityGeom::MText {
+            pos,
+            text,
+            height,
+            width,
+            rotation,
+            rtl,
+        } => EntityGeom::MText {
+            pos: rot(*pos),
+            text: text.clone(),
+            height: *height,
+            width: *width,
+            rotation: norm_angle(*rotation + angle_rad),
+            rtl: *rtl,
+        },
+        EntityGeom::Hatch {
+            boundary,
+            pattern,
+            scale,
+            angle_deg,
+        } => EntityGeom::Hatch {
+            boundary: boundary.iter().map(|p| rot(*p)).collect(),
+            pattern: *pattern,
+            scale: *scale,
+            angle_deg: *angle_deg + angle_rad.to_degrees(),
+        },
+        EntityGeom::BlockInsert {
+            block_name,
+            pos,
+            scale,
+            rotation,
+            attribute_tag,
+        } => EntityGeom::BlockInsert {
+            block_name: block_name.clone(),
+            pos: rot(*pos),
+            scale: *scale,
+            rotation: norm_angle(*rotation + angle_rad),
+            attribute_tag: attribute_tag.clone(),
+        },
     }
 }
 
@@ -250,6 +332,45 @@ fn transform_geom_scale(geom: &EntityGeom, base: Point2, factor: f64) -> EntityG
             vertex: vertex.map(sc),
             override_text: override_text.clone(),
             assoc_entity_ids: assoc_entity_ids.clone(),
+        },
+        EntityGeom::MText {
+            pos,
+            text,
+            height,
+            width,
+            rotation,
+            rtl,
+        } => EntityGeom::MText {
+            pos: sc(*pos),
+            text: text.clone(),
+            height: *height * f,
+            width: *width * f,
+            rotation: *rotation,
+            rtl: *rtl,
+        },
+        EntityGeom::Hatch {
+            boundary,
+            pattern,
+            scale,
+            angle_deg,
+        } => EntityGeom::Hatch {
+            boundary: boundary.iter().map(|p| sc(*p)).collect(),
+            pattern: *pattern,
+            scale: *scale * f,
+            angle_deg: *angle_deg,
+        },
+        EntityGeom::BlockInsert {
+            block_name,
+            pos,
+            scale,
+            rotation,
+            attribute_tag,
+        } => EntityGeom::BlockInsert {
+            block_name: block_name.clone(),
+            pos: sc(*pos),
+            scale: *scale * f,
+            rotation: *rotation,
+            attribute_tag: attribute_tag.clone(),
         },
     }
 }
@@ -329,6 +450,45 @@ fn transform_geom_mirror(geom: &EntityGeom, a: Point2, b: Point2) -> EntityGeom 
             vertex: vertex.map(mir),
             override_text: override_text.clone(),
             assoc_entity_ids: Vec::new(),
+        },
+        EntityGeom::MText {
+            pos,
+            text,
+            height,
+            width,
+            rotation,
+            rtl,
+        } => EntityGeom::MText {
+            pos: mir(*pos),
+            text: text.clone(),
+            height: *height,
+            width: *width,
+            rotation: norm_angle(2.0 * axis_ang - *rotation),
+            rtl: *rtl,
+        },
+        EntityGeom::Hatch {
+            boundary,
+            pattern,
+            scale,
+            angle_deg,
+        } => EntityGeom::Hatch {
+            boundary: boundary.iter().map(|p| mir(*p)).collect(),
+            pattern: *pattern,
+            scale: *scale,
+            angle_deg: -*angle_deg,
+        },
+        EntityGeom::BlockInsert {
+            block_name,
+            pos,
+            scale,
+            rotation,
+            attribute_tag,
+        } => EntityGeom::BlockInsert {
+            block_name: block_name.clone(),
+            pos: mir(*pos),
+            scale: *scale,
+            rotation: norm_angle(2.0 * axis_ang - *rotation),
+            attribute_tag: attribute_tag.clone(),
         },
     }
 }
@@ -1354,6 +1514,28 @@ pub fn explode_entities(doc: &mut CadDocument, ids: &[u64]) -> Vec<CadEntity> {
         if doc.is_layer_locked(&ent.layer) {
             continue;
         }
+        if let EntityGeom::BlockInsert {
+            block_name,
+            pos,
+            scale,
+            rotation,
+            ..
+        } = &ent.geom
+        {
+            if let Some(blk) = doc.blocks.iter().find(|b| b.name == *block_name).cloned() {
+                if let Some(op) = doc.remove_raw(id) {
+                    ops.push(op);
+                }
+                for g in &blk.entities {
+                    let mut child = ent.clone();
+                    child.id = doc.alloc_id();
+                    child.geom = crate::dxf_io::transform_block_geom(g, *pos, *scale, *rotation);
+                    ops.push(doc.insert_raw(child.clone()));
+                    created.push(child);
+                }
+            }
+            continue;
+        }
         if let EntityGeom::Polyline {
             vertices, closed, ..
         } = &ent.geom
@@ -1961,11 +2143,22 @@ pub fn get_entity_grips(doc: &CadDocument, id: u64) -> Vec<GripPoint> {
             point: *pos,
             kind: GripKind::Vertex,
         }],
-        EntityGeom::Text { pos, .. } => vec![GripPoint {
+        EntityGeom::Text { pos, .. }
+        | EntityGeom::MText { pos, .. }
+        | EntityGeom::BlockInsert { pos, .. } => vec![GripPoint {
             index: 0,
             point: *pos,
             kind: GripKind::Vertex,
         }],
+        EntityGeom::Hatch { boundary, .. } => boundary
+            .iter()
+            .enumerate()
+            .map(|(i, p)| GripPoint {
+                index: i,
+                point: *p,
+                kind: GripKind::Vertex,
+            })
+            .collect(),
         EntityGeom::Dimension {
             p1, p2, line_pt, ..
         } => vec![
@@ -2045,7 +2238,16 @@ pub fn move_grip(
             _ => return Err("Invalid Arc grip index.".into()),
         },
         EntityGeom::Point { pos } => *pos = new_pos,
-        EntityGeom::Text { pos, .. } => *pos = new_pos,
+        EntityGeom::Text { pos, .. }
+        | EntityGeom::MText { pos, .. }
+        | EntityGeom::BlockInsert { pos, .. } => *pos = new_pos,
+        EntityGeom::Hatch { boundary, .. } => {
+            if let Some(p) = boundary.get_mut(grip_index) {
+                *p = new_pos;
+            } else {
+                return Err("Invalid Hatch grip index.".into());
+            }
+        }
         EntityGeom::Dimension {
             p1, p2, line_pt, ..
         } => match grip_index {
@@ -2126,7 +2328,13 @@ fn distance_to_geom(pt: Point2, geom: &EntityGeom) -> f64 {
             }
         }
         EntityGeom::Point { pos } => pt.dist(*pos),
-        EntityGeom::Text { pos, .. } => pt.dist(*pos),
+        EntityGeom::Text { pos, .. }
+        | EntityGeom::MText { pos, .. }
+        | EntityGeom::BlockInsert { pos, .. } => pt.dist(*pos),
+        EntityGeom::Hatch { boundary, .. } => boundary
+            .iter()
+            .map(|p| pt.dist(*p))
+            .fold(f64::INFINITY, f64::min),
         EntityGeom::Dimension {
             p1, p2, line_pt, ..
         } => closest_point_on_segment(pt, *p1, *p2)

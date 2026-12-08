@@ -99,6 +99,76 @@ impl Default for DimStyle {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HatchPattern {
+    Ansi31,
+    Ansi32,
+    Ansi37,
+    Iso02,
+    Solid,
+    Grid,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BlockDef {
+    pub name: String,
+    pub base_point: Point2,
+    pub entities: Vec<EntityGeom>,
+    pub default_layer: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum PaperSize {
+    A4,
+    A3,
+    A2,
+    A1,
+    Letter,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LayoutViewport {
+    pub id: u64,
+    pub x_mm: f64,
+    pub y_mm: f64,
+    pub w_mm: f64,
+    pub h_mm: f64,
+    pub center: Point2,
+    pub scale_denom: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TitleBlock {
+    pub project: String,
+    pub drawing: String,
+    pub author: String,
+    pub scale_label: String,
+    pub date: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CadLayout {
+    pub name: String,
+    pub paper: PaperSize,
+    pub landscape: bool,
+    pub viewports: Vec<LayoutViewport>,
+    pub title_block: TitleBlock,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NodCadFile {
+    pub version: u32,
+    pub units: Units,
+    pub current_layer: String,
+    pub layers: Vec<CadLayer>,
+    pub dim_style: DimStyle,
+    pub blocks: Vec<BlockDef>,
+    pub layouts: Vec<CadLayout>,
+    pub entities: Vec<CadEntity>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct PolyVertex {
     pub x: f64,
@@ -158,6 +228,32 @@ pub enum EntityGeom {
         /// Associative entity IDs (updates automatically when referenced entity changes)
         #[serde(default)]
         assoc_entity_ids: Vec<u64>,
+    },
+    MText {
+        pos: Point2,
+        text: String,
+        height: f64,
+        width: f64,
+        #[serde(default)]
+        rotation: f64,
+        #[serde(default)]
+        rtl: bool,
+    },
+    Hatch {
+        boundary: Vec<Point2>,
+        pattern: HatchPattern,
+        scale: f64,
+        #[serde(default)]
+        angle_deg: f64,
+    },
+    BlockInsert {
+        block_name: String,
+        pos: Point2,
+        scale: f64,
+        #[serde(default)]
+        rotation: f64,
+        #[serde(default)]
+        attribute_tag: Option<String>,
     },
 }
 
@@ -221,6 +317,34 @@ impl EntityGeom {
                 }
                 b.inflated(0.5)
             }
+            EntityGeom::MText {
+                pos, width, height, ..
+            } => BBox {
+                min_x: pos.x,
+                min_y: pos.y - height.abs().max(0.2) * 2.0,
+                max_x: pos.x + width.abs().max(1.0),
+                max_y: pos.y + height.abs().max(0.2),
+            },
+            EntityGeom::Hatch { boundary, .. } => {
+                let mut b = BBox::empty();
+                for p in boundary {
+                    b.expand_point(*p);
+                }
+                if b.is_valid() {
+                    b
+                } else {
+                    BBox::from_point(Point2::ZERO)
+                }
+            }
+            EntityGeom::BlockInsert { pos, scale, .. } => {
+                let r = scale.abs().max(0.5);
+                BBox {
+                    min_x: pos.x - r,
+                    min_y: pos.y - r,
+                    max_x: pos.x + r,
+                    max_y: pos.y + r,
+                }
+            }
         }
     }
 
@@ -233,6 +357,9 @@ impl EntityGeom {
             EntityGeom::Point { .. } => "point",
             EntityGeom::Text { .. } => "text",
             EntityGeom::Dimension { .. } => "dimension",
+            EntityGeom::MText { .. } => "mtext",
+            EntityGeom::Hatch { .. } => "hatch",
+            EntityGeom::BlockInsert { .. } => "block_insert",
         }
     }
 }
@@ -269,6 +396,8 @@ pub struct CadStateSummary {
     pub current_layer: String,
     pub layers: Vec<CadLayer>,
     pub dim_style: DimStyle,
+    pub blocks: Vec<BlockDef>,
+    pub layouts: Vec<CadLayout>,
     pub entity_count: usize,
     pub can_undo: bool,
     pub can_redo: bool,
@@ -279,6 +408,8 @@ pub struct CadDocument {
     pub layers: Vec<CadLayer>,
     pub current_layer: String,
     pub dim_style: DimStyle,
+    pub blocks: Vec<BlockDef>,
+    pub layouts: Vec<CadLayout>,
     pub entities: HashMap<u64, CadEntity>,
     pub index: SpatialIndex,
     next_id: u64,
@@ -391,6 +522,28 @@ impl CadDocument {
             layers,
             current_layer: "0".into(),
             dim_style: DimStyle::default(),
+            blocks: crate::blocks::builtin_blocks(),
+            layouts: vec![CadLayout {
+                name: "Layout1".into(),
+                paper: PaperSize::A3,
+                landscape: true,
+                viewports: vec![LayoutViewport {
+                    id: 1,
+                    x_mm: 20.0,
+                    y_mm: 20.0,
+                    w_mm: 380.0,
+                    h_mm: 225.0,
+                    center: Point2::ZERO,
+                    scale_denom: 100.0,
+                }],
+                title_block: TitleBlock {
+                    project: "Nodera CAD Project".into(),
+                    drawing: "Floor Plan / Technical Sheet".into(),
+                    author: "Nodera".into(),
+                    scale_label: "1:100".into(),
+                    date: "2026-12-08".into(),
+                },
+            }],
             entities: HashMap::new(),
             index: SpatialIndex::new(),
             next_id: 1,
@@ -405,6 +558,8 @@ impl CadDocument {
             current_layer: self.current_layer.clone(),
             layers: self.layers.clone(),
             dim_style: self.dim_style,
+            blocks: self.blocks.clone(),
+            layouts: self.layouts.clone(),
             entity_count: self.entities.len(),
             can_undo: !self.undo_stack.is_empty(),
             can_redo: !self.redo_stack.is_empty(),
@@ -698,6 +853,56 @@ impl CadDocument {
             self.current_layer = "0".into();
         }
         Ok(())
+    }
+
+    pub fn upsert_layout(&mut self, layout: CadLayout) {
+        if let Some(existing) = self.layouts.iter_mut().find(|l| l.name == layout.name) {
+            *existing = layout;
+        } else {
+            self.layouts.push(layout);
+        }
+    }
+
+    pub fn to_nodcad_file(&self) -> NodCadFile {
+        let mut ents: Vec<CadEntity> = self.entities.values().cloned().collect();
+        ents.sort_by_key(|e| e.id);
+        NodCadFile {
+            version: 1,
+            units: self.units,
+            current_layer: self.current_layer.clone(),
+            layers: self.layers.clone(),
+            dim_style: self.dim_style,
+            blocks: self.blocks.clone(),
+            layouts: self.layouts.clone(),
+            entities: ents,
+        }
+    }
+
+    pub fn load_nodcad_file(&mut self, file: NodCadFile) {
+        self.units = file.units;
+        self.current_layer = file.current_layer;
+        if !file.layers.is_empty() {
+            self.layers = file.layers;
+        }
+        self.dim_style = file.dim_style;
+        if !file.blocks.is_empty() {
+            self.blocks = file.blocks;
+        }
+        if !file.layouts.is_empty() {
+            self.layouts = file.layouts;
+        }
+        self.entities.clear();
+        self.index = SpatialIndex::new();
+        let mut max_id = 0u64;
+        for ent in file.entities {
+            max_id = max_id.max(ent.id);
+            let b = ent.bbox();
+            self.index.insert(ent.id, b);
+            self.entities.insert(ent.id, ent);
+        }
+        self.next_id = max_id + 1;
+        self.undo_stack.clear();
+        self.redo_stack.clear();
     }
 
     pub fn set_dim_style(&mut self, style: DimStyle) {
