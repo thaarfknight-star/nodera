@@ -50,7 +50,11 @@ uniform float uOpacity;
 uniform vec3 uCameraPos;
 uniform int uFlatMode;
 uniform int uSelected;
+uniform float uExposure;
 out vec4 fragColor;
+vec3 acesToneMap(vec3 x) {
+  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+}
 void main() {
   if (uFlatMode == 1) {
     fragColor = vec4(uBaseColor, uOpacity);
@@ -69,8 +73,10 @@ void main() {
   float spec = pow(max(dot(N, H1), 0.0), shininess) * mix(0.25, 0.95, uMetallic);
 
   vec3 hemi = mix(vec3(0.22, 0.25, 0.30), vec3(0.42, 0.46, 0.52), N.y * 0.5 + 0.5);
-  vec3 col = uBaseColor * (hemi + vec3(1.0, 0.98, 0.94) * diff1 * 0.78 + vec3(0.7, 0.84, 1.0) * diff2);
-  col += mix(vec3(1.0), uBaseColor, uMetallic) * spec * 0.55;
+  float contactAo = mix(0.76, 1.0, smoothstep(0.0, 0.45, max(vWorldPos.y, 0.0)));
+  vec3 col = uBaseColor * contactAo * (hemi + vec3(1.0, 0.98, 0.94) * diff1 * 0.82 + vec3(0.7, 0.84, 1.0) * diff2);
+  col += mix(vec3(1.0), uBaseColor, uMetallic) * spec * 0.62;
+  col = acesToneMap(col * uExposure);
   if (uSelected == 1) {
     float rim = pow(1.0 - max(dot(N, V), 0.0), 2.2);
     col = mix(col, vec3(0.09, 0.55, 1.0), 0.18 + rim * 0.45);
@@ -106,9 +112,10 @@ export class NoderaWebGL2Renderer {
   private uCameraPos: WebGLUniformLocation | null;
   private uFlatMode: WebGLUniformLocation | null;
   private uSelected: WebGLUniformLocation | null;
+  private uExposure: WebGLUniformLocation | null;
 
   constructor(canvas: HTMLCanvasElement) {
-    const gl = canvas.getContext("webgl2", { antialias: true, alpha: false });
+    const gl = canvas.getContext("webgl2", { antialias: true, alpha: true, preserveDrawingBuffer: true });
     if (!gl) {
       throw new Error("WebGL2 is not available on this device.");
     }
@@ -133,6 +140,7 @@ export class NoderaWebGL2Renderer {
     this.uCameraPos = gl.getUniformLocation(prog, "uCameraPos");
     this.uFlatMode = gl.getUniformLocation(prog, "uFlatMode");
     this.uSelected = gl.getUniformLocation(prog, "uSelected");
+    this.uExposure = gl.getUniformLocation(prog, "uExposure");
 
     this.initGrid(24, 1.0);
   }
@@ -214,10 +222,14 @@ export class NoderaWebGL2Renderer {
     showGrid: boolean,
     isDark: boolean,
     camOverride?: { eye: { x: number; y: number; z: number }; target: { x: number; y: number; z: number }; fovDeg: number } | null,
+    exposure = 1.15,
+    transparentBg = false,
   ): Float32Array {
     const gl = this.gl;
     gl.viewport(0, 0, width, height);
-    if (isDark) {
+    if (transparentBg) {
+      gl.clearColor(0.0, 0.0, 0.0, 0.0);
+    } else if (isDark) {
       gl.clearColor(0.055, 0.068, 0.098, 1.0);
     } else {
       gl.clearColor(0.945, 0.96, 0.985, 1.0);
@@ -241,6 +253,7 @@ export class NoderaWebGL2Renderer {
     gl.useProgram(this.program);
     gl.uniformMatrix4fv(this.uViewProj, false, vp);
     gl.uniform3f(this.uCameraPos, eye.x, eye.y, eye.z);
+    gl.uniform1f(this.uExposure, exposure);
 
     // 1. Ground Grid
     if (showGrid && this.gridVao) {
