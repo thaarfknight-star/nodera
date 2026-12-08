@@ -76,31 +76,39 @@ pub fn build_bom(doc: &Document) -> Vec<BomRow> {
             .map(|fp| fp.pixels_per_meter.max(1.0) as f64)
             .unwrap_or(40.0);
         for conn in &page.connectors {
-            let label = match conn.cable_type {
-                Some(ct) => format!("{ct:?}"),
-                None => format!("{:?}", conn.media),
-            };
+            if !conn.enabled {
+                continue;
+            }
+            let label = format!("{:?}", conn.cable_type);
             if label.to_lowercase().contains("wireless") || label.to_lowercase().contains("wifi") {
                 continue;
             }
-            let mut px_len = 0.0_f64;
-            if conn.points.len() >= 2 {
-                for w in conn.points.windows(2) {
-                    let dx = (w[1].x - w[0].x) as f64;
-                    let dy = (w[1].y - w[0].y) as f64;
-                    px_len += dx.hypot(dy);
-                }
+            let meters = if let Some(explicit) = conn.length_meters {
+                explicit.max(0.0) as f64
             } else {
-                let s_from = page.shapes.iter().find(|s| s.id == conn.from_shape);
-                let s_to = page.shapes.iter().find(|s| s.id == conn.to_shape);
-                if let (Some(a), Some(b)) = (s_from, s_to) {
-                    let dx = ((a.rect.x + a.rect.w * 0.5) - (b.rect.x + b.rect.w * 0.5)) as f64;
-                    let dy = ((a.rect.y + a.rect.h * 0.5) - (b.rect.y + b.rect.h * 0.5)) as f64;
-                    px_len = dx.hypot(dy);
+                let mut pts: Vec<(f64, f64)> = Vec::new();
+                if let Some(a) = page.shapes.iter().find(|s| s.id == conn.from.shape_id) {
+                    pts.push((
+                        (a.rect.x + a.rect.w * 0.5) as f64,
+                        (a.rect.y + a.rect.h * 0.5) as f64,
+                    ));
                 }
-            }
-            if px_len > 0.5 {
-                let meters = px_len / ppm;
+                for mp in &conn.manual_points {
+                    pts.push((mp.x as f64, mp.y as f64));
+                }
+                if let Some(b) = page.shapes.iter().find(|s| s.id == conn.to.shape_id) {
+                    pts.push((
+                        (b.rect.x + b.rect.w * 0.5) as f64,
+                        (b.rect.y + b.rect.h * 0.5) as f64,
+                    ));
+                }
+                let px_len: f64 = pts
+                    .windows(2)
+                    .map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1))
+                    .sum();
+                px_len / ppm
+            };
+            if meters > 0.05 {
                 let entry = cable_meters.entry(label).or_insert((0.0, 0));
                 entry.0 += meters;
                 entry.1 += 1;
