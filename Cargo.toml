@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/nodera-core",
     "crates/nodera-cad",
+  "crates/nodera-3d",
     "crates/nodera-render",
     "crates/nodera-io",
     "crates/nodera-installer-core",
@@ -11,7 +12,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.18.0"
+version = "1.19.0"
 edition = "2021"
 authors = ["Taha Arefi"]
 license = "MIT OR Apache-2.0"
