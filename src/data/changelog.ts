@@ -20,6 +20,36 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.18.0",
+    date: "2026-12-08",
+    title: {
+      en: "Drafting Mode Milestone 4 — Network Mode Integration, Auto Cable BOM, Image Underlay Calibration & Unified Nodera Theme",
+      fa: "فاز ۴ حالت ترسیم فنی — یکپارچگی با حالت شبکه، متراژ خودکار کابل در BOM، کالیبراسیون زیرلایه تصویر و ظاهر یکپارچه Nodera",
+    },
+    features: {
+      en: [
+        "Unified Drafting Mode UI completely with Nodera's native Light & Dark theme tokens (`--bg`, `--panel`, `--panel-alt`, `--border`, `--accent`, `Vazirmatn` + `Exo 2`), including theme-aware Canvas2D background with instant Light/Dark canvas toggle.",
+        "One-click **Send to Network** (`SENDTONET`): exports the active CAD floor plan as a true-scale vector underlay (`pixels_per_meter` computed directly from CAD units) straight into Network Mode for accurate camera FOV range and device placement.",
+        "Automatic real-scale **Cable Length BOM** in `nodera-io`: aggregates routed cable runs in meters per cable type using the calibrated floor plan scale.",
+        "Image Underlay (`IMAGEATTACH`) with opacity control and 2-point **Scale Calibration** (`CALIBRATE`) to trace architectural floor plans at 1:1 real-world scale.",
+      ],
+      fa: [
+        "یکپارچه‌سازی کامل ظاهر حالت ترسیم فنی (نوار ابزار، پنل‌ها، خط فرمان و نوار وضعیت) با تم روشن و تاریک اصلی Nodera به‌همراه بوم تطبیقی (و دکمه تغییر سریع بوم روشن/تیره).",
+        "انتقال یک‌کلیک نقشه CAD به حالت شبکه (`ارسال به شبکه` / `SENDTONET`): تبدیل خودکار پلان به زیرلایه برداری با مقیاس واقعی متری (`pixels_per_meter`) برای تنظیم دقیق برد دوربین‌ها و چیدمان تجهیزات.",
+        "محاسبه خودکار **متراژ واقعی کابل‌ها در BOM** (پیش‌نمایش، CSV و Excel) بر اساس طول مسیر کابل و مقیاس واقعی نقشه.",
+        "ورود زیرلایه تصویر (`IMAGEATTACH`) با تنظیم شفافیت و **کالیبراسیون مقیاس دونقطه‌ای** (`CALIBRATE`) برای ترسیم دقیق ۱:۱ روی عکس یا اسکن پلان.",
+      ],
+    },
+    fixes: {
+      en: [
+        "Automatically adapts light-colored CAD layers (such as white `Walls` or `0`) to crisp dark ink when displayed on Nodera's Light Canvas or Paper Space.",
+      ],
+      fa: [
+        "تطبیق خودکار رنگ خطوط روشن (مثل لایه دیوارها) به رنگ تیره و خوانا در حالت بوم روشن Nodera و فضای کاغذ (Paper Space).",
+      ],
+    },
+  },
+  {
     version: "1.17.0",
     date: "2026-12-08",
     title: {

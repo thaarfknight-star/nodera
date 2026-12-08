@@ -247,7 +247,8 @@ export type DraftingTool =
   | "hatch"
   | "text"
   | "mtext"
-  | "insert_block";
+  | "insert_block"
+  | "calibrate_underlay";
 
 export const AUTOCAD_ALIASES: Record<string, string> = {
   L: "LINE",
@@ -319,6 +320,11 @@ export const AUTOCAD_ALIASES: Record<string, string> = {
   DXFOUT: "DXFOUT",
   DXFIN: "DXFIN",
   SVGOUT: "SVGOUT",
+  IMAGE: "IMAGEATTACH",
+  IMAGEATTACH: "IMAGEATTACH",
+  CALIBRATE: "CALIBRATE",
+  CAL: "CALIBRATE",
+  SENDTONET: "SENDTONET",
 };
 
 export const ALL_COMMAND_NAMES: string[] = [
@@ -384,6 +390,9 @@ export const ALL_COMMAND_NAMES: string[] = [
   "DXFOUT",
   "DXFIN",
   "SVGOUT",
+  "IMAGEATTACH",
+  "CALIBRATE",
+  "SENDTONET",
   "CLEAR",
 ];
 

@@ -67,7 +67,56 @@ pub fn build_bom(doc: &Document) -> Vec<BomRow> {
         }
     }
 
-    groups
+    // Real-scale automatic cable length BOM aggregation (uses CAD/FloorPlan pixels_per_meter)
+    let mut cable_meters: BTreeMap<String, (f64, usize)> = BTreeMap::new();
+    for page in &doc.pages {
+        let ppm = page
+            .floor_plan
+            .as_ref()
+            .map(|fp| fp.pixels_per_meter.max(1.0) as f64)
+            .unwrap_or(40.0);
+        for conn in &page.connectors {
+            if !conn.enabled {
+                continue;
+            }
+            let label = format!("{:?}", conn.cable_type);
+            if label.to_lowercase().contains("wireless") || label.to_lowercase().contains("wifi") {
+                continue;
+            }
+            let meters = if let Some(explicit) = conn.length_meters {
+                explicit.max(0.0) as f64
+            } else {
+                let mut pts: Vec<(f64, f64)> = Vec::new();
+                if let Some(a) = page.shapes.iter().find(|s| s.id == conn.from.shape_id) {
+                    pts.push((
+                        (a.rect.x + a.rect.w * 0.5) as f64,
+                        (a.rect.y + a.rect.h * 0.5) as f64,
+                    ));
+                }
+                for mp in &conn.manual_points {
+                    pts.push((mp.x as f64, mp.y as f64));
+                }
+                if let Some(b) = page.shapes.iter().find(|s| s.id == conn.to.shape_id) {
+                    pts.push((
+                        (b.rect.x + b.rect.w * 0.5) as f64,
+                        (b.rect.y + b.rect.h * 0.5) as f64,
+                    ));
+                }
+                let px_len: f64 = pts
+                    .windows(2)
+                    .map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1))
+                    .sum();
+                px_len / ppm
+            };
+            if meters > 0.05 {
+                let entry = cable_meters.entry(label).or_insert((0.0, 0));
+                entry.0 += meters;
+                entry.1 += 1;
+            }
+        }
+    }
+
+    let mut rows: Vec<BomRow> = groups
         .into_iter()
         .map(|((equipment_type, model, brand), acc)| BomRow {
             equipment_type,
@@ -78,7 +127,21 @@ pub fn build_bom(doc: &Document) -> Vec<BomRow> {
             total_rack_u: acc.rack_u,
             locations: acc.locs.join("; "),
         })
-        .collect()
+        .collect();
+
+    for (cable_name, (meters, runs)) in cable_meters {
+        rows.push(BomRow {
+            equipment_type: format!("Cable: {cable_name} (کابل)"),
+            model: format!("{meters:.1} m ({runs} runs)"),
+            brand: "Auto-Measured (CAD Scale)".into(),
+            quantity: meters.ceil().max(1.0) as usize,
+            total_watts: 0,
+            total_rack_u: 0,
+            locations: format!("Total {meters:.1} m"),
+        });
+    }
+
+    rows
 }
 
 fn csv_escape(s: &str) -> String {

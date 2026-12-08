@@ -3663,7 +3663,30 @@ export default function App() {
           </section>
         </div>
       ) : editorMode === "cad" ? (
-        <DraftingWorkspace lang={lang} />
+        <DraftingWorkspace
+          lang={lang}
+          themeMode={themeMode}
+          onSendToNetwork={(payload) => {
+            mutateActivePage((pg) => ({
+              ...pg,
+              floor_plan: {
+                name: payload.name,
+                format: "svg",
+                data_url: payload.dataUrl,
+                x: 60,
+                y: 60,
+                width: payload.widthPx,
+                height: payload.heightPx,
+                opacity: 0.85,
+                visible: true,
+                locked: true,
+                invert_in_dark: true,
+                pixels_per_meter: payload.pixelsPerMeter,
+              },
+            }));
+            switchEditorMode("network");
+          }}
+        />
       ) : (
         <>
           {readOnlyMode && (
