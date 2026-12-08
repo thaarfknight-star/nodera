@@ -1397,6 +1397,44 @@ fn n3d_extrude_from_drafting(
     Ok(created)
 }
 
+#[tauri::command]
+fn n3d_update_meta(
+    state: tauri::State<'_, AppState>,
+    id: u64,
+    meta: nodera_3d::DeviceMeta,
+) -> Result<nodera_3d::SceneNode, String> {
+    state.scene3d.lock().unwrap().update_meta(id, meta)
+}
+
+#[tauri::command]
+fn n3d_analyze_coverage(
+    state: tauri::State<'_, AppState>,
+    grid_step_m: f32,
+) -> nodera_3d::CoverageReport {
+    let scene = state.scene3d.lock().unwrap();
+    nodera_3d::analyze_coverage(&scene, grid_step_m)
+}
+
+#[tauri::command]
+fn n3d_add_cable(
+    state: tauri::State<'_, AppState>,
+    from_id: u64,
+    to_id: u64,
+    cable_type: String,
+    tray_y: f32,
+) -> Result<nodera_3d::CableRun3D, String> {
+    state
+        .scene3d
+        .lock()
+        .unwrap()
+        .add_cable(from_id, to_id, cable_type, tray_y)
+}
+
+#[tauri::command]
+fn n3d_delete_cable(state: tauri::State<'_, AppState>, cable_id: u64) -> bool {
+    state.scene3d.lock().unwrap().delete_cable(cable_id)
+}
+
 pub fn run() {
     let initial_file = extract_launch_nodera_arg();
     let app_state = AppState {
@@ -1514,6 +1552,10 @@ pub fn run() {
             n3d_add_wall_opening,
             n3d_add_equipment,
             n3d_extrude_from_drafting,
+            n3d_update_meta,
+            n3d_analyze_coverage,
+            n3d_add_cable,
+            n3d_delete_cable,
             import_vsdx_dialog,
             export_vsdx_dialog,
             export_diagram_dialog,

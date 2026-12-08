@@ -56,6 +56,50 @@ export type NodeKind =
   | { kind: "equipment"; equip: EquipmentKind }
   | { kind: "group" };
 
+export interface DeviceMeta {
+  label: string;
+  ip: string;
+  model: string;
+  status: string;
+  fov_deg: number;
+  range_m: number;
+  tilt_deg: number;
+}
+
+export interface CoverageCell {
+  x: number;
+  z: number;
+  camera_count: number;
+}
+
+export interface CoverageReport {
+  cell_size_m: number;
+  cells: CoverageCell[];
+  total_cells: number;
+  covered_cells: number;
+  blind_spot_cells: number;
+  coverage_percent: number;
+}
+
+export interface CableRun3D {
+  id: number;
+  from_id: number;
+  to_id: number;
+  cable_type: string;
+  points: Vec3[];
+  length_m: number;
+}
+
+export function isCameraNode(n: SceneNode): boolean {
+  return (
+    n.kind.kind === "equipment" &&
+    (n.kind.equip === "camera_bullet" ||
+      n.kind.equip === "camera_dome" ||
+      n.kind.equip === "camera_ptz" ||
+      n.kind.equip === "camera_fisheye")
+  );
+}
+
 export interface SceneNode {
   id: number;
   name: string;
@@ -68,6 +112,7 @@ export interface SceneNode {
   scale: Vec3;
   kind: NodeKind;
   material: PbrMaterial;
+  meta: DeviceMeta;
 }
 
 export interface Light3D {
@@ -79,6 +124,8 @@ export interface Light3D {
 
 export interface SceneSnapshot {
   nodes: SceneNode[];
+  cables: CableRun3D[];
+  total_cable_meters: number;
   lights: Light3D[];
   material_presets: PbrMaterial[];
   can_undo: boolean;

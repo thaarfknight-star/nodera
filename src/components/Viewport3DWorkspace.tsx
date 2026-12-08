@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
+  isCameraNode,
   mat4Identity,
   projectToScreen,
+  type CoverageReport,
   type BuildingSpec,
   type DisplayMode3D,
   type EquipmentKind,
@@ -60,6 +62,12 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
   const [glError, setGlError] = useState<string | null>(null);
   const [tab3d, setTab3d] = useState<"building" | "equipment" | "primitives">("building");
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  // Milestone 3: 3D FOV Cones, Blind-Spot Coverage Heatmap, Simulated Camera View, 3D Cables, Persian Billboards
+  const [showFovCones, setShowFovCones] = useState(true);
+  const [showLabels, setShowLabels] = useState(true);
+  const [coverage, setCoverage] = useState<CoverageReport | null>(null);
+  const [cameraViewId, setCameraViewId] = useState<number | null>(null);
+  const [cableStartId, setCableStartId] = useState<number | null>(null);
 
   const [camera, setCamera] = useState<OrbitCamera>({
     target: { x: 0, y: 1.0, z: 0 },
@@ -141,6 +149,29 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
     return () => ro.disconnect();
   }, []);
 
+  const cameraViewNode = useMemo(
+    () => (cameraViewId != null ? scene?.nodes.find((n) => n.id === cameraViewId) ?? null : null),
+    [cameraViewId, scene],
+  );
+
+  const camOverride = useMemo(() => {
+    if (!cameraViewNode) return null;
+    const yawRad = (cameraViewNode.rotation_deg.y * Math.PI) / 180;
+    const tiltRad = ((cameraViewNode.meta?.tilt_deg ?? -15) * Math.PI) / 180;
+    const eye = {
+      x: cameraViewNode.position.x + Math.sin(yawRad) * 0.25,
+      y: cameraViewNode.position.y - 0.05,
+      z: cameraViewNode.position.z + Math.cos(yawRad) * 0.25,
+    };
+    const target = {
+      x: eye.x + Math.sin(yawRad) * Math.cos(tiltRad) * 5,
+      y: eye.y + Math.sin(tiltRad) * 5,
+      z: eye.z + Math.cos(yawRad) * Math.cos(tiltRad) * 5,
+    };
+    const fov = Math.max(30, Math.min(125, cameraViewNode.meta?.fov_deg ?? 78));
+    return { eye, target, fovDeg: fov };
+  }, [cameraViewNode]);
+
   // Render WebGL2 frame whenever state/camera/theme changes
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -159,8 +190,9 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
       displayMode,
       showGrid,
       isDark,
+      camOverride,
     );
-  }, [camera, canvasSize, displayMode, isDark, scene, selectedId, showGrid]);
+  }, [camOverride, camera, canvasSize, displayMode, isDark, scene, selectedId, showGrid]);
 
   const selectedNode = useMemo(
     () => scene?.nodes.find((n) => n.id === selectedId) ?? null,
@@ -282,6 +314,21 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
     }
   }, [isFa, refreshScene]);
 
+  const runCoverageAnalysis = useCallback(async () => {
+    if (coverage) {
+      setCoverage(null);
+      setStatusMsg(null);
+      return;
+    }
+    const rep = await invoke<CoverageReport>("n3d_analyze_coverage", { gridStepM: 0.75 });
+    setCoverage(rep);
+    setStatusMsg(
+      isFa
+        ? `پوشش دید: ${rep.coverage_percent.toFixed(1)}٪ (${rep.blind_spot_cells} نقطه کور)`
+        : `Coverage: ${rep.coverage_percent.toFixed(1)}% (${rep.blind_spot_cells} blind cells)`,
+    );
+  }, [coverage, isFa]);
+
   const commitTransform = useCallback(
     async (node: SceneNode, pos: Vec3, rot: Vec3, sc: Vec3) => {
       await invoke("n3d_transform_node", {
@@ -327,6 +374,7 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
         void invoke<boolean>("n3d_redo").then(() => refreshScene());
         return;
       }
+      if (e.key === "Escape") { setCameraViewId(null); setCableStartId(null); return; }
       if (k === "w") setGizmoMode("move");
       else if (k === "e") setGizmoMode("rotate");
       else if (k === "r") setGizmoMode("scale");
@@ -373,6 +421,19 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
           bestDist = d;
           bestId = n.id;
         }
+      }
+      if (cableStartId != null && bestId != null && bestId !== cableStartId) {
+        void invoke("n3d_add_cable", {
+          fromId: cableStartId,
+          toId: bestId,
+          cableType: "Cat6 PoE",
+          trayY: 2.75,
+        }).then(() => {
+          setCableStartId(null);
+          setStatusMsg(isFa ? "کابل سه‌بعدی روی سینی سقف مسیریابی شد." : "3D ceiling-tray cable routed.");
+          return refreshScene();
+        });
+        return;
       }
       setSelectedId(bestId);
     }
@@ -656,6 +717,49 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
           </div>
 
           <div className="drafting-group">
+            <button className={`btn ${showFovCones ? "active" : ""}`} onClick={() => setShowFovCones((v) => !v)}>
+              🔦 {isFa ? "مخروط دید" : "FOV Cones"}
+            </button>
+            <button className={`btn ${coverage ? "active" : ""}`} onClick={() => void runCoverageAnalysis()}>
+              🛡 {isFa ? "تحلیل نقاط کور" : "Blind Spots"}
+            </button>
+            <button
+              className={`btn ${cameraViewId != null ? "active" : ""}`}
+              onClick={() => {
+                if (cameraViewId != null) {
+                  setCameraViewId(null);
+                } else if (selectedNode && isCameraNode(selectedNode)) {
+                  setCameraViewId(selectedNode.id);
+                } else {
+                  const firstCam = scene?.nodes.find(isCameraNode);
+                  if (firstCam) setCameraViewId(firstCam.id);
+                  else setStatusMsg(isFa ? "ابتدا یک دوربین به صحنه اضافه کنید." : "Add a CCTV camera first.");
+                }
+              }}
+            >
+              👁 {isFa ? "نمای دوربین" : "Cam View"}
+            </button>
+            <button
+              className={`btn ${cableStartId != null ? "active" : ""}`}
+              onClick={() => {
+                if (cableStartId != null) {
+                  setCableStartId(null);
+                } else if (selectedId != null) {
+                  setCableStartId(selectedId);
+                  setStatusMsg(isFa ? "روی تجهیز مقصد کلیک کنید تا کابل ۳بعدی کشیده شود." : "Click destination equipment to route 3D cable.");
+                } else {
+                  setStatusMsg(isFa ? "ابتدا تجهیز مبدا را انتخاب کنید." : "Select source equipment first.");
+                }
+              }}
+            >
+              🔌 {isFa ? "کابل ۳بعدی" : "3D Cable"}
+            </button>
+            <button className={`btn ${showLabels ? "active" : ""}`} onClick={() => setShowLabels((v) => !v)}>
+              🏷 {isFa ? "برچسب" : "Labels"}
+            </button>
+          </div>
+
+          <div className="drafting-group">
             <button
               className="btn"
               disabled={!scene?.can_undo}
@@ -745,6 +849,212 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
             onWheel={onWheel}
             onContextMenu={(e) => e.preventDefault()}
           />
+
+          {/* Milestone 3 SVG Projection Overlay: Coverage Heatmap, 3D Volumetric FOV Cones, 3D Cables & Persian/RTL Billboards */}
+          {scene && (
+            <svg
+              width={canvasSize.w}
+              height={canvasSize.h}
+              style={{ position: "absolute", inset: 0, pointerEvents: "none" }}
+            >
+              {/* 1. Ray-Cast Blind-Spot & Coverage Heatmap */}
+              {coverage &&
+                coverage.cells.map((cell, idx) => {
+                  const p = projectToScreen({ x: cell.x, y: 0.04, z: cell.z }, vpMatrixRef.current, canvasSize.w, canvasSize.h);
+                  if (!p.visible) return null;
+                  const fill =
+                    cell.camera_count === 0
+                      ? "rgba(239, 68, 68, 0.36)"
+                      : cell.camera_count === 1
+                        ? "rgba(34, 197, 94, 0.38)"
+                        : "rgba(0, 229, 229, 0.45)";
+                  return <circle key={idx} cx={p.x} cy={p.y} r={5} fill={fill} />;
+                })}
+
+              {/* 2. Volumetric 3D Camera FOV Cones */}
+              {showFovCones &&
+                cameraViewId == null &&
+                scene.nodes.filter((n) => n.visible && isCameraNode(n)).map((cam) => {
+                  const o = projectToScreen(cam.position, vpMatrixRef.current, canvasSize.w, canvasSize.h);
+                  if (!o.visible) return null;
+                  const range = Math.max(2, cam.meta?.range_m ?? 10);
+                  const fov = cam.meta?.fov_deg ?? 78;
+                  const yaw = (cam.rotation_deg.y * Math.PI) / 180;
+                  const tilt = ((cam.meta?.tilt_deg ?? -18) * Math.PI) / 180;
+                  if (fov >= 350) {
+                    const ringPts: string[] = [];
+                    for (let i = 0; i < 20; i++) {
+                      const a = (i / 20) * Math.PI * 2;
+                      const wp = { x: cam.position.x + Math.cos(a) * range, y: 0.08, z: cam.position.z + Math.sin(a) * range };
+                      const sp = projectToScreen(wp, vpMatrixRef.current, canvasSize.w, canvasSize.h);
+                      if (sp.visible) ringPts.push(`${sp.x},${sp.y}`);
+                    }
+                    return (
+                      <polygon
+                        key={`fov-${cam.id}`}
+                        points={ringPts.join(" ")}
+                        fill="rgba(0, 229, 229, 0.16)"
+                        stroke="#00e5e5"
+                        strokeWidth={1.2}
+                      />
+                    );
+                  }
+                  const halfH = ((fov * 0.5) * Math.PI) / 180;
+                  const halfV = halfH * 0.6;
+                  const corners = [
+                    { yw: yaw - halfH, pt: tilt + halfV },
+                    { yw: yaw + halfH, pt: tilt + halfV },
+                    { yw: yaw + halfH, pt: tilt - halfV },
+                    { yw: yaw - halfH, pt: tilt - halfV },
+                  ].map(({ yw, pt }) => {
+                    const cy = Math.max(0.05, cam.position.y + Math.sin(pt) * range);
+                    return projectToScreen(
+                      {
+                        x: cam.position.x + Math.sin(yw) * Math.cos(pt) * range,
+                        y: cy,
+                        z: cam.position.z + Math.cos(yw) * Math.cos(pt) * range,
+                      },
+                      vpMatrixRef.current,
+                      canvasSize.w,
+                      canvasSize.h,
+                    );
+                  });
+                  if (corners.some((c) => !c.visible)) return null;
+                  return (
+                    <g key={`fov-${cam.id}`}>
+                      <polygon
+                        points={`${o.x},${o.y} ${corners[0].x},${corners[0].y} ${corners[1].x},${corners[1].y}`}
+                        fill="rgba(0, 229, 229, 0.14)"
+                        stroke="rgba(0, 229, 229, 0.65)"
+                        strokeWidth={1}
+                      />
+                      <polygon
+                        points={`${o.x},${o.y} ${corners[2].x},${corners[2].y} ${corners[3].x},${corners[3].y}`}
+                        fill="rgba(0, 229, 229, 0.16)"
+                        stroke="rgba(0, 229, 229, 0.65)"
+                        strokeWidth={1}
+                      />
+                      <polygon
+                        points={corners.map((c) => `${c.x},${c.y}`).join(" ")}
+                        fill="rgba(22, 139, 255, 0.10)"
+                        stroke="rgba(0, 229, 229, 0.55)"
+                        strokeDasharray="4 3"
+                        strokeWidth={1}
+                      />
+                    </g>
+                  );
+                })}
+
+              {/* 3. 3D Ceiling-Tray Cable Runs */}
+              {scene.cables.map((cab) => {
+                const pts = cab.points
+                  .map((pt) => projectToScreen(pt, vpMatrixRef.current, canvasSize.w, canvasSize.h))
+                  .filter((s) => s.visible);
+                if (pts.length < 2) return null;
+                const mid = pts[Math.floor(pts.length / 2)];
+                return (
+                  <g key={`cab-${cab.id}`}>
+                    <polyline
+                      points={pts.map((p) => `${p.x},${p.y}`).join(" ")}
+                      fill="none"
+                      stroke="#22c55e"
+                      strokeWidth={2.4}
+                    />
+                    <rect x={mid.x - 26} y={mid.y - 11} width={52} height={17} rx={4} fill="rgba(11,14,22,0.85)" />
+                    <text x={mid.x} y={mid.y + 1} textAnchor="middle" fontSize={10} fontWeight={700} fill="#22c55e">
+                      {cab.length_m.toFixed(1)}m
+                    </text>
+                  </g>
+                );
+              })}
+
+              {/* 4. 3D Persian/RTL Equipment Billboard Labels */}
+              {showLabels &&
+                cameraViewId == null &&
+                scene.nodes
+                  .filter((n) => n.visible && n.kind.kind === "equipment")
+                  .map((n) => {
+                    const sp = projectToScreen(
+                      { x: n.position.x, y: n.position.y + 0.55, z: n.position.z },
+                      vpMatrixRef.current,
+                      canvasSize.w,
+                      canvasSize.h,
+                    );
+                    if (!sp.visible) return null;
+                    const title = n.meta?.label || n.name;
+                    const sub = n.meta?.ip ? `${n.meta.ip} • ${n.meta.status}` : n.meta?.model || "";
+                    const w = Math.max(84, Math.max(title.length, sub.length) * 6.5 + 16);
+                    return (
+                      <g key={`lbl-${n.id}`}>
+                        <rect
+                          x={sp.x - w * 0.5}
+                          y={sp.y - 34}
+                          width={w}
+                          height={sub ? 30 : 19}
+                          rx={6}
+                          fill={isDark ? "rgba(11, 14, 22, 0.88)" : "rgba(255, 255, 255, 0.92)"}
+                          stroke={n.id === selectedId ? "#168bff" : "rgba(148, 163, 184, 0.45)"}
+                          strokeWidth={1}
+                        />
+                        <text
+                          x={sp.x}
+                          y={sp.y - 20}
+                          textAnchor="middle"
+                          fontSize={11}
+                          fontWeight={700}
+                          fill={isDark ? "#f4f7fb" : "#0b1220"}
+                          style={{ fontFamily: '"Vazirmatn", "Exo 2", sans-serif' }}
+                        >
+                          {title}
+                        </text>
+                        {sub && (
+                          <text
+                            x={sp.x}
+                            y={sp.y - 8}
+                            textAnchor="middle"
+                            fontSize={9.5}
+                            fill="#168bff"
+                            style={{ fontFamily: '"Exo 2", monospace' }}
+                          >
+                            {sub}
+                          </text>
+                        )}
+                      </g>
+                    );
+                  })}
+            </svg>
+          )}
+
+          {/* Simulated CCTV Camera HUD */}
+          {cameraViewNode && (
+            <div
+              style={{
+                position: "absolute",
+                top: 12,
+                left: 14,
+                background: "rgba(11, 14, 22, 0.84)",
+                color: "#f8fafc",
+                border: "1px solid #ef4444",
+                borderRadius: 8,
+                padding: "6px 12px",
+                fontSize: 12,
+                display: "flex",
+                alignItems: "center",
+                gap: 10,
+                zIndex: 10,
+              }}
+            >
+              <span style={{ color: "#ef4444", fontWeight: 700 }}>● REC</span>
+              <span>{cameraViewNode.meta?.label || cameraViewNode.name}</span>
+              <span style={{ color: "#38bdf8", fontFamily: "monospace" }}>{cameraViewNode.meta?.ip}</span>
+              <span style={{ opacity: 0.75 }}>
+                FOV {cameraViewNode.meta?.fov_deg}° • {cameraViewNode.meta?.range_m}m
+              </span>
+              <button className="st-toggle" onClick={() => setCameraViewId(null)}>
+                {isFa ? "خروج (Esc)" : "Exit (Esc)"}
+              </button>
+            </div>
+          )}
 
           {/* Interactive 3D Transform Gizmo SVG Overlay */}
           {gizmoOverlay && selectedNode && (
@@ -875,6 +1185,100 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
                 </div>
               ))}
 
+              <div style={{ borderTop: "1px solid var(--border)", paddingTop: 10, display: "flex", flexDirection: "column", gap: 6 }}>
+                <div style={{ fontWeight: 700, fontSize: 12 }}>{isFa ? "اطلاعات تجهیز و دوربین" : "Device & Camera Info"}</div>
+                <input
+                  className="select"
+                  placeholder={isFa ? "برچسب فارسی/انگلیسی" : "Label"}
+                  value={selectedNode.meta?.label ?? ""}
+                  onChange={(e) =>
+                    void invoke("n3d_update_meta", {
+                      id: selectedNode.id,
+                      meta: { ...selectedNode.meta, label: e.target.value },
+                    }).then(() => refreshScene())
+                  }
+                />
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4 }}>
+                  <input
+                    className="select"
+                    placeholder="IP"
+                    value={selectedNode.meta?.ip ?? ""}
+                    onChange={(e) =>
+                      void invoke("n3d_update_meta", {
+                        id: selectedNode.id,
+                        meta: { ...selectedNode.meta, ip: e.target.value },
+                      }).then(() => refreshScene())
+                    }
+                  />
+                  <input
+                    className="select"
+                    placeholder={isFa ? "مدل" : "Model"}
+                    value={selectedNode.meta?.model ?? ""}
+                    onChange={(e) =>
+                      void invoke("n3d_update_meta", {
+                        id: selectedNode.id,
+                        meta: { ...selectedNode.meta, model: e.target.value },
+                      }).then(() => refreshScene())
+                    }
+                  />
+                </div>
+                {isCameraNode(selectedNode) && (
+                  <>
+                    <label className="drafting-inline-field" style={{ justifyContent: "space-between" }}>
+                      <span>FOV ({selectedNode.meta?.fov_deg ?? 78}°)</span>
+                      <input
+                        type="range"
+                        min="25"
+                        max="360"
+                        step="5"
+                        value={selectedNode.meta?.fov_deg ?? 78}
+                        onChange={(e) =>
+                          void invoke("n3d_update_meta", {
+                            id: selectedNode.id,
+                            meta: { ...selectedNode.meta, fov_deg: Number(e.target.value) },
+                          }).then(() => refreshScene())
+                        }
+                        style={{ width: 96 }}
+                      />
+                    </label>
+                    <label className="drafting-inline-field" style={{ justifyContent: "space-between" }}>
+                      <span>{isFa ? "برد" : "Range"} ({selectedNode.meta?.range_m ?? 12}m)</span>
+                      <input
+                        type="range"
+                        min="2"
+                        max="40"
+                        step="1"
+                        value={selectedNode.meta?.range_m ?? 12}
+                        onChange={(e) =>
+                          void invoke("n3d_update_meta", {
+                            id: selectedNode.id,
+                            meta: { ...selectedNode.meta, range_m: Number(e.target.value) },
+                          }).then(() => refreshScene())
+                        }
+                        style={{ width: 96 }}
+                      />
+                    </label>
+                    <label className="drafting-inline-field" style={{ justifyContent: "space-between" }}>
+                      <span>{isFa ? "زاویه شیب" : "Tilt"} ({selectedNode.meta?.tilt_deg ?? -18}°)</span>
+                      <input
+                        type="range"
+                        min="-85"
+                        max="15"
+                        step="3"
+                        value={selectedNode.meta?.tilt_deg ?? -18}
+                        onChange={(e) =>
+                          void invoke("n3d_update_meta", {
+                            id: selectedNode.id,
+                            meta: { ...selectedNode.meta, tilt_deg: Number(e.target.value) },
+                          }).then(() => refreshScene())
+                        }
+                        style={{ width: 96 }}
+                      />
+                    </label>
+                  </>
+                )}
+              </div>
+
               <div style={{ borderTop: "1px solid var(--border)", paddingTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
                 <div style={{ fontWeight: 700, fontSize: 12 }}>{isFa ? "متریال PBR" : "PBR Material"}</div>
                 <label className="drafting-inline-field" style={{ justifyContent: "space-between" }}>
@@ -971,7 +1375,7 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
       {/* Status Bar */}
       <div className="drafting-statusbar">
         <span>
-          Nodera3D WebGL2 &nbsp;|&nbsp; {scene?.total_triangles ?? 0} {isFa ? "مثلث" : "tris"}{statusMsg ? `  •  ${statusMsg}` : ""}
+          Nodera3D WebGL2 &nbsp;|&nbsp; {scene?.total_triangles ?? 0} {isFa ? "مثلث" : "tris"} &nbsp;|&nbsp; 🔌 {(scene?.total_cable_meters ?? 0).toFixed(1)}m{statusMsg ? `  •  ${statusMsg}` : ""}
         </span>
         <span>
           {isFa

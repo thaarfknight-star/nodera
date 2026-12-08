@@ -1,12 +1,17 @@
 //! `nodera-3d` — Lightweight 3D Modeler & Renderer Core for Nodera3D.
 
 pub mod building;
+pub mod cctv;
 pub mod equipment;
 pub mod math;
 pub mod mesh;
 pub mod scene;
 
 pub use building::{generate_building_mesh, BuildingSpec, OpeningKind, WallOpening};
+pub use cctv::{
+    analyze_coverage, is_camera_node, route_cable_path, CableRun3D, CoverageCell, CoverageReport,
+    DeviceMeta,
+};
 pub use equipment::{generate_equipment_mesh, EquipmentKind};
 pub use math::{Aabb, Ray, Vec3};
 pub use mesh::{generate_primitive_mesh, MeshData, PrimitiveSpec};
@@ -143,5 +148,51 @@ mod tests {
             assert!(m.triangle_count() >= 12);
             assert_eq!(m.positions.len(), m.normals.len());
         }
+    }
+
+    #[test]
+    fn cctv_raycast_coverage_and_3d_cable_routing_work() {
+        let mut scene = Scene3D::new();
+        let presets = PbrMaterial::presets();
+
+        // Add a wall at z = 2.0 blocking view behind it
+        scene.add_building(
+            "Partition Wall".into(),
+            BuildingSpec::Wall {
+                length: 10.0,
+                height: 3.0,
+                thickness: 0.25,
+                openings: Vec::new(),
+            },
+            Vec3::new(0.0, 1.5, 2.0),
+            Vec3::ZERO,
+            presets[0].clone(),
+        );
+
+        // Place a Bullet camera at (0, 2.6, -2.0) looking toward +Z
+        let cam = scene.add_equipment(
+            "Cam 1".into(),
+            EquipmentKind::CameraBullet,
+            Vec3::new(0.0, 2.6, -2.0),
+            Vec3::ZERO,
+            presets[3].clone(),
+        );
+        let rack = scene.add_equipment(
+            "Rack 1".into(),
+            EquipmentKind::Rack19U42,
+            Vec3::new(4.0, 1.0, -2.0),
+            Vec3::ZERO,
+            presets[4].clone(),
+        );
+
+        let report = analyze_coverage(&scene, 1.0);
+        assert!(report.total_cells > 0);
+        assert!(report.covered_cells > 0);
+        assert!(report.blind_spot_cells > 0);
+
+        let cable = scene
+            .add_cable(rack.id, cam.id, "Cat6 PoE".into(), 2.8)
+            .unwrap();
+        assert!(cable.length_m > 5.0);
     }
 }
