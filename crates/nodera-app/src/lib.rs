@@ -1040,7 +1040,9 @@ fn toggle_workarea_maximize(
         let _ = window.unmaximize();
     }
     if let Some((x, y, w, h)) = saved.take() {
-        let _ = window.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(x, y)));
+        let _ = window.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
+            x, y,
+        )));
         let _ = window.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(w, h)));
         return Ok(false);
     }
@@ -1139,9 +1141,9 @@ pub fn run() {
                         let clamped_w = size.width.min(wa.size.width);
                         let clamped_h = size.height.min(wa.size.height);
                         if clamped_w != size.width || clamped_h != size.height {
-                            let _ = win.set_size(tauri::Size::Physical(
-                                tauri::PhysicalSize::new(clamped_w, clamped_h),
-                            ));
+                            let _ = win.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(
+                                clamped_w, clamped_h,
+                            )));
                             let _ = win.center();
                         }
                     }
