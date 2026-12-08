@@ -1366,8 +1366,12 @@ fn n3d_extrude_from_drafting(
                 let eq = match block_name.as_str() {
                     "RACK_19" => Some((nodera_3d::EquipmentKind::Rack19U42, 1.0, &rack_mat)),
                     "SWITCH_24" => Some((nodera_3d::EquipmentKind::Switch24, 1.1, &rack_mat)),
-                    "CAMERA_BULLET" => Some((nodera_3d::EquipmentKind::CameraBullet, h - 0.35, &cam_mat)),
-                    "CAMERA_DOME" => Some((nodera_3d::EquipmentKind::CameraDome, h - 0.12, &cam_mat)),
+                    "CAMERA_BULLET" => {
+                        Some((nodera_3d::EquipmentKind::CameraBullet, h - 0.35, &cam_mat))
+                    }
+                    "CAMERA_DOME" => {
+                        Some((nodera_3d::EquipmentKind::CameraDome, h - 0.12, &cam_mat))
+                    }
                     _ => None,
                 };
                 if let Some((kind, y_pos, mat)) = eq {
