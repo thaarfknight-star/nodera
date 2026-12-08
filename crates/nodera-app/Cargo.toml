@@ -21,6 +21,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 nodera-core = { path = "../nodera-core" }
+nodera-cad = { path = "../nodera-cad" }
 nodera-render = { path = "../nodera-render" }
 nodera-io = { path = "../nodera-io" }
 nodera-installer-core = { path = "../nodera-installer-core" }

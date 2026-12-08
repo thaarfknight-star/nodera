@@ -20,6 +20,38 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.15.0",
+    date: "2026-12-08",
+    title: {
+      en: "Drafting Mode (AutoCAD-faithful 2D CAD Engine — Milestone 1)",
+      fa: "حالت ترسیم فنی (موتور CAD دقیق شبیه AutoCAD — فاز ۱)",
+    },
+    features: {
+      en: [
+        "New pure-Rust `nodera-cad` double-precision (`f64`) geometric kernel with zero-dependency 2D R-tree spatial index, multi-step Undo/Redo + Undo Mark, and 14 Tauri IPC commands.",
+        "AutoCAD-faithful Drafting Mode workspace: dark Canvas2D viewport, full-screen Crosshair, ViewCube, adaptive Grid (F7), Zoom (Wheel, Extents `ZE`, Window `ZW`, Previous `ZP`), and Middle-Mouse Pan (`P`).",
+        "Drawing & selection primitives: Line (`L`), Polyline (`PL`), Circle (`C`), 3-Point Arc (`A`), Rectangle (`REC`), Point, Erase (`E`), plus Window (blue) and Crossing (green) box selection.",
+        "Precision drafting engine: Object Snap (`F3` — Endpoint, Midpoint, Center, Node, Quadrant, Intersection, Perpendicular, Nearest) with geometric markers, Ortho (`F8`), Polar Tracking (`F10`), Grid Snap (`F9`), Dynamic Input (`F12`), and real-scale coordinate entry (`x,y`, `@dx,dy`, `@dist<angle`, direct distance).",
+        "AutoCAD Command Line with history (`↑`/`↓`), Tab auto-complete, standard aliases, Enter/Space repeat, Layer Manager (On/Off, Freeze, Lock, Color, Linetype, Lineweight, 9 prebuilt layers), and Properties panel.",
+      ],
+      fa: [
+        "هسته هندسی جدید `nodera-cad` به زبان Rust با دقت `f64`، ایندکس فضایی R-tree برای کار با هزاران موجودیت، Undo/Redo چندمرحله‌ای + Undo Mark و ۱۴ فرمان Tauri IPC.",
+        "محیط کامل ترسیم فنی شبیه AutoCAD: بوم تیره Canvas2D، Crosshair تمام‌صفحه، ViewCube، شبکه تطبیقی (F7)، زوم (اسکرول، `ZE`، `ZW`، `ZP`) و جابجایی با دکمه وسط موس (`P`).",
+        "ابزارهای ترسیم و انتخاب: خط (`L`)، چندخطی (`PL`)، دایره (`C`)، کمان سه‌نقطه‌ای (`A`)، مستطیل (`REC`)، نقطه، پاک‌کن (`E`) و انتخاب جعبه‌ای Window (آبی) و Crossing (سبز).",
+        "ابزارهای دقت مهندسی: Object Snap کامل (`F3` شامل Endpoint، Midpoint، Center، Node، Quadrant، Intersection، Perpendicular، Nearest) با نشانگر هندسی، Ortho (`F8`)، Polar Tracking (`F10`)، Grid Snap (`F9`)، Dynamic Input (`F12`) و ورود مختصات (`x,y`، `@dx,dy`، `@dist<angle` و فاصله مستقیم).",
+        "خط فرمان AutoCAD با تاریخچه (`↑`/`↓`)، تکمیل خودکار با `Tab`، مخفف‌های استاندارد، تکرار دستور با `Enter`/`Space`، مدیریت لایه‌ها (۹ لایه آماده، On/Off، Freeze، Lock، رنگ، Linetype، Lineweight) و پنل Properties.",
+      ],
+    },
+    fixes: {
+      en: [
+        "Unified Drafting Mode cleanly into Nodera's top mode switcher alongside Diagram and Network.",
+      ],
+      fa: [
+        "یکپارچه‌سازی تمیز حالت ترسیم فنی در سوئیچ بالای برنامه در کنار حالت‌های نقشه و شبکه.",
+      ],
+    },
+  },
+  {
     version: "1.14.3",
     date: "2026-12-06",
     title: {

@@ -9,6 +9,7 @@ import { ConnectedPortVisual, getCameraLensOrigin, StencilRenderer } from "./com
 import { ChangelogChangesView, WhatsNewModal } from "./components/WhatsNewModal";
 import { markVersionSeen, parseRemoteReleaseNotes, shouldShowWhatsNew } from "./data/changelog";
 import { CadEntitiesRenderer, renderSingleCadEntity } from "./components/CadEntitiesRenderer";
+import { DraftingWorkspace } from "./components/DraftingWorkspace";
 import { FloorPlanImage } from "./components/FloorPlanImage";
 import { ZoomControls } from "./components/ZoomControls";
 import { clearCachedPdf, hasCachedPdf, renderPdfFloorPlanPage } from "./editor/pdfFloorPlan";
@@ -3283,7 +3284,7 @@ export default function App() {
             className={`mode-pill ${editorMode === "cad" ? "active" : ""}`}
             onClick={() => switchEditorMode("cad")}
           >
-            {lang === "fa" ? "📐 معماری (CAD)" : "📐 AutoCAD 2D"}
+            {lang === "fa" ? "📐 ترسیم فنی (Drafting)" : "📐 Drafting"}
           </button>
         </div>
 
@@ -3656,6 +3657,8 @@ export default function App() {
             )}
           </section>
         </div>
+      ) : editorMode === "cad" ? (
+        <DraftingWorkspace lang={lang} />
       ) : (
         <>
           {readOnlyMode && (
@@ -3692,7 +3695,7 @@ export default function App() {
 
           {/* Compact Tool Strip (Diagram vs Network) */}
           <div className="toolbar">
-            {editorMode === "cad" ? (
+            {(editorMode as string) === "cad" ? (
               <>
                 <div className="tool-group">
                   {(
@@ -3966,7 +3969,7 @@ export default function App() {
                   className={`sidebar-tab ${sidebarTab === "stencils" ? "active" : ""}`}
                   onClick={() => setSidebarTab("stencils")}
                 >
-                  {editorMode === "cad" ? (lang === "fa" ? "ابزار CAD" : "CAD Tools") : (lang === "fa" ? "تجهیزات" : "Stencils")}
+                  {(editorMode as string) === "cad" ? (lang === "fa" ? "ابزار CAD" : "CAD Tools") : (lang === "fa" ? "تجهیزات" : "Stencils")}
                 </button>
                 <button
                   className={`sidebar-tab ${sidebarTab === "layers" ? "active" : ""}`}
@@ -3982,7 +3985,7 @@ export default function App() {
                 </button>
               </div>
 
-              {sidebarTab === "stencils" && editorMode === "cad" && (
+              {sidebarTab === "stencils" && (editorMode as string) === "cad" && (
                 <div className="sidebar-body cad-sidebar-panel">
                   <div className="cad-group-title">{lang === "fa" ? "ترسیم پایه (Draw)" : "Draw"}</div>
                   <div className="cad-tool-grid">
@@ -4106,7 +4109,7 @@ export default function App() {
                   </div>
                 </div>
               )}
-              {sidebarTab === "stencils" && editorMode !== "cad" && (
+              {sidebarTab === "stencils" && (editorMode as string) !== "cad" && (
                 <div className="sidebar-body">
                   <input
                     className="input"
@@ -4687,7 +4690,7 @@ export default function App() {
                     layerMap={new Map(activePage.layers.map((l) => [l.id, l]))}
                     pixelsPerMeter={cadScalePxPerM}
                     isDark={themeMode === "dark"}
-                    eraserActive={editorMode === "cad" && cadTool === "eraser" && !readOnlyMode}
+                    eraserActive={(editorMode as string) === "cad" && cadTool === "eraser" && !readOnlyMode}
                     onDeleteEntity={(eid) => {
                       mutateDoc((prev) => ({
                         ...prev,
@@ -4700,7 +4703,7 @@ export default function App() {
                     }}
                   />
 
-                  {editorMode === "cad" && cadSnapPt && (
+                  {(editorMode as string) === "cad" && cadSnapPt && (
                     <rect
                       x={cadSnapPt.x - 5}
                       y={cadSnapPt.y - 5}
@@ -4712,7 +4715,7 @@ export default function App() {
                       pointerEvents="none"
                     />
                   )}
-                  {editorMode === "cad" && cadDraftStart && cursorWorldPt && cadTool !== "eraser" && cadTool !== "label" && (() => {
+                  {(editorMode as string) === "cad" && cadDraftStart && cursorWorldPt && cadTool !== "eraser" && cadTool !== "label" && (() => {
                     let ex = cursorWorldPt.x;
                     let ey = cursorWorldPt.y;
                     if (cadOrtho && cadTool !== "rect" && cadTool !== "circle") {
@@ -5395,7 +5398,7 @@ export default function App() {
                 }}
               >
                 <span className="cmd-prompt">
-                  {editorMode === "cad" ? "CAD >" : editorMode === "network" ? "NET >" : "NODERA >"}
+                  {(editorMode as string) === "cad" ? "CAD >" : editorMode === "network" ? "NET >" : "NODERA >"}
                 </span>
                 <input
                   ref={cmdInputRef}
@@ -5424,7 +5427,7 @@ export default function App() {
                     }
                   }}
                   placeholder={
-                    editorMode === "cad"
+                    (editorMode as string) === "cad"
                       ? lang === "fa"
                         ? "فرمان CAD: wall, line, rect, door, win, col, stair, 5 (متر), @4,2, ortho, help..."
                         : "CAD command: wall, line, rect, door, win, col, stair, 5 (m), @4,2, ortho, help..."

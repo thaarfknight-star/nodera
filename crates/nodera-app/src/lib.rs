@@ -25,6 +25,7 @@ mod custom_updater;
 struct AppState {
     launch_file: Mutex<Option<String>>,
     updater_warning: Mutex<Option<String>>,
+    drafting: Mutex<nodera_cad::CadDocument>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -635,11 +636,114 @@ fn restart_app(app: tauri::AppHandle) {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+// ────────────────────────── Drafting Mode (nodera-cad) IPC ──────────────────────────
+#[tauri::command]
+fn cad_get_state(state: tauri::State<'_, AppState>) -> nodera_cad::CadStateSummary {
+    state.drafting.lock().unwrap().summary()
+}
+
+#[tauri::command]
+fn cad_query_viewport(
+    state: tauri::State<'_, AppState>,
+    min_x: f64,
+    min_y: f64,
+    max_x: f64,
+    max_y: f64,
+) -> Vec<nodera_cad::CadEntity> {
+    let doc = state.drafting.lock().unwrap();
+    doc.query_viewport(nodera_cad::BBox {
+        min_x,
+        min_y,
+        max_x,
+        max_y,
+    })
+}
+
+#[tauri::command]
+fn cad_add_entity(
+    state: tauri::State<'_, AppState>,
+    geom: nodera_cad::EntityGeom,
+    layer: Option<String>,
+) -> Result<nodera_cad::CadEntity, String> {
+    state.drafting.lock().unwrap().add_entity(geom, layer)
+}
+
+#[tauri::command]
+fn cad_delete_entities(state: tauri::State<'_, AppState>, ids: Vec<u64>) -> Vec<u64> {
+    state.drafting.lock().unwrap().delete_entities(&ids)
+}
+
+#[tauri::command]
+fn cad_snap_point(
+    state: tauri::State<'_, AppState>,
+    x: f64,
+    y: f64,
+    radius: f64,
+    from_x: Option<f64>,
+    from_y: Option<f64>,
+    mask: nodera_cad::SnapMask,
+) -> Option<nodera_cad::SnapResult> {
+    let doc = state.drafting.lock().unwrap();
+    let from = match (from_x, from_y) {
+        (Some(fx), Some(fy)) => Some(nodera_cad::Point2::new(fx, fy)),
+        _ => None,
+    };
+    nodera_cad::find_osnap(&doc, nodera_cad::Point2::new(x, y), radius, from, mask)
+}
+
+#[tauri::command]
+fn cad_undo(state: tauri::State<'_, AppState>) -> bool {
+    state.drafting.lock().unwrap().undo()
+}
+
+#[tauri::command]
+fn cad_redo(state: tauri::State<'_, AppState>) -> bool {
+    state.drafting.lock().unwrap().redo()
+}
+
+#[tauri::command]
+fn cad_undo_mark(state: tauri::State<'_, AppState>) {
+    state.drafting.lock().unwrap().push_undo_mark();
+}
+
+#[tauri::command]
+fn cad_upsert_layer(state: tauri::State<'_, AppState>, layer: nodera_cad::CadLayer) {
+    state.drafting.lock().unwrap().upsert_layer(layer);
+}
+
+#[tauri::command]
+fn cad_set_current_layer(state: tauri::State<'_, AppState>, name: String) -> Result<(), String> {
+    state.drafting.lock().unwrap().set_current_layer(&name)
+}
+
+#[tauri::command]
+fn cad_delete_layer(state: tauri::State<'_, AppState>, name: String) -> Result<(), String> {
+    state.drafting.lock().unwrap().delete_layer(&name)
+}
+
+#[tauri::command]
+fn cad_set_units(state: tauri::State<'_, AppState>, units: nodera_cad::Units) {
+    state.drafting.lock().unwrap().units = units;
+}
+
+#[tauri::command]
+fn cad_extents(state: tauri::State<'_, AppState>) -> Option<nodera_cad::BBox> {
+    state.drafting.lock().unwrap().extents()
+}
+
+#[tauri::command]
+fn cad_clear_all(state: tauri::State<'_, AppState>) {
+    let mut doc = state.drafting.lock().unwrap();
+    let ids: Vec<u64> = doc.entities.keys().copied().collect();
+    doc.delete_entities(&ids);
+}
+
 pub fn run() {
     let initial_file = extract_launch_nodera_arg();
     let app_state = AppState {
         launch_file: Mutex::new(initial_file),
         updater_warning: Mutex::new(None),
+        drafting: Mutex::new(nodera_cad::CadDocument::default()),
     };
 
     let result = tauri::Builder::default()
@@ -666,6 +770,20 @@ pub fn run() {
             export_interactive_html_dialog,
             import_floorplan_dialog,
             parse_dxf_text,
+            cad_get_state,
+            cad_query_viewport,
+            cad_add_entity,
+            cad_delete_entities,
+            cad_snap_point,
+            cad_undo,
+            cad_redo,
+            cad_undo_mark,
+            cad_upsert_layer,
+            cad_set_current_layer,
+            cad_delete_layer,
+            cad_set_units,
+            cad_extents,
+            cad_clear_all,
             import_vsdx_dialog,
             export_vsdx_dialog,
             export_diagram_dialog,
