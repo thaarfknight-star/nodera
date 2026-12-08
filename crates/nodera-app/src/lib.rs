@@ -19,6 +19,7 @@ use nodera_io::{
     load_nodera, parse_dxf_to_underlay, save_nodera, save_nodera_readonly, BomRow, ExportOptions,
 };
 use serde::Serialize;
+use tauri::Manager;
 mod custom_updater;
 
 #[derive(Default)]
@@ -26,6 +27,7 @@ struct AppState {
     launch_file: Mutex<Option<String>>,
     updater_warning: Mutex<Option<String>>,
     drafting: Mutex<nodera_cad::CadDocument>,
+    saved_window_bounds: Mutex<Option<(i32, i32, u32, u32)>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1028,17 +1030,125 @@ fn cad_set_dim_style(state: tauri::State<'_, AppState>, style: nodera_cad::DimSt
     state.drafting.lock().unwrap().set_dim_style(style);
 }
 
+#[tauri::command]
+fn toggle_workarea_maximize(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+) -> Result<bool, String> {
+    let mut saved = state.saved_window_bounds.lock().unwrap();
+    if window.is_maximized().unwrap_or(false) {
+        let _ = window.unmaximize();
+    }
+    if let Some((x, y, w, h)) = saved.take() {
+        let _ = window.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(x, y)));
+        let _ = window.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(w, h)));
+        return Ok(false);
+    }
+    if let (Ok(pos), Ok(size)) = (window.outer_position(), window.outer_size()) {
+        *saved = Some((pos.x, pos.y, size.width, size.height));
+    }
+    if let Ok(Some(mon)) = window.current_monitor() {
+        let wa = mon.work_area();
+        let _ = window.set_position(tauri::Position::Physical(wa.position));
+        let _ = window.set_size(tauri::Size::Physical(wa.size));
+        Ok(true)
+    } else {
+        window.maximize().map_err(|e| e.to_string())?;
+        Ok(true)
+    }
+}
+
+#[tauri::command]
+fn cad_define_block(
+    state: tauri::State<'_, AppState>,
+    name: String,
+    base_point: nodera_cad::Point2,
+    entity_ids: Vec<u64>,
+) -> Result<nodera_cad::BlockDef, String> {
+    let mut doc = state.drafting.lock().unwrap();
+    nodera_cad::define_block(&mut doc, name, base_point, &entity_ids)
+}
+
+#[tauri::command]
+fn cad_insert_block(
+    state: tauri::State<'_, AppState>,
+    block_name: String,
+    pos: nodera_cad::Point2,
+    scale: f64,
+    rotation: f64,
+    attribute_tag: Option<String>,
+) -> Result<nodera_cad::CadEntity, String> {
+    let mut doc = state.drafting.lock().unwrap();
+    nodera_cad::insert_block(&mut doc, &block_name, pos, scale, rotation, attribute_tag)
+}
+
+#[tauri::command]
+fn cad_upsert_layout(state: tauri::State<'_, AppState>, layout: nodera_cad::CadLayout) {
+    state.drafting.lock().unwrap().upsert_layout(layout);
+}
+
+#[tauri::command]
+fn cad_export_dxf(state: tauri::State<'_, AppState>) -> String {
+    let doc = state.drafting.lock().unwrap();
+    nodera_cad::export_dxf_2013(&doc)
+}
+
+#[tauri::command]
+fn cad_import_dxf(state: tauri::State<'_, AppState>, content: String) -> Result<usize, String> {
+    let mut doc = state.drafting.lock().unwrap();
+    nodera_cad::import_dxf_2013(&mut doc, &content)
+}
+
+#[tauri::command]
+fn cad_export_svg(state: tauri::State<'_, AppState>, layout_name: Option<String>) -> String {
+    let doc = state.drafting.lock().unwrap();
+    nodera_cad::export_svg(&doc, layout_name.as_deref())
+}
+
+#[tauri::command]
+fn cad_save_nodcad(state: tauri::State<'_, AppState>) -> Result<String, String> {
+    let doc = state.drafting.lock().unwrap();
+    serde_json::to_string_pretty(&doc.to_nodcad_file()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn cad_load_nodcad(state: tauri::State<'_, AppState>, json: String) -> Result<usize, String> {
+    let parsed: nodera_cad::NodCadFile =
+        serde_json::from_str(&json).map_err(|e| format!("Invalid .nodcad file: {e}"))?;
+    let count = parsed.entities.len();
+    state.drafting.lock().unwrap().load_nodcad_file(parsed);
+    Ok(count)
+}
+
 pub fn run() {
     let initial_file = extract_launch_nodera_arg();
     let app_state = AppState {
         launch_file: Mutex::new(initial_file),
         updater_warning: Mutex::new(None),
         drafting: Mutex::new(nodera_cad::CadDocument::default()),
+        saved_window_bounds: Mutex::new(None),
     };
 
     let result = tauri::Builder::default()
         .manage(app_state)
-        .setup(|_app| Ok(()))
+        .setup(|app| {
+            if let Some(win) = app.get_webview_window("main") {
+                if let Ok(Some(mon)) = win.current_monitor() {
+                    let wa = mon.work_area();
+                    if let Ok(size) = win.outer_size() {
+                        let clamped_w = size.width.min(wa.size.width);
+                        let clamped_h = size.height.min(wa.size.height);
+                        if clamped_w != size.width || clamped_h != size.height {
+                            let _ = win.set_size(tauri::Size::Physical(
+                                tauri::PhysicalSize::new(clamped_w, clamped_h),
+                            ));
+                            let _ = win.center();
+                        }
+                    }
+                }
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             get_builtin_stencils,
             get_templates,
@@ -1102,6 +1212,15 @@ pub fn run() {
             cad_pick_candidates,
             cad_quick_select,
             cad_set_dim_style,
+            toggle_workarea_maximize,
+            cad_define_block,
+            cad_insert_block,
+            cad_upsert_layout,
+            cad_export_dxf,
+            cad_import_dxf,
+            cad_export_svg,
+            cad_save_nodcad,
+            cad_load_nodcad,
             import_vsdx_dialog,
             export_vsdx_dialog,
             export_diagram_dialog,

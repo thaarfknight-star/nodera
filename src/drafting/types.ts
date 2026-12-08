@@ -49,6 +49,43 @@ export interface DimStyle {
   tolerance_minus: number;
 }
 
+export type HatchPattern = "ansi31" | "ansi32" | "ansi37" | "iso02" | "solid" | "grid";
+
+export interface BlockDef {
+  name: string;
+  base_point: Point2;
+  entities: EntityGeom[];
+  default_layer: string;
+}
+
+export type PaperSize = "A4" | "A3" | "A2" | "A1" | "LETTER";
+
+export interface LayoutViewport {
+  id: number;
+  x_mm: number;
+  y_mm: number;
+  w_mm: number;
+  h_mm: number;
+  center: Point2;
+  scale_denom: number;
+}
+
+export interface TitleBlock {
+  project: string;
+  drawing: string;
+  author: string;
+  scale_label: string;
+  date: string;
+}
+
+export interface CadLayout {
+  name: string;
+  paper: PaperSize;
+  landscape: boolean;
+  viewports: LayoutViewport[];
+  title_block: TitleBlock;
+}
+
 export type EntityGeom =
   | { type: "line"; start: Point2; end: Point2 }
   | { type: "polyline"; vertices: PolyVertex[]; closed: boolean; width?: number }
@@ -65,6 +102,30 @@ export type EntityGeom =
       vertex?: Point2 | null;
       override_text?: string | null;
       assoc_entity_ids?: number[];
+    }
+  | {
+      type: "mtext";
+      pos: Point2;
+      text: string;
+      height: number;
+      width: number;
+      rotation?: number;
+      rtl?: boolean;
+    }
+  | {
+      type: "hatch";
+      boundary: Point2[];
+      pattern: HatchPattern;
+      scale: number;
+      angle_deg?: number;
+    }
+  | {
+      type: "block_insert";
+      block_name: string;
+      pos: Point2;
+      scale: number;
+      rotation?: number;
+      attribute_tag?: string | null;
     };
 
 export interface CadEntity {
@@ -93,6 +154,8 @@ export interface CadStateSummary {
   current_layer: string;
   layers: CadLayer[];
   dim_style: DimStyle;
+  blocks: BlockDef[];
+  layouts: CadLayout[];
   entity_count: number;
   can_undo: boolean;
   can_redo: boolean;
@@ -180,7 +243,11 @@ export type DraftingTool =
   | "dim_arclength"
   | "dim_ordinate"
   | "dim_continue"
-  | "dim_baseline";
+  | "dim_baseline"
+  | "hatch"
+  | "text"
+  | "mtext"
+  | "insert_block";
 
 export const AUTOCAD_ALIASES: Record<string, string> = {
   L: "LINE",
@@ -241,6 +308,17 @@ export const AUTOCAD_ALIASES: Record<string, string> = {
   QDIM: "QDIM",
   D: "DIMSTYLE",
   DIMSTYLE: "DIMSTYLE",
+  B: "BLOCK",
+  I: "INSERT",
+  H: "HATCH",
+  T: "TEXT",
+  DT: "TEXT",
+  MT: "MTEXT",
+  PLOT: "PLOT",
+  PRINT: "PLOT",
+  DXFOUT: "DXFOUT",
+  DXFIN: "DXFIN",
+  SVGOUT: "SVGOUT",
 };
 
 export const ALL_COMMAND_NAMES: string[] = [
@@ -297,6 +375,15 @@ export const ALL_COMMAND_NAMES: string[] = [
   "REDO",
   "LAYER",
   "UNITS",
+  "BLOCK",
+  "INSERT",
+  "HATCH",
+  "TEXT",
+  "MTEXT",
+  "PLOT",
+  "DXFOUT",
+  "DXFIN",
+  "SVGOUT",
   "CLEAR",
 ];
 
@@ -482,7 +569,7 @@ export function getEntityGripsLocal(e: CadEntity): GripPoint[] {
       },
     ];
   }
-  if (g.type === "point" || g.type === "text") {
+  if (g.type === "point" || g.type === "text" || g.type === "mtext" || g.type === "block_insert") {
     return [{ index: 0, point: g.pos, kind: "vertex" }];
   }
   if (g.type === "dimension") {

@@ -2780,11 +2780,16 @@ export default function App() {
 
   const handleToggleMaximize = async () => {
     try {
-      const win = getCurrentWindow();
-      await win.toggleMaximize();
-      setIsMaximized(await win.isMaximized());
+      const next = await invoke<boolean>("toggle_workarea_maximize");
+      setIsMaximized(next);
     } catch {
-      // ignore
+      try {
+        const win = getCurrentWindow();
+        await win.toggleMaximize();
+        setIsMaximized(await win.isMaximized());
+      } catch {
+        // ignore
+      }
     }
   };
 

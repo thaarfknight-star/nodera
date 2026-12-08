@@ -20,6 +20,8 @@ import {
   type DraftingTool,
   type EntityGeom,
   type GripPoint,
+  type HatchPattern,
+  type PaperSize,
   type Point2,
   type SnapMask,
   type SnapResult,
@@ -186,7 +188,7 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
 
   const [ribbonTab, setRibbonTab] = useState<"home" | "annotate" | "layout" | "view">("home");
-  const [sidePanel, setSidePanel] = useState<"layers" | "properties" | "dimstyle" | "none">(
+  const [sidePanel, setSidePanel] = useState<"layers" | "properties" | "dimstyle" | "blocks" | "none">(
     "layers",
   );
   const [tool, setTool] = useState<DraftingTool>("select");
@@ -228,6 +230,15 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
     linePt: Point2;
   } | null>(null);
   const [dimAssocId, setDimAssocId] = useState<number | null>(null);
+  // Milestone 3: Block Palette, Hatch, Space Mode (Model vs Paper Space Layout1), DWG Guide
+  const [activeBlockName, setActiveBlockName] = useState<string>("DOOR_90");
+  const [blockScale, setBlockScale] = useState<number>(1.0);
+  const [blockRotDeg, setBlockRotDeg] = useState<number>(0);
+  const [hatchPattern, setHatchPattern] = useState<HatchPattern>("ansi31");
+  const [spaceMode, setSpaceMode] = useState<"model" | "layout1">("model");
+  const [showDwgGuide, setShowDwgGuide] = useState<boolean>(false);
+  const dxfInputRef = useRef<HTMLInputElement | null>(null);
+  const nodcadInputRef = useRef<HTMLInputElement | null>(null);
 
   // Command Line state
   const [cliText, setCliText] = useState("");
@@ -248,6 +259,55 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
   const pushLog = useCallback((msg: string) => {
     setCliLog((prev) => [...prev.slice(-40), msg]);
   }, []);
+
+  const downloadTextFile = useCallback((filename: string, content: string, mime = "text/plain;charset=utf-8") => {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }, []);
+
+  const handleExportDxf = useCallback(async () => {
+    const dxf = await invoke<string>("cad_export_dxf");
+    downloadTextFile("nodera-drawing-2013.dxf", dxf, "application/dxf");
+    pushLog("DXFOUT: exported standard DXF 2013 (AC1027).");
+  }, [downloadTextFile, pushLog]);
+
+  const handleExportSvg = useCallback(async () => {
+    const svg = await invoke<string>("cad_export_svg", {
+      layoutName: spaceMode === "layout1" ? "Layout1" : null,
+    });
+    downloadTextFile("nodera-drawing.svg", svg, "image/svg+xml");
+    pushLog("SVGOUT: exported vector SVG.");
+  }, [downloadTextFile, pushLog, spaceMode]);
+
+  const handlePrintPdf = useCallback(async () => {
+    const svg = await invoke<string>("cad_export_svg", { layoutName: "Layout1" });
+    const win = window.open("", "_blank");
+    if (!win) {
+      pushLog("PLOT: popup blocked — exported SVG instead.");
+      downloadTextFile("nodera-sheet.svg", svg, "image/svg+xml");
+      return;
+    }
+    win.document.write(
+      `<!doctype html><html><head><title>Nodera Plot / PDF</title><style>@page{size:A3 landscape;margin:0}body{margin:0;display:flex;align-items:center;justify-content:center;background:#fff}svg{width:100vw;height:100vh}</style></head><body>${svg}<script>window.onload=()=>window.print();</script></body></html>`,
+    );
+    win.document.close();
+    pushLog("PLOT: opened vector Print / Save as PDF sheet.");
+  }, [downloadTextFile, pushLog]);
+
+  const handleSaveNodCad = useCallback(async () => {
+    const json = await invoke<string>("cad_save_nodcad");
+    downloadTextFile("drawing.nodcad", json, "application/json");
+    pushLog("Saved native .nodcad drawing.");
+  }, [downloadTextFile, pushLog]);
+
+
 
   // Coordinate transforms (AutoCAD Y-up world space!)
   const worldToScreen = useCallback(
@@ -1009,6 +1069,53 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
           setDraftPoints([]);
           pushLog("DIMORDINATE placed.");
         }
+        return;
+      }
+
+      // 4. Milestone 3: Hatch, Text/MText (Persian RTL), Block Insert
+      if (tool === "hatch") {
+        setDraftPoints((prev) => [...prev, pt]);
+        return;
+      }
+
+      if (tool === "text" || tool === "mtext") {
+        const txt = window.prompt(
+          isFa ? "متن را وارد کنید (پشتیبانی کامل فارسی/RTL):" : "Enter text (Persian/RTL supported):",
+          isFa ? "اتاق سرور" : "Room Label",
+        );
+        if (txt && txt.trim()) {
+          const isRtl = /[\u0600-\u06FF]/.test(txt);
+          if (tool === "text") {
+            await commitGeom(
+              { type: "text", pos: pt, text: txt.trim(), height: 0.4, rotation: 0 },
+              "Text",
+            );
+          } else {
+            await commitGeom(
+              { type: "mtext", pos: pt, text: txt.trim(), height: 0.4, width: 4.5, rotation: 0, rtl: isRtl },
+              "Text",
+            );
+          }
+          pushLog(`${tool.toUpperCase()}: "${txt.trim()}" placed.`);
+        }
+        cancelTool();
+        return;
+      }
+
+      if (tool === "insert_block") {
+        try {
+          await invoke("cad_insert_block", {
+            blockName: activeBlockName,
+            pos: pt,
+            scale: blockScale,
+            rotation: (blockRotDeg * Math.PI) / 180,
+            attributeTag: null,
+          });
+          pushLog(`INSERT: placed block "${activeBlockName}" at (${pt.x.toFixed(2)}, ${pt.y.toFixed(2)}).`);
+          await refreshFromKernel();
+        } catch (err) {
+          pushLog(`INSERT error: ${String(err)}`);
+        }
       }
     },
     [
@@ -1028,6 +1135,10 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
       pushLog,
       refreshFromKernel,
       selectedIds,
+      activeBlockName,
+      blockRotDeg,
+      blockScale,
+      isFa,
       stretchWindow,
       tool,
     ],
@@ -1036,17 +1147,26 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
   // Finish Polyline on Enter/Right-Click
   const finishPolyline = useCallback(
     async (closed = false) => {
-      if (tool === "polyline" && draftPoints.length >= 2) {
+      if ((tool === "polyline" && draftPoints.length >= 2) || (tool === "hatch" && draftPoints.length >= 3)) {
         await commitGeom({
           type: "polyline",
           closed,
           width: 0,
           vertices: draftPoints.map((p) => ({ x: p.x, y: p.y, bulge: 0 })),
         });
+      } else if (tool === "hatch" && draftPoints.length >= 3) {
+        await commitGeom({
+          type: "hatch",
+          boundary: draftPoints,
+          pattern: hatchPattern,
+          scale: 1.0,
+          angle_deg: 45,
+        });
+        pushLog(`HATCH (${hatchPattern.toUpperCase()}): filled ${draftPoints.length}-point boundary.`);
       }
       setDraftPoints([]);
     },
-    [tool, draftPoints, commitGeom],
+    [tool, draftPoints, commitGeom, hatchPattern, pushLog],
   );
 
   // Execute AutoCAD command string
@@ -1054,7 +1174,7 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
     async (raw: string) => {
       const trimmed = raw.trim();
       if (!trimmed) {
-        if (tool === "polyline" && draftPoints.length >= 2) {
+        if ((tool === "polyline" && draftPoints.length >= 2) || (tool === "hatch" && draftPoints.length >= 3)) {
           await finishPolyline(false);
           return;
         }
@@ -1510,6 +1630,62 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
           }
           break;
         }
+        // Milestone 3: Block, Insert, Hatch, Text, MText, Plot, DXF, SVG
+        case "BLOCK": {
+          if (selArr.length === 0) {
+            pushLog("BLOCK: Select entities first. Usage: BLOCK <name>");
+            break;
+          }
+          const bname = arg1 || `BLK_${(summary?.blocks.length ?? 0) + 1}`;
+          try {
+            await invoke("cad_define_block", {
+              name: bname,
+              basePoint: cursorWorld,
+              entityIds: selArr,
+            });
+            setActiveBlockName(bname);
+            setSidePanel("blocks");
+            pushLog(`BLOCK: defined "${bname}" from ${selArr.length} entity(s).`);
+            await refreshFromKernel();
+          } catch (err) {
+            pushLog(`BLOCK error: ${String(err)}`);
+          }
+          break;
+        }
+        case "INSERT":
+          if (arg1) setActiveBlockName(arg1.toUpperCase());
+          setSidePanel("blocks");
+          setTool("insert_block");
+          pushLog(`INSERT: click insertion point for block "${arg1 ? arg1.toUpperCase() : activeBlockName}".`);
+          break;
+        case "HATCH":
+          if (arg1 && ["ansi31", "ansi32", "ansi37", "iso02", "solid", "grid"].includes(arg1.toLowerCase())) {
+            setHatchPattern(arg1.toLowerCase() as HatchPattern);
+          }
+          setDraftPoints([]);
+          setTool("hatch");
+          pushLog(`HATCH (${hatchPattern}): pick 3+ boundary points, then press Enter/Right-Click.`);
+          break;
+        case "TEXT":
+          setTool("text");
+          pushLog("TEXT: click insertion point for single-line text.");
+          break;
+        case "MTEXT":
+          setTool("mtext");
+          pushLog("MTEXT: click insertion point for multiline RTL/Persian text.");
+          break;
+        case "PLOT":
+          await handlePrintPdf();
+          break;
+        case "DXFOUT":
+          await handleExportDxf();
+          break;
+        case "DXFIN":
+          dxfInputRef.current?.click();
+          break;
+        case "SVGOUT":
+          await handleExportSvg();
+          break;
         case "CLEAR":
           await invoke("cad_clear_all");
           setSelectedIds(new Set());
@@ -1691,7 +1867,7 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
       // Right-click -> Finish Polyline or open AutoCAD Context Menu
       if (e.button === 2) {
         e.preventDefault();
-        if (tool === "polyline" && draftPoints.length >= 2) {
+        if ((tool === "polyline" && draftPoints.length >= 2) || (tool === "hatch" && draftPoints.length >= 3)) {
           await finishPolyline(false);
         } else if (tool !== "select" || activeGrip) {
           cancelTool();
@@ -1847,9 +2023,30 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
     ctx.save();
     ctx.scale(dpr, dpr);
 
-    // 1. AutoCAD dark model-space background
-    ctx.fillStyle = "#141821";
+    // 1. Model Space (dark) vs Paper Space Layout1 (sheet with frame + Title Block)
+    ctx.fillStyle = spaceMode === "layout1" ? "#334155" : "#141821";
     ctx.fillRect(0, 0, canvasSize.w, canvasSize.h);
+    if (spaceMode === "layout1") {
+      const m = 28;
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(m, m, canvasSize.w - m * 2, canvasSize.h - m * 2);
+      ctx.strokeStyle = "#0f172a";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(m + 12, m + 12, canvasSize.w - (m + 12) * 2, canvasSize.h - (m + 12) * 2);
+      const lay = summary?.layouts?.[0];
+      const tbW = 280;
+      const tbH = 62;
+      const tbX = canvasSize.w - m - 12 - tbW;
+      const tbY = canvasSize.h - m - 12 - tbH;
+      ctx.fillStyle = "#f8fafc";
+      ctx.fillRect(tbX, tbY, tbW, tbH);
+      ctx.strokeRect(tbX, tbY, tbW, tbH);
+      ctx.fillStyle = "#0f172a";
+      ctx.font = '700 12px "Exo 2", "Vazirmatn", sans-serif';
+      ctx.fillText(lay?.title_block.project ?? "Nodera CAD Project", tbX + 10, tbY + 20);
+      ctx.font = '500 11px "Exo 2", "Vazirmatn", sans-serif';
+      ctx.fillText(`${lay?.title_block.drawing ?? "Sheet 1"}  |  ${lay?.paper ?? "A3"}  ${lay?.title_block.scale_label ?? "1:100"}`, tbX + 10, tbY + 42);
+    }
 
     // 2. Adaptive World Grid + Origin Axes
     if (showGrid) {
@@ -1955,14 +2152,102 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
         ctx.moveTo(p.x + 4, p.y - 4);
         ctx.lineTo(p.x - 4, p.y + 4);
         ctx.stroke();
-      } else if (g.type === "text") {
+      } else if (g.type === "text" || g.type === "mtext") {
         const p = worldToScreen(g.pos);
+        const isRtl = g.type === "mtext" ? Boolean(g.rtl || /[\u0600-\u06FF]/.test(g.text)) : /[\u0600-\u06FF]/.test(g.text);
+        const fontPx = Math.max(10, Math.min(48, g.height * camera.ppu));
         ctx.save();
         ctx.translate(p.x, p.y);
         ctx.rotate(-(g.rotation ?? 0));
-        ctx.font = `600 ${Math.max(10, Math.min(48, g.height * camera.ppu))}px "Exo 2", "Vazirmatn", sans-serif`;
-        ctx.fillText(g.text, 0, 0);
+        ctx.direction = isRtl ? "rtl" : "ltr";
+        ctx.textAlign = isRtl ? "right" : "left";
+        ctx.font = `600 ${fontPx}px "Vazirmatn", "Exo 2", sans-serif`;
+        const lines = g.text.split("\n");
+        lines.forEach((ln, idx) => ctx.fillText(ln, 0, idx * fontPx * 1.25));
         ctx.restore();
+      } else if (g.type === "hatch" && g.boundary.length >= 3) {
+        const pts = g.boundary.map((pt) => worldToScreen(pt));
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+        ctx.closePath();
+        ctx.stroke();
+        if (g.pattern === "solid") {
+          ctx.globalAlpha = 0.28;
+          ctx.fill();
+        } else {
+          ctx.clip();
+          const minX = Math.min(...pts.map((q) => q.x));
+          const maxX = Math.max(...pts.map((q) => q.x));
+          const minY = Math.min(...pts.map((q) => q.y));
+          const maxY = Math.max(...pts.map((q) => q.y));
+          const step = Math.max(8, 12 * g.scale);
+          ctx.globalAlpha = 0.55;
+          ctx.lineWidth = 1;
+          ctx.setLineDash(g.pattern === "iso02" ? [8, 5] : []);
+          const diag = maxX - minX + (maxY - minY);
+          ctx.beginPath();
+          for (let d = -diag; d <= diag; d += step) {
+            ctx.moveTo(minX + d, maxY);
+            ctx.lineTo(minX + d + (maxY - minY), minY);
+            if (g.pattern === "ansi37" || g.pattern === "grid") {
+              ctx.moveTo(minX + d, minY);
+              ctx.lineTo(minX + d + (maxY - minY), maxY);
+            }
+          }
+          ctx.stroke();
+        }
+        ctx.restore();
+      } else if (g.type === "block_insert") {
+        const blk = (summary?.blocks ?? []).find((b) => b.name === g.block_name);
+        if (blk) {
+          const rot = g.rotation ?? 0;
+          const xform = (pt: Point2): Point2 => {
+            const sx = pt.x * g.scale;
+            const sy = pt.y * g.scale;
+            const c = Math.cos(rot);
+            const s = Math.sin(rot);
+            return { x: g.pos.x + sx * c - sy * s, y: g.pos.y + sx * s + sy * c };
+          };
+          for (const child of blk.entities) {
+            if (child.type === "line") {
+              const a = worldToScreen(xform(child.start));
+              const b = worldToScreen(xform(child.end));
+              ctx.beginPath();
+              ctx.moveTo(a.x, a.y);
+              ctx.lineTo(b.x, b.y);
+              ctx.stroke();
+            } else if (child.type === "polyline" && child.vertices.length >= 2) {
+              ctx.beginPath();
+              const v0 = worldToScreen(xform(child.vertices[0]));
+              ctx.moveTo(v0.x, v0.y);
+              for (let i = 1; i < child.vertices.length; i++) {
+                const vi = worldToScreen(xform(child.vertices[i]));
+                ctx.lineTo(vi.x, vi.y);
+              }
+              if (child.closed) ctx.closePath();
+              ctx.stroke();
+            } else if (child.type === "circle") {
+              const c = worldToScreen(xform(child.center));
+              ctx.beginPath();
+              ctx.arc(c.x, c.y, Math.max(1, child.radius * g.scale * camera.ppu), 0, Math.PI * 2);
+              ctx.stroke();
+            } else if (child.type === "arc") {
+              const c = worldToScreen(xform(child.center));
+              ctx.beginPath();
+              ctx.arc(
+                c.x,
+                c.y,
+                Math.max(1, child.radius * g.scale * camera.ppu),
+                -(child.start_angle + rot),
+                -(child.end_angle + rot),
+                true,
+              );
+              ctx.stroke();
+            }
+          }
+        }
       } else if (g.type === "dimension") {
         ctx.setLineDash([]);
         ctx.lineWidth = isSel ? 1.8 : 1.1;
@@ -2109,7 +2394,7 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
         ctx.moveTo(p0.x, p0.y);
         ctx.lineTo(curS.x, curS.y);
         ctx.stroke();
-      } else if (tool === "polyline") {
+      } else if (tool === "polyline" || tool === "hatch") {
         ctx.beginPath();
         const p0 = worldToScreen(draftPoints[0]);
         ctx.moveTo(p0.x, p0.y);
@@ -2286,6 +2571,7 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
     selectedIds,
     showGrid,
     showLineweight,
+    spaceMode,
     stretchWindow,
     summary,
     tool,
@@ -2417,6 +2703,12 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
                 <button className={`btn ${tool === "rectangle" ? "active" : ""}`} onClick={() => void executeCommand("RECTANGLE")}>
                   ▭ {isFa ? "مستطیل (REC)" : "Rect"}
                 </button>
+                <button className={`btn ${tool === "hatch" ? "active" : ""}`} onClick={() => void executeCommand("HATCH")}>
+                  ▤ {isFa ? "هاشور (H)" : "Hatch"}
+                </button>
+                <button className={`btn ${sidePanel === "blocks" ? "active" : ""}`} onClick={() => setSidePanel((p) => (p === "blocks" ? "none" : "blocks"))}>
+                  ⬡ {isFa ? "بلوک‌ها (I)" : "Blocks"}
+                </button>
               </div>
 
               <div className="drafting-group">
@@ -2535,18 +2827,94 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
                 >
                   ⚙ {isFa ? "سبک اندازه (D)" : "DimStyle"}
                 </button>
+                <button className={`btn ${tool === "text" ? "active" : ""}`} onClick={() => void executeCommand("TEXT")}>
+                  T {isFa ? "متن (T)" : "Text"}
+                </button>
+                <button className={`btn ${tool === "mtext" ? "active" : ""}`} onClick={() => void executeCommand("MTEXT")}>
+                  ¶ {isFa ? "متن فارسی/RTL (MT)" : "MText RTL"}
+                </button>
               </div>
             </>
           )}
 
           {ribbonTab === "layout" && (
-            <div className="drafting-group">
-              <span style={{ opacity: 0.78, fontSize: 12 }}>
-                {isFa
-                  ? "Paper Space، Viewport و خروجی DXF/PDF در فاز ۳ اضافه می‌شوند."
-                  : "Paper Space, Viewports & DXF/PDF export arrive in Milestone 3."}
-              </span>
-            </div>
+            <>
+              <div className="drafting-group">
+                <button className={`btn ${spaceMode === "model" ? "active" : ""}`} onClick={() => setSpaceMode("model")}>
+                  Model Space
+                </button>
+                <button className={`btn ${spaceMode === "layout1" ? "active" : ""}`} onClick={() => setSpaceMode("layout1")}>
+                  Layout1 (Paper)
+                </button>
+                <label className="drafting-inline-field">
+                  <span>{isFa ? "مقیاس:" : "Scale:"}</span>
+                  <select
+                    className="select"
+                    value={summary?.layouts?.[0]?.title_block.scale_label ?? "1:100"}
+                    onChange={async (e) => {
+                      const lay = summary?.layouts?.[0];
+                      if (!lay) return;
+                      const denom = Number(e.target.value.split(":")[1]) || 100;
+                      await invoke("cad_upsert_layout", {
+                        layout: {
+                          ...lay,
+                          viewports: lay.viewports.map((v) => ({ ...v, scale_denom: denom })),
+                          title_block: { ...lay.title_block, scale_label: e.target.value },
+                        },
+                      });
+                      await refreshFromKernel();
+                    }}
+                  >
+                    <option value="1:20">1:20</option>
+                    <option value="1:50">1:50</option>
+                    <option value="1:100">1:100</option>
+                    <option value="1:200">1:200</option>
+                  </select>
+                </label>
+                <label className="drafting-inline-field">
+                  <select
+                    className="select"
+                    value={summary?.layouts?.[0]?.paper ?? "A3"}
+                    onChange={async (e) => {
+                      const lay = summary?.layouts?.[0];
+                      if (!lay) return;
+                      await invoke("cad_upsert_layout", {
+                        layout: { ...lay, paper: e.target.value as PaperSize },
+                      });
+                      await refreshFromKernel();
+                    }}
+                  >
+                    <option value="A4">A4</option>
+                    <option value="A3">A3</option>
+                    <option value="A2">A2</option>
+                    <option value="A1">A1</option>
+                  </select>
+                </label>
+              </div>
+              <div className="drafting-group">
+                <button className="btn" onClick={() => void handleExportDxf()}>
+                  ⬇ {isFa ? "خروجی DXF 2013" : "Export DXF"}
+                </button>
+                <button className="btn" onClick={() => dxfInputRef.current?.click()}>
+                  ⬆ {isFa ? "ورود DXF" : "Import DXF"}
+                </button>
+                <button className="btn" onClick={() => void handleExportSvg()}>
+                  ⬇ SVG
+                </button>
+                <button className="btn" onClick={() => void handlePrintPdf()}>
+                  🖨 {isFa ? "چاپ / PDF برداری" : "Plot / PDF"}
+                </button>
+                <button className="btn" onClick={() => void handleSaveNodCad()}>
+                  💾 .nodcad
+                </button>
+                <button className="btn" onClick={() => nodcadInputRef.current?.click()}>
+                  📂 .nodcad
+                </button>
+                <button className="btn" onClick={() => setShowDwgGuide((v) => !v)}>
+                  ℹ {isFa ? "راهنمای DWG" : "DWG Guide"}
+                </button>
+              </div>
+            </>
           )}
 
           {ribbonTab === "view" && (
@@ -2693,9 +3061,13 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
                     ? isFa
                       ? "سبک اندازه‌گذاری (DIMSTYLE)"
                       : "Dimension Style"
-                    : isFa
-                      ? "ویژگی‌ها (Properties)"
-                      : "Properties"}
+                    : sidePanel === "blocks"
+                      ? isFa
+                        ? "کتابخانه بلوک‌ها (INSERT)"
+                        : "Block Palette"
+                      : isFa
+                        ? "ویژگی‌ها (Properties)"
+                        : "Properties"}
               </span>
               <div style={{ display: "flex", gap: 4 }}>
                 {sidePanel === "layers" && (
@@ -2786,6 +3158,72 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
               </div>
             )}
 
+
+            {sidePanel === "blocks" && (
+              <div style={{ padding: 10, display: "flex", flexDirection: "column", gap: 8, overflowY: "auto" }}>
+                <div style={{ display: "flex", gap: 6 }}>
+                  <label className="drafting-inline-field">
+                    <span>Scale:</span>
+                    <input
+                      type="number"
+                      step="0.25"
+                      min="0.1"
+                      className="select"
+                      style={{ width: 64 }}
+                      value={blockScale}
+                      onChange={(e) => setBlockScale(Math.max(0.1, Number(e.target.value) || 1))}
+                    />
+                  </label>
+                  <label className="drafting-inline-field">
+                    <span>Rot°:</span>
+                    <input
+                      type="number"
+                      step="15"
+                      className="select"
+                      style={{ width: 64 }}
+                      value={blockRotDeg}
+                      onChange={(e) => setBlockRotDeg(Number(e.target.value) || 0)}
+                    />
+                  </label>
+                </div>
+                <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                  {(summary?.blocks ?? []).map((b) => (
+                    <button
+                      key={b.name}
+                      className={`drafting-layer-row ${activeBlockName === b.name && tool === "insert_block" ? "current" : ""}`}
+                      style={{ border: "1px solid #2e3a50", color: "#e6edf5", textAlign: "start" }}
+                      onClick={() => {
+                        setActiveBlockName(b.name);
+                        setTool("insert_block");
+                        pushLog(`INSERT: click to place "${b.name}" (scale ${blockScale}, rot ${blockRotDeg}°).`);
+                      }}
+                    >
+                      <span className="drafting-layer-name">⬡ {b.name}</span>
+                      <span style={{ opacity: 0.65, fontSize: 10 }}>{b.default_layer}</span>
+                    </button>
+                  ))}
+                </div>
+                <div style={{ borderTop: "1px solid #2a3345", paddingTop: 8 }}>
+                  <div style={{ fontSize: 11, opacity: 0.8, marginBottom: 4 }}>
+                    {isFa ? "الگوی هاشور (Hatch Pattern):" : "Hatch Pattern:"}
+                  </div>
+                  <select
+                    className="select"
+                    style={{ width: "100%" }}
+                    value={hatchPattern}
+                    onChange={(e) => setHatchPattern(e.target.value as HatchPattern)}
+                  >
+                    <option value="ansi31">ANSI31 (45° Diagonal)</option>
+                    <option value="ansi32">ANSI32 (Steel)</option>
+                    <option value="ansi37">ANSI37 (Crosshatch)</option>
+                    <option value="iso02">ISO02 (Dashed)</option>
+                    <option value="solid">SOLID (Fill)</option>
+                    <option value="grid">GRID</option>
+                  </select>
+                </div>
+              </div>
+            )}
+
             {sidePanel === "dimstyle" && (
               <div style={{ padding: 12, display: "flex", flexDirection: "column", gap: 10 }}>
                 <label className="drafting-inline-field" style={{ justifyContent: "space-between" }}>
@@ -2864,6 +3302,59 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
           </aside>
         )}
       </div>
+
+
+      {showDwgGuide && (
+        <div style={{ background: "#1e293b", borderTop: "1px solid #38bdf8", padding: "8px 14px", fontSize: 12, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+          <span>
+            {isFa
+              ? "فرمت DWG بسته و اختصاصی است. در حالت ترسیم فنی، از DXF 2013 استفاده کنید؛ برای تبدیل رایگان DWG به DXF از ODA File Converter یا LibreCAD استفاده کنید."
+              : "DWG is a proprietary format. Drafting Mode uses open DXF 2013 (AC1027); convert DWG to DXF with free ODA File Converter or LibreCAD."}
+          </span>
+          <button className="btn" onClick={() => setShowDwgGuide(false)}>✕</button>
+        </div>
+      )}
+
+      <input
+        ref={dxfInputRef}
+        type="file"
+        accept=".dxf"
+        style={{ display: "none" }}
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          if (!f) return;
+          const txt = await f.text();
+          try {
+            const count = await invoke<number>("cad_import_dxf", { content: txt });
+            pushLog(`DXFIN: imported ${count} entity(s) from ${f.name}.`);
+            await refreshFromKernel();
+            await zoomExtents();
+          } catch (err) {
+            pushLog(`DXFIN error: ${String(err)}`);
+          }
+          e.target.value = "";
+        }}
+      />
+      <input
+        ref={nodcadInputRef}
+        type="file"
+        accept=".nodcad,.json"
+        style={{ display: "none" }}
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          if (!f) return;
+          const txt = await f.text();
+          try {
+            const count = await invoke<number>("cad_load_nodcad", { json: txt });
+            pushLog(`Loaded ${count} entity(s) from ${f.name}.`);
+            await refreshFromKernel();
+            await zoomExtents();
+          } catch (err) {
+            pushLog(`Load .nodcad error: ${String(err)}`);
+          }
+          e.target.value = "";
+        }}
+      />
 
       {/* AutoCAD Command Line */}
       <div className="drafting-cli">
