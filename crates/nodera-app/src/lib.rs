@@ -738,7 +738,6 @@ fn cad_clear_all(state: tauri::State<'_, AppState>) {
     doc.delete_entities(&ids);
 }
 
-
 #[tauri::command]
 fn cad_move(state: tauri::State<'_, AppState>, ids: Vec<u64>, dx: f64, dy: f64) -> Vec<u64> {
     let mut doc = state.drafting.lock().unwrap();
@@ -858,7 +857,10 @@ fn cad_break(
 }
 
 #[tauri::command]
-fn cad_join(state: tauri::State<'_, AppState>, ids: Vec<u64>) -> Result<nodera_cad::CadEntity, String> {
+fn cad_join(
+    state: tauri::State<'_, AppState>,
+    ids: Vec<u64>,
+) -> Result<nodera_cad::CadEntity, String> {
     let mut doc = state.drafting.lock().unwrap();
     nodera_cad::join_entities(&mut doc, &ids)
 }
