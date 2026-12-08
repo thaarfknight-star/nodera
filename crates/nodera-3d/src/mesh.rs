@@ -23,7 +23,7 @@ impl MeshData {
 
     pub fn local_aabb(&self) -> Aabb {
         let mut b = Aabb::empty();
-        for c in self.positions.chunks_exact(3) {
+        for c in self.positions.as_chunks::<3>().0 {
             b.expand(Vec3::new(c[0], c[1], c[2]));
         }
         b
@@ -31,7 +31,7 @@ impl MeshData {
 
     fn build_edges(indices: &[u32]) -> Vec<u32> {
         let mut out = Vec::with_capacity(indices.len() * 2);
-        for tri in indices.chunks_exact(3) {
+        for tri in indices.as_chunks::<3>().0 {
             out.extend_from_slice(&[tri[0], tri[1], tri[1], tri[2], tri[2], tri[0]]);
         }
         out
@@ -103,6 +103,7 @@ pub fn generate_primitive_mesh(spec: PrimitiveSpec) -> MeshData {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn push_quad(
     positions: &mut Vec<f32>,
     normals: &mut Vec<f32>,
