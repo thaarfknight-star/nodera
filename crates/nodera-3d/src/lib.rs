@@ -206,6 +206,6 @@ mod tests {
         let stl = export_stl(&scene);
         assert!(stl.starts_with("solid Nodera3D") && stl.contains("facet normal"));
         let gltf = export_gltf(&scene);
-        assert!(gltf.contains(""version":"2.0"") && gltf.contains("pbrMetallicRoughness"));
+        assert!(gltf.contains(r#""version":"2.0""#) && gltf.contains("pbrMetallicRoughness"));
     }
 }
