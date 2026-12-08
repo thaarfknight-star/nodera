@@ -1435,6 +1435,24 @@ fn n3d_delete_cable(state: tauri::State<'_, AppState>, cable_id: u64) -> bool {
     state.scene3d.lock().unwrap().delete_cable(cable_id)
 }
 
+#[tauri::command]
+fn n3d_export_obj(state: tauri::State<'_, AppState>) -> String {
+    let scene = state.scene3d.lock().unwrap();
+    nodera_3d::export_obj(&scene)
+}
+
+#[tauri::command]
+fn n3d_export_stl(state: tauri::State<'_, AppState>) -> String {
+    let scene = state.scene3d.lock().unwrap();
+    nodera_3d::export_stl(&scene)
+}
+
+#[tauri::command]
+fn n3d_export_gltf(state: tauri::State<'_, AppState>) -> String {
+    let scene = state.scene3d.lock().unwrap();
+    nodera_3d::export_gltf(&scene)
+}
+
 pub fn run() {
     let initial_file = extract_launch_nodera_arg();
     let app_state = AppState {
@@ -1556,6 +1574,9 @@ pub fn run() {
             n3d_analyze_coverage,
             n3d_add_cable,
             n3d_delete_cable,
+            n3d_export_obj,
+            n3d_export_stl,
+            n3d_export_gltf,
             import_vsdx_dialog,
             export_vsdx_dialog,
             export_diagram_dialog,

@@ -3,6 +3,7 @@
 pub mod building;
 pub mod cctv;
 pub mod equipment;
+pub mod export;
 pub mod math;
 pub mod mesh;
 pub mod scene;
@@ -13,6 +14,7 @@ pub use cctv::{
     DeviceMeta,
 };
 pub use equipment::{generate_equipment_mesh, EquipmentKind};
+pub use export::{export_gltf, export_obj, export_stl};
 pub use math::{Aabb, Ray, Vec3};
 pub use mesh::{generate_primitive_mesh, MeshData, PrimitiveSpec};
 pub use scene::{Light3D, NodeKind, PbrMaterial, Scene3D, SceneNode, SceneSnapshot};
@@ -194,5 +196,16 @@ mod tests {
             .add_cable(rack.id, cam.id, "Cat6 PoE".into(), 2.8)
             .unwrap();
         assert!(cable.length_m > 5.0);
+    }
+
+    #[test]
+    fn obj_stl_and_gltf_exporters_produce_valid_outputs() {
+        let scene = Scene3D::new();
+        let obj = export_obj(&scene);
+        assert!(obj.contains("v ") && obj.contains("f "));
+        let stl = export_stl(&scene);
+        assert!(stl.starts_with("solid Nodera3D") && stl.contains("facet normal"));
+        let gltf = export_gltf(&scene);
+        assert!(gltf.contains(r#""version":"2.0""#) && gltf.contains("pbrMetallicRoughness"));
     }
 }

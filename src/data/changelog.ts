@@ -20,6 +20,36 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.22.0",
+    date: "2026-12-08",
+    title: {
+      en: "Nodera3D Milestone 4 — ACES PBR + Contact AO, 4K PNG Render, glTF/OBJ/STL Export, WASD Walkthrough & Turntable",
+      fa: "فاز ۴ موتور سه‌بعدی Nodera3D — رندر 4K با پس‌زمینه شفاف، خروجی glTF/OBJ/STL، گشت‌وگذار WASD و Turntable",
+    },
+    features: {
+      en: [
+        "Upgraded WebGL2 PBR pipeline with ACES Filmic tone mapping, live Exposure slider, and soft floor contact ambient occlusion.",
+        "Final Render to PNG at 1080p or 4K (`3840x2160`) with optional transparent background.",
+        "Standard 3D Exporters in Rust (`nodera-3d::export`): self-contained glTF 2.0 (`.gltf`), Wavefront OBJ (`.obj`), and ASCII STL (`.stl`).",
+        "First-Person `WASD` Walkthrough mode inside the building (`y = 1.65m`, `Q`/`E` elevation, mouse-look, `Esc` exit) plus smooth 60fps 360-degree Turntable showcase.",
+      ],
+      fa: [
+        "ارتقای شیدر WebGL2 PBR با ACES Filmic Tone Mapping، اسلایدر Exposure زنده و سایه نرم تماس با کف (Contact AO).",
+        "رندر نهایی تصویر PNG با کیفیت 1080p یا **4K (`3840x2160`)** با گزینه پس‌زمینه شفاف.",
+        "خروجی‌های استاندارد سه‌بعدی در Rust: **glTF 2.0** (قابل باز کردن در Blender و Windows 3D Viewer)، **OBJ** و **STL**.",
+        "حالت گشت‌وگذار اول‌شخص (**Walkthrough**) داخل ساختمان با کلیدهای `WASD` و `Q`/`E` به‌همراه انیمیشن چرخشی **Turntable 360°**.",
+      ],
+    },
+    fixes: {
+      en: [
+        "Enabled `preserveDrawingBuffer` and alpha compositing on the WebGL2 context for artifact-free high-resolution PNG captures.",
+      ],
+      fa: [
+        "فعال‌سازی بافر پایدار و کانال آلفا در WebGL2 برای خروجی بدون نقص تصاویر رندر 4K و پس‌زمینه شفاف.",
+      ],
+    },
+  },
+  {
     version: "1.21.0",
     date: "2026-12-08",
     title: {

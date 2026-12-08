@@ -60,7 +60,7 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
   const [gizmoMode, setGizmoMode] = useState<GizmoMode3D>("move");
   const [showGrid, setShowGrid] = useState(true);
   const [glError, setGlError] = useState<string | null>(null);
-  const [tab3d, setTab3d] = useState<"building" | "equipment" | "primitives">("building");
+  const [tab3d, setTab3d] = useState<"building" | "equipment" | "primitives" | "render">("building");
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   // Milestone 3: 3D FOV Cones, Blind-Spot Coverage Heatmap, Simulated Camera View, 3D Cables, Persian Billboards
   const [showFovCones, setShowFovCones] = useState(true);
@@ -68,6 +68,11 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
   const [coverage, setCoverage] = useState<CoverageReport | null>(null);
   const [cameraViewId, setCameraViewId] = useState<number | null>(null);
   const [cableStartId, setCableStartId] = useState<number | null>(null);
+  // Milestone 4: Exposure, Transparent BG, 4K PNG Render, Walkthrough WASD, Turntable 360
+  const [exposure, setExposure] = useState<number>(1.15);
+  const [transparentBg, setTransparentBg] = useState<boolean>(false);
+  const [turntable, setTurntable] = useState<boolean>(false);
+  const [walkthrough, setWalkthrough] = useState<{ x: number; y: number; z: number; yaw: number; pitch: number } | null>(null);
 
   const [camera, setCamera] = useState<OrbitCamera>({
     target: { x: 0, y: 1.0, z: 0 },
@@ -155,6 +160,14 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
   );
 
   const camOverride = useMemo(() => {
+    if (walkthrough) {
+      const target = {
+        x: walkthrough.x + Math.sin(walkthrough.yaw) * Math.cos(walkthrough.pitch) * 4,
+        y: walkthrough.y + Math.sin(walkthrough.pitch) * 4,
+        z: walkthrough.z + Math.cos(walkthrough.yaw) * Math.cos(walkthrough.pitch) * 4,
+      };
+      return { eye: { x: walkthrough.x, y: walkthrough.y, z: walkthrough.z }, target, fovDeg: 68 };
+    }
     if (!cameraViewNode) return null;
     const yawRad = (cameraViewNode.rotation_deg.y * Math.PI) / 180;
     const tiltRad = ((cameraViewNode.meta?.tilt_deg ?? -15) * Math.PI) / 180;
@@ -170,7 +183,7 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
     };
     const fov = Math.max(30, Math.min(125, cameraViewNode.meta?.fov_deg ?? 78));
     return { eye, target, fovDeg: fov };
-  }, [cameraViewNode]);
+  }, [cameraViewNode, walkthrough]);
 
   // Render WebGL2 frame whenever state/camera/theme changes
   useEffect(() => {
@@ -191,8 +204,10 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
       showGrid,
       isDark,
       camOverride,
+      exposure,
+      transparentBg,
     );
-  }, [camOverride, camera, canvasSize, displayMode, isDark, scene, selectedId, showGrid]);
+  }, [camOverride, camera, canvasSize, displayMode, exposure, isDark, scene, selectedId, showGrid, transparentBg]);
 
   const selectedNode = useMemo(
     () => scene?.nodes.find((n) => n.id === selectedId) ?? null,
@@ -314,6 +329,79 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
     }
   }, [isFa, refreshScene]);
 
+  const downloadFile = useCallback((filename: string, content: string, mime = "text/plain;charset=utf-8") => {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }, []);
+
+  const renderPng = useCallback(
+    (w: number, h: number, label: string) => {
+      const canvas = canvasRef.current;
+      const renderer = rendererRef.current;
+      if (!canvas || !renderer || !scene) return;
+      const prevW = canvas.width;
+      const prevH = canvas.height;
+      canvas.width = w;
+      canvas.height = h;
+      renderer.render(
+        w,
+        h,
+        camera,
+        scene.nodes,
+        meshKeysRef.current,
+        null,
+        displayMode,
+        showGrid && !transparentBg,
+        isDark,
+        camOverride,
+        exposure,
+        transparentBg,
+      );
+      const dataUrl = canvas.toDataURL("image/png");
+      canvas.width = prevW;
+      canvas.height = prevH;
+      renderer.render(
+        prevW,
+        prevH,
+        camera,
+        scene.nodes,
+        meshKeysRef.current,
+        selectedId,
+        displayMode,
+        showGrid,
+        isDark,
+        camOverride,
+        exposure,
+        transparentBg,
+      );
+      const a = document.createElement("a");
+      a.href = dataUrl;
+      a.download = `nodera3d-render-${label}.png`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setStatusMsg(isFa ? `تصویر رندر ${label} ذخیره شد.` : `Exported ${label} PNG render.`);
+    },
+    [camOverride, camera, displayMode, exposure, isDark, isFa, scene, selectedId, showGrid, transparentBg],
+  );
+
+  const export3dFormat = useCallback(
+    async (fmt: "gltf" | "obj" | "stl") => {
+      const cmd = fmt === "gltf" ? "n3d_export_gltf" : fmt === "obj" ? "n3d_export_obj" : "n3d_export_stl";
+      const text = await invoke<string>(cmd);
+      downloadFile(`nodera-scene.${fmt}`, text, fmt === "gltf" ? "model/gltf+json" : "text/plain");
+      setStatusMsg(isFa ? `مدل سه‌بعدی با فرمت ${fmt.toUpperCase()} ذخیره شد.` : `Exported 3D scene as ${fmt.toUpperCase()}.`);
+    },
+    [downloadFile, isFa],
+  );
+
   const runCoverageAnalysis = useCallback(async () => {
     if (coverage) {
       setCoverage(null);
@@ -354,6 +442,18 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
     }
   }, [selectedNode]);
 
+  // Turntable 360 animation
+  useEffect(() => {
+    if (!turntable) return;
+    let raf = 0;
+    const tick = () => {
+      setCamera((c) => ({ ...c, yaw: c.yaw + 0.012 }));
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [turntable]);
+
   // Familiar 3D Shortcuts: W/E/R (Move/Rotate/Scale), F (Focus), Delete, Ctrl+Z/Y
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -374,7 +474,26 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
         void invoke<boolean>("n3d_redo").then(() => refreshScene());
         return;
       }
-      if (e.key === "Escape") { setCameraViewId(null); setCableStartId(null); return; }
+      if (e.key === "Escape") {
+        setCameraViewId(null);
+        setCableStartId(null);
+        setWalkthrough(null);
+        setTurntable(false);
+        return;
+      }
+      if (walkthrough) {
+        const spd = e.shiftKey ? 0.6 : 0.3;
+        const fx = Math.sin(walkthrough.yaw);
+        const fz = Math.cos(walkthrough.yaw);
+        const rx = Math.cos(walkthrough.yaw);
+        const rz = -Math.sin(walkthrough.yaw);
+        if (k === "w") { setWalkthrough((w) => w && { ...w, x: w.x + fx * spd, z: w.z + fz * spd }); return; }
+        if (k === "s") { setWalkthrough((w) => w && { ...w, x: w.x - fx * spd, z: w.z - fz * spd }); return; }
+        if (k === "d") { setWalkthrough((w) => w && { ...w, x: w.x - rx * spd, z: w.z - rz * spd }); return; }
+        if (k === "a") { setWalkthrough((w) => w && { ...w, x: w.x + rx * spd, z: w.z + rz * spd }); return; }
+        if (k === "e") { setWalkthrough((w) => w && { ...w, y: w.y + spd }); return; }
+        if (k === "q") { setWalkthrough((w) => w && { ...w, y: Math.max(0.4, w.y - spd) }); return; }
+      }
       if (k === "w") setGizmoMode("move");
       else if (k === "e") setGizmoMode("rotate");
       else if (k === "r") setGizmoMode("scale");
@@ -389,7 +508,7 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [focusSelected, refreshScene, selectedId]);
+  }, [focusSelected, refreshScene, selectedId, walkthrough]);
 
   // Viewport pointer interaction (Orbit, Pan, Pick)
   const onCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -445,6 +564,12 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
     const dx = e.clientX - d.startX;
     const dy = e.clientY - d.startY;
     if (d.mode === "orbit") {
+      if (walkthrough) {
+        setWalkthrough((w) =>
+          w ? { ...w, yaw: w.yaw - dx * 0.0005, pitch: Math.max(-1.1, Math.min(1.1, w.pitch - dy * 0.0005)) } : null,
+        );
+        return;
+      }
       setCamera({
         ...d.startCam,
         yaw: d.startCam.yaw - dx * 0.008,
@@ -549,6 +674,9 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
           <button className={`drafting-tab ${tab3d === "primitives" ? "active" : ""}`} onClick={() => setTab3d("primitives")}>
             🧊 {isFa ? "حجم‌های پایه" : "Primitives"}
           </button>
+          <button className={`drafting-tab ${tab3d === "render" ? "active" : ""}`} onClick={() => setTab3d("render")}>
+            🎬 {isFa ? "رندر، Walkthrough و خروجی" : "Render, Walkthrough & Export"}
+          </button>
         </div>
         <div className="drafting-ribbon-bar">
           {tab3d === "building" && (
@@ -636,6 +764,59 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
               </button>
               <button className="btn" onClick={() => void addEquipment("Desk", "desk_monitor", 0.74, 1)}>
                 🖥 {isFa ? "میز و مانیتور" : "Desk"}
+              </button>
+            </div>
+          )}
+
+          {tab3d === "render" && (
+            <div className="drafting-group">
+              <button className="btn net-bridge" onClick={() => renderPng(1920, 1080, "1080p")}>
+                📸 {isFa ? "رندر PNG (1080p)" : "Render 1080p"}
+              </button>
+              <button className="btn net-bridge" onClick={() => renderPng(3840, 2160, "4K")}>
+                🎬 {isFa ? "رندر PNG 4K" : "Render 4K"}
+              </button>
+              <label className="drafting-inline-field">
+                <input
+                  type="checkbox"
+                  checked={transparentBg}
+                  onChange={(e) => setTransparentBg(e.target.checked)}
+                />
+                <span>{isFa ? "پس‌زمینه شفاف" : "Transparent BG"}</span>
+              </label>
+              <label className="drafting-inline-field">
+                <span>Exposure ({exposure.toFixed(2)})</span>
+                <input
+                  type="range"
+                  min="0.5"
+                  max="2.2"
+                  step="0.05"
+                  value={exposure}
+                  onChange={(e) => setExposure(Number(e.target.value))}
+                  style={{ width: 76 }}
+                />
+              </label>
+              <button
+                className={`btn ${walkthrough ? "active" : ""}`}
+                onClick={() => {
+                  setTurntable(false);
+                  setWalkthrough((w) => (w ? null : { x: 0, y: 1.65, z: 5.5, yaw: Math.PI, pitch: 0 }));
+                  setStatusMsg(isFa ? "حالت Walkthrough فعال شد (WASD حرکت، Q/E ارتفاع، Esc خروج)" : "Walkthrough active (WASD move, Q/E up/down, Esc exit)");
+                }}
+              >
+                🚶 {isFa ? "گشت‌وگذار WASD" : "Walkthrough"}
+              </button>
+              <button className={`btn ${turntable ? "active" : ""}`} onClick={() => setTurntable((v) => !v)}>
+                🔄 Turntable 360°
+              </button>
+              <button className="btn" onClick={() => void export3dFormat("gltf")}>
+                ⬇ glTF 2.0
+              </button>
+              <button className="btn" onClick={() => void export3dFormat("obj")}>
+                ⬇ OBJ
+              </button>
+              <button className="btn" onClick={() => void export3dFormat("stl")}>
+                ⬇ STL
               </button>
             </div>
           )}
