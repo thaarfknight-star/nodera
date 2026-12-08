@@ -67,7 +67,48 @@ pub fn build_bom(doc: &Document) -> Vec<BomRow> {
         }
     }
 
-    groups
+    // Real-scale automatic cable length BOM aggregation (uses CAD/FloorPlan pixels_per_meter)
+    let mut cable_meters: BTreeMap<String, (f64, usize)> = BTreeMap::new();
+    for page in &doc.pages {
+        let ppm = page
+            .floor_plan
+            .as_ref()
+            .map(|fp| fp.pixels_per_meter.max(1.0) as f64)
+            .unwrap_or(40.0);
+        for conn in &page.connectors {
+            let label = match conn.cable_type {
+                Some(ct) => format!("{ct:?}"),
+                None => format!("{:?}", conn.media),
+            };
+            if label.to_lowercase().contains("wireless") || label.to_lowercase().contains("wifi") {
+                continue;
+            }
+            let mut px_len = 0.0_f64;
+            if conn.points.len() >= 2 {
+                for w in conn.points.windows(2) {
+                    let dx = (w[1].x - w[0].x) as f64;
+                    let dy = (w[1].y - w[0].y) as f64;
+                    px_len += dx.hypot(dy);
+                }
+            } else {
+                let s_from = page.shapes.iter().find(|s| s.id == conn.from_shape);
+                let s_to = page.shapes.iter().find(|s| s.id == conn.to_shape);
+                if let (Some(a), Some(b)) = (s_from, s_to) {
+                    let dx = ((a.rect.x + a.rect.w * 0.5) - (b.rect.x + b.rect.w * 0.5)) as f64;
+                    let dy = ((a.rect.y + a.rect.h * 0.5) - (b.rect.y + b.rect.h * 0.5)) as f64;
+                    px_len = dx.hypot(dy);
+                }
+            }
+            if px_len > 0.5 {
+                let meters = px_len / ppm;
+                let entry = cable_meters.entry(label).or_insert((0.0, 0));
+                entry.0 += meters;
+                entry.1 += 1;
+            }
+        }
+    }
+
+    let mut rows: Vec<BomRow> = groups
         .into_iter()
         .map(|((equipment_type, model, brand), acc)| BomRow {
             equipment_type,
@@ -78,7 +119,21 @@ pub fn build_bom(doc: &Document) -> Vec<BomRow> {
             total_rack_u: acc.rack_u,
             locations: acc.locs.join("; "),
         })
-        .collect()
+        .collect();
+
+    for (cable_name, (meters, runs)) in cable_meters {
+        rows.push(BomRow {
+            equipment_type: format!("Cable: {cable_name} (کابل)"),
+            model: format!("{meters:.1} m ({runs} runs)"),
+            brand: "Auto-Measured (CAD Scale)".into(),
+            quantity: meters.ceil().max(1.0) as usize,
+            total_watts: 0,
+            total_rack_u: 0,
+            locations: format!("Total {meters:.1} m"),
+        });
+    }
+
+    rows
 }
 
 fn csv_escape(s: &str) -> String {

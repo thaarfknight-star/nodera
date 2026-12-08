@@ -27,8 +27,18 @@ import {
   type SnapResult,
 } from "../drafting/types";
 
+export interface CadToNetworkPayload {
+  name: string;
+  dataUrl: string;
+  widthPx: number;
+  heightPx: number;
+  pixelsPerMeter: number;
+}
+
 interface DraftingWorkspaceProps {
   lang: "fa" | "en";
+  themeMode: "dark" | "light";
+  onSendToNetwork?: (payload: CadToNetworkPayload) => void;
 }
 
 interface Camera {
@@ -174,7 +184,7 @@ function drawArrowhead(
   ctx.fill();
 }
 
-export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) => {
+export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, themeMode, onSendToNetwork }) => {
   const isFa = lang === "fa";
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const cliInputRef = useRef<HTMLInputElement | null>(null);
@@ -239,6 +249,18 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
   const [showDwgGuide, setShowDwgGuide] = useState<boolean>(false);
   const dxfInputRef = useRef<HTMLInputElement | null>(null);
   const nodcadInputRef = useRef<HTMLInputElement | null>(null);
+  const underlayInputRef = useRef<HTMLInputElement | null>(null);
+  const [darkCanvasOverride, setDarkCanvasOverride] = useState<boolean | null>(null);
+  const isCanvasDark = darkCanvasOverride ?? (themeMode === "dark");
+  const [underlay, setUnderlay] = useState<{
+    name: string;
+    img: HTMLImageElement;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    opacity: number;
+  } | null>(null);
 
   // Command Line state
   const [cliText, setCliText] = useState("");
@@ -300,6 +322,36 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
     win.document.close();
     pushLog("PLOT: opened vector Print / Save as PDF sheet.");
   }, [downloadTextFile, pushLog]);
+
+  const handleSendToNetwork = useCallback(async () => {
+    if (!onSendToNetwork) return;
+    const ext = await invoke<BBox | null>("cad_extents");
+    const svg = await invoke<string>("cad_export_svg", { layoutName: "Layout1" });
+    const units = summary?.units ?? "m";
+    const unitToMeters: Record<CadUnits, number> = {
+      mm: 0.001,
+      cm: 0.01,
+      m: 1.0,
+      inch: 0.0254,
+      ft: 0.3048,
+    };
+    const worldW = ext ? Math.max(1, ext.max_x - ext.min_x) : 20;
+    const worldH = ext ? Math.max(1, ext.max_y - ext.min_y) : 14;
+    const pad = Math.max(worldW, worldH) * 0.08;
+    const realWidthMeters = Math.max(0.5, (worldW + pad * 2) * unitToMeters[units]);
+    const widthPx = 1400;
+    const heightPx = Math.max(600, Math.round((widthPx * (worldH + pad * 2)) / (worldW + pad * 2)));
+    const pixelsPerMeter = widthPx / realWidthMeters;
+    const dataUrl = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+    onSendToNetwork({
+      name: `CAD Floor Plan (${realWidthMeters.toFixed(1)}m)`,
+      dataUrl,
+      widthPx,
+      heightPx,
+      pixelsPerMeter,
+    });
+    pushLog(`SENDTONET: exported real-scale floor plan (${pixelsPerMeter.toFixed(1)} px/m) to Network Mode.`);
+  }, [onSendToNetwork, pushLog, summary?.units]);
 
   const handleSaveNodCad = useCallback(async () => {
     const json = await invoke<string>("cad_save_nodcad");
@@ -1116,6 +1168,34 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
         } catch (err) {
           pushLog(`INSERT error: ${String(err)}`);
         }
+        return;
+      }
+
+      if (tool === "calibrate_underlay") {
+        if (!underlay) {
+          pushLog("Import an Image Underlay first before calibrating.");
+          cancelTool();
+          return;
+        }
+        if (draftPoints.length === 0) {
+          setDraftPoints([pt]);
+          pushLog("CALIBRATE: pick second reference point on the image underlay.");
+        } else {
+          const measured = Math.hypot(pt.x - draftPoints[0].x, pt.y - draftPoints[0].y);
+          const raw = window.prompt(
+            isFa
+              ? `فاصله واقعی بین دو نقطه را به (${summary?.units ?? "m"}) وارد کنید:`
+              : `Enter real-world distance between the two points (${summary?.units ?? "m"}):`,
+            "5.0",
+          );
+          const realDist = Number(raw);
+          if (measured > 1e-6 && Number.isFinite(realDist) && realDist > 0) {
+            const factor = realDist / measured;
+            setUnderlay((u) => (u ? { ...u, w: u.w * factor, h: u.h * factor } : null));
+            pushLog(`CALIBRATE: scaled image underlay by ${factor.toFixed(3)}x to exact ${realDist} ${summary?.units ?? "m"}.`);
+          }
+          cancelTool();
+        }
       }
     },
     [
@@ -1140,7 +1220,9 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
       blockScale,
       isFa,
       stretchWindow,
+      summary?.units,
       tool,
+      underlay,
     ],
   );
 
@@ -1686,6 +1768,21 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
         case "SVGOUT":
           await handleExportSvg();
           break;
+        case "IMAGEATTACH":
+          underlayInputRef.current?.click();
+          break;
+        case "CALIBRATE":
+          if (!underlay) {
+            pushLog("CALIBRATE: import an image underlay first (IMAGEATTACH).");
+          } else {
+            setDraftPoints([]);
+            setTool("calibrate_underlay");
+            pushLog("CALIBRATE: pick 1st reference point on image underlay.");
+          }
+          break;
+        case "SENDTONET":
+          await handleSendToNetwork();
+          break;
         case "CLEAR":
           await invoke("cad_clear_all");
           setSelectedIds(new Set());
@@ -2023,9 +2120,26 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
     ctx.save();
     ctx.scale(dpr, dpr);
 
-    // 1. Model Space (dark) vs Paper Space Layout1 (sheet with frame + Title Block)
-    ctx.fillStyle = spaceMode === "layout1" ? "#334155" : "#141821";
+    // 1. Model Space (matches Nodera Light/Dark theme) vs Paper Space Layout1
+    ctx.fillStyle =
+      spaceMode === "layout1"
+        ? isCanvasDark
+          ? "#1e293b"
+          : "#cbd5e1"
+        : isCanvasDark
+          ? "#0b0e16"
+          : "#f8fafc";
     ctx.fillRect(0, 0, canvasSize.w, canvasSize.h);
+
+    // 1b. Calibrated Image Underlay (Milestone 4)
+    if (underlay && spaceMode === "model") {
+      const tl = worldToScreen({ x: underlay.x, y: underlay.y + underlay.h });
+      const br = worldToScreen({ x: underlay.x + underlay.w, y: underlay.y });
+      ctx.save();
+      ctx.globalAlpha = underlay.opacity;
+      ctx.drawImage(underlay.img, tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+      ctx.restore();
+    }
     if (spaceMode === "layout1") {
       const m = 28;
       ctx.fillStyle = "#ffffff";
@@ -2066,7 +2180,7 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
       for (let x = startX; x <= endX; x += step) {
         const sx = Math.round(worldToScreen({ x, y: 0 }).x) + 0.5;
         const isMajor = Math.abs(Math.round(x / step) % 5) === 0;
-        ctx.strokeStyle = isMajor ? "rgba(148,163,184,0.14)" : "rgba(148,163,184,0.06)";
+        ctx.strokeStyle = isCanvasDark ? (isMajor ? "rgba(148,163,184,0.14)" : "rgba(148,163,184,0.06)") : (isMajor ? "rgba(15,23,42,0.12)" : "rgba(15,23,42,0.05)");
         ctx.beginPath();
         ctx.moveTo(sx, 0);
         ctx.lineTo(sx, canvasSize.h);
@@ -2075,7 +2189,7 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
       for (let y = startY; y <= endY; y += step) {
         const sy = Math.round(worldToScreen({ x: 0, y }).y) + 0.5;
         const isMajor = Math.abs(Math.round(y / step) % 5) === 0;
-        ctx.strokeStyle = isMajor ? "rgba(148,163,184,0.14)" : "rgba(148,163,184,0.06)";
+        ctx.strokeStyle = isCanvasDark ? (isMajor ? "rgba(148,163,184,0.14)" : "rgba(148,163,184,0.06)") : (isMajor ? "rgba(15,23,42,0.12)" : "rgba(15,23,42,0.05)");
         ctx.beginPath();
         ctx.moveTo(0, sy);
         ctx.lineTo(canvasSize.w, sy);
@@ -2104,7 +2218,14 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
 
     for (const ent of entities) {
       const isSel = selectedIds.has(ent.id);
-      const color = isSel ? "#38bdf8" : entityColorCss(ent, layers);
+      let color = isSel ? "#168bff" : entityColorCss(ent, layers);
+      if (!isSel && (!isCanvasDark || spaceMode === "layout1")) {
+        const lay = layers.find((l) => l.name === ent.layer);
+        if (lay && ent.color.kind === "by_layer") {
+          const lum = 0.299 * lay.color[0] + 0.587 * lay.color[1] + 0.114 * lay.color[2];
+          if (lum > 205) color = "#0f172a";
+        }
+      }
       const lt = entityLinetype(ent, layers);
       const lwMm = entityLineweightMm(ent, layers);
       ctx.strokeStyle = color;
@@ -2517,7 +2638,7 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
     // 8. Full-Screen AutoCAD Crosshair + Pickbox
     const cx = cursorScreen.x;
     const cy = cursorScreen.y;
-    ctx.strokeStyle = "rgba(226, 232, 240, 0.55)";
+    ctx.strokeStyle = isCanvasDark ? "rgba(226, 232, 240, 0.55)" : "rgba(15, 23, 42, 0.45)";
     ctx.lineWidth = 1;
     const arm = crosshairFull ? Math.max(canvasSize.w, canvasSize.h) : 28;
     ctx.beginPath();
@@ -2545,12 +2666,12 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
       }
       ctx.font = '11.5px "Exo 2", monospace';
       const tw = ctx.measureText(hudText).width;
-      ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
+      ctx.fillStyle = isCanvasDark ? "rgba(11, 14, 22, 0.92)" : "rgba(255, 255, 255, 0.94)";
       ctx.strokeStyle = "rgba(56, 189, 248, 0.55)";
       ctx.lineWidth = 1;
       ctx.fillRect(cx + 14, cy + 14, tw + 14, 22);
       ctx.strokeRect(cx + 14, cy + 14, tw + 14, 22);
-      ctx.fillStyle = "#e2e8f0";
+      ctx.fillStyle = isCanvasDark ? "#f1f5f9" : "#0b1220";
       ctx.fillText(hudText, cx + 21, cy + 29);
     }
 
@@ -2571,8 +2692,10 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
     selectedIds,
     showGrid,
     showLineweight,
+    isCanvasDark,
     spaceMode,
     stretchWindow,
+    underlay,
     summary,
     tool,
     worldToScreen,
@@ -2766,6 +2889,15 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
                 <button className="btn" onClick={() => void executeCommand("REDO")} disabled={!summary?.can_redo}>
                   ↷
                 </button>
+                {onSendToNetwork && (
+                  <button
+                    className="btn net-bridge"
+                    title={isFa ? "ارسال نقشه به حالت شبکه با مقیاس واقعی متری برای دوربین‌ها و BOM کابل" : "Use this CAD floor plan as real-scale Network Mode underlay"}
+                    onClick={() => void handleSendToNetwork()}
+                  >
+                    📡 {isFa ? "ارسال به شبکه" : "Send to Network"}
+                  </button>
+                )}
                 <label className="drafting-inline-field">
                   <select
                     className="select"
@@ -2910,6 +3042,30 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
                 <button className="btn" onClick={() => nodcadInputRef.current?.click()}>
                   📂 .nodcad
                 </button>
+                <button className="btn" onClick={() => underlayInputRef.current?.click()}>
+                  🖼 {isFa ? "زیرلایه تصویر" : "Image Underlay"}
+                </button>
+                {underlay && (
+                  <>
+                    <button
+                      className={`btn ${tool === "calibrate_underlay" ? "active" : ""}`}
+                      onClick={() => void executeCommand("CALIBRATE")}
+                    >
+                      📏 {isFa ? "کالیبره مقیاس" : "Calibrate Scale"}
+                    </button>
+                    <input
+                      type="range"
+                      min="0.1"
+                      max="1"
+                      step="0.05"
+                      value={underlay.opacity}
+                      title={isFa ? "شفافیت زیرلایه" : "Underlay Opacity"}
+                      onChange={(e) => setUnderlay((u) => (u ? { ...u, opacity: Number(e.target.value) } : null))}
+                      style={{ width: 64 }}
+                    />
+                    <button className="btn" onClick={() => setUnderlay(null)}>✕</button>
+                  </>
+                )}
                 <button className="btn" onClick={() => setShowDwgGuide((v) => !v)}>
                   ℹ {isFa ? "راهنمای DWG" : "DWG Guide"}
                 </button>
@@ -2933,6 +3089,9 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
               </button>
               <button className="btn" onClick={() => setCrosshairFull((v) => !v)}>
                 ✛ {crosshairFull ? "Crosshair 100%" : "Crosshair Small"}
+              </button>
+              <button className="btn" onClick={() => setDarkCanvasOverride((v) => !(v ?? (themeMode === "dark")))}>
+                {isCanvasDark ? (isFa ? "☀ بوم روشن" : "☀ Light Canvas") : (isFa ? "🌙 بوم تیره" : "🌙 Dark Canvas")}
               </button>
               <label className="drafting-inline-field">
                 <span>{isFa ? "واحد:" : "Units:"}</span>
@@ -3191,7 +3350,7 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
                     <button
                       key={b.name}
                       className={`drafting-layer-row ${activeBlockName === b.name && tool === "insert_block" ? "current" : ""}`}
-                      style={{ border: "1px solid #2e3a50", color: "#e6edf5", textAlign: "start" }}
+                      style={{ border: "1px solid var(--border)", color: "var(--text)", textAlign: "start" }}
                       onClick={() => {
                         setActiveBlockName(b.name);
                         setTool("insert_block");
@@ -3305,7 +3464,7 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
 
 
       {showDwgGuide && (
-        <div style={{ background: "#1e293b", borderTop: "1px solid #38bdf8", padding: "8px 14px", fontSize: 12, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+        <div style={{ background: "var(--panel-alt)", borderTop: "1px solid var(--accent)", color: "var(--text)", padding: "8px 14px", fontSize: 12, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
           <span>
             {isFa
               ? "فرمت DWG بسته و اختصاصی است. در حالت ترسیم فنی، از DXF 2013 استفاده کنید؛ برای تبدیل رایگان DWG به DXF از ODA File Converter یا LibreCAD استفاده کنید."
@@ -3352,6 +3511,31 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang }) =>
           } catch (err) {
             pushLog(`Load .nodcad error: ${String(err)}`);
           }
+          e.target.value = "";
+        }}
+      />
+
+      <input
+        ref={underlayInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        style={{ display: "none" }}
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (!f) return;
+          const reader = new FileReader();
+          reader.onload = () => {
+            const img = new Image();
+            img.onload = () => {
+              const aspect = img.width / Math.max(1, img.height);
+              const w = 20;
+              const h = w / aspect;
+              setUnderlay({ name: f.name, img, x: -w * 0.5, y: -h * 0.5, w, h, opacity: 0.45 });
+              pushLog(`IMAGEATTACH: loaded "${f.name}". Use CALIBRATE to set exact real-world scale.`);
+            };
+            img.src = String(reader.result);
+          };
+          reader.readAsDataURL(f);
           e.target.value = "";
         }}
       />

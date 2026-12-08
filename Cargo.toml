@@ -11,7 +11,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.17.0"
+version = "1.18.0"
 edition = "2021"
 authors = ["Taha Arefi"]
 license = "MIT OR Apache-2.0"
