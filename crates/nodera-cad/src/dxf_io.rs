@@ -298,11 +298,11 @@ pub fn import_dxf_2013(doc: &mut CadDocument, content: &str) -> Result<usize, St
         let mut x2 = 0.0;
         let mut y2 = 0.0;
         let mut r = 0.0;
-        let mut a1 = 0.0;
-        let mut a2 = 360.0;
+        let mut a1: f64 = 0.0;
+        let mut a2: f64 = 360.0;
         let mut text_val = String::new();
         let mut block_name = String::new();
-        let mut scale = 1.0;
+        let mut scale: f64 = 1.0;
         let mut closed = false;
         let mut verts: Vec<PolyVertex> = Vec::new();
         let mut pending_x: Option<f64> = None;
