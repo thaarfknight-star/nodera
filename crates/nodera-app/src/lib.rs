@@ -27,6 +27,7 @@ struct AppState {
     launch_file: Mutex<Option<String>>,
     updater_warning: Mutex<Option<String>>,
     drafting: Mutex<nodera_cad::CadDocument>,
+    scene3d: Mutex<nodera_3d::Scene3D>,
     saved_window_bounds: Mutex<Option<(i32, i32, u32, u32)>>,
 }
 
@@ -1122,12 +1123,107 @@ fn cad_load_nodcad(state: tauri::State<'_, AppState>, json: String) -> Result<us
     Ok(count)
 }
 
+#[tauri::command]
+fn n3d_get_scene(state: tauri::State<'_, AppState>) -> nodera_3d::SceneSnapshot {
+    state.scene3d.lock().unwrap().snapshot()
+}
+
+#[tauri::command]
+fn n3d_add_primitive(
+    state: tauri::State<'_, AppState>,
+    name: String,
+    spec: nodera_3d::PrimitiveSpec,
+    position: nodera_3d::Vec3,
+    material: nodera_3d::PbrMaterial,
+) -> nodera_3d::SceneNode {
+    state
+        .scene3d
+        .lock()
+        .unwrap()
+        .add_primitive(name, spec, position, material)
+}
+
+#[tauri::command]
+fn n3d_delete_nodes(state: tauri::State<'_, AppState>, ids: Vec<u64>) -> Vec<u64> {
+    state.scene3d.lock().unwrap().delete_nodes(&ids)
+}
+
+#[tauri::command]
+fn n3d_transform_node(
+    state: tauri::State<'_, AppState>,
+    id: u64,
+    position: nodera_3d::Vec3,
+    rotation_deg: nodera_3d::Vec3,
+    scale: nodera_3d::Vec3,
+) -> Result<nodera_3d::SceneNode, String> {
+    state
+        .scene3d
+        .lock()
+        .unwrap()
+        .transform_node(id, position, rotation_deg, scale)
+}
+
+#[tauri::command]
+fn n3d_update_material(
+    state: tauri::State<'_, AppState>,
+    id: u64,
+    material: nodera_3d::PbrMaterial,
+) -> Result<nodera_3d::SceneNode, String> {
+    state.scene3d.lock().unwrap().update_material(id, material)
+}
+
+#[tauri::command]
+fn n3d_toggle_node_flag(
+    state: tauri::State<'_, AppState>,
+    id: u64,
+    field: String,
+) -> Result<nodera_3d::SceneNode, String> {
+    state.scene3d.lock().unwrap().toggle_flag(id, &field)
+}
+
+#[tauri::command]
+fn n3d_duplicate_node(
+    state: tauri::State<'_, AppState>,
+    id: u64,
+) -> Result<nodera_3d::SceneNode, String> {
+    state.scene3d.lock().unwrap().duplicate_node(id)
+}
+
+#[tauri::command]
+fn n3d_get_mesh(state: tauri::State<'_, AppState>, id: u64) -> Option<nodera_3d::MeshData> {
+    state
+        .scene3d
+        .lock()
+        .unwrap()
+        .nodes
+        .get(&id)
+        .and_then(|n| n.mesh())
+}
+
+#[tauri::command]
+fn n3d_undo(state: tauri::State<'_, AppState>) -> bool {
+    state.scene3d.lock().unwrap().undo()
+}
+
+#[tauri::command]
+fn n3d_redo(state: tauri::State<'_, AppState>) -> bool {
+    state.scene3d.lock().unwrap().redo()
+}
+
+#[tauri::command]
+fn n3d_clear_scene(state: tauri::State<'_, AppState>) {
+    let mut s = state.scene3d.lock().unwrap();
+    let ids: Vec<u64> = s.nodes.keys().copied().collect();
+    s.delete_nodes(&ids);
+}
+
 pub fn run() {
     let initial_file = extract_launch_nodera_arg();
     let app_state = AppState {
         launch_file: Mutex::new(initial_file),
         updater_warning: Mutex::new(None),
         drafting: Mutex::new(nodera_cad::CadDocument::default()),
+        scene3d: Mutex::new(nodera_3d::Scene3D::default()),
         saved_window_bounds: Mutex::new(None),
     };
 
@@ -1223,6 +1319,17 @@ pub fn run() {
             cad_export_svg,
             cad_save_nodcad,
             cad_load_nodcad,
+            n3d_get_scene,
+            n3d_add_primitive,
+            n3d_delete_nodes,
+            n3d_transform_node,
+            n3d_update_material,
+            n3d_toggle_node_flag,
+            n3d_duplicate_node,
+            n3d_get_mesh,
+            n3d_undo,
+            n3d_redo,
+            n3d_clear_scene,
             import_vsdx_dialog,
             export_vsdx_dialog,
             export_diagram_dialog,

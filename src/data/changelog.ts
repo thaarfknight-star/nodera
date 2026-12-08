@@ -20,6 +20,36 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.19.0",
+    date: "2026-12-08",
+    title: {
+      en: "Nodera3D Milestone 1 — Lightweight 3D Modeler, WebGL2 PBR Viewport & Interactive Gizmos",
+      fa: "فاز ۱ موتور سه‌بعدی Nodera3D — مدل‌ساز سبک، رندر WebGL2 PBR و گیزماهای تعاملی",
+    },
+    features: {
+      en: [
+        "New pure-Rust `crates/nodera-3d` scene graph, parametric primitive mesh generator (Box, Cylinder, Sphere, Cone, Plane, Pyramid), ray-AABB/triangle intersection, PBR materials, lights, and multi-step Undo/Redo.",
+        "Zero-dependency hardware-accelerated WebGL2 PBR Viewport (`Viewport3DWorkspace`) with Shaded, Shaded+Edges, Wireframe, and X-Ray display modes.",
+        "Smooth Orbit (`Alt+LMB`/`RMB`), Pan (`MMB`/`Shift+RMB`), Zoom, Perspective/Orthographic toggle, ViewCube (`ISO`/`TOP`/`FRONT`/`LEFT`), and Focus (`F`).",
+        "Interactive 3D Transform Gizmos (`W` Move, `E` Rotate, `R` Scale) with draggable X/Y/Z handles, Scene Explorer, and live PBR Material Editor (6 built-in presets) unified with Nodera's Light & Dark themes.",
+      ],
+      fa: [
+        "هسته سه‌بعدی جدید `crates/nodera-3d` به زبان Rust شامل گراف صحنه سبک، تولیدکننده مش پارامتریک (مکعب، استوانه، کره، مخروط، صفحه، هرم)، Raycast، متریال PBR و Undo/Redo چندمرحله‌ای.",
+        "موتور رندر شتاب‌دار WebGL2 بدون وابستگی سنگین با حالت‌های نمایش Shaded، Shaded+Edges، Wireframe و X-Ray.",
+        "کنترل روان دوربین (Orbit، Pan، Zoom)، جابجایی Perspective/Orthographic، نماهای سریع (`ISO`/`TOP`/`FRONT`/`LEFT`) و کلید فوکوس (`F`).",
+        "گیزماهای تعاملی سه‌بعدی (`W` انتقال، `E` چرخش، `R` مقیاس) با محورهای قابل کشیدن X/Y/Z، پنل Scene Explorer و ویرایشگر متریال PBR (با ۶ متریال آماده) کاملاً هم‌تم با Nodera.",
+      ],
+    },
+    fixes: {
+      en: [
+        "Added 4th top header mode pill (`3D`) alongside Diagram, Network, and Drafting with isolated per-mode camera state.",
+      ],
+      fa: [
+        "افزودن دکمه چهارم (`سه‌بعدی 3D`) به سوئیچ بالای برنامه در کنار نقشه، شبکه و ترسیم فنی.",
+      ],
+    },
+  },
+  {
     version: "1.18.0",
     date: "2026-12-08",
     title: {

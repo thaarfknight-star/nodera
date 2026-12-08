@@ -10,6 +10,7 @@ import { ChangelogChangesView, WhatsNewModal } from "./components/WhatsNewModal"
 import { markVersionSeen, parseRemoteReleaseNotes, shouldShowWhatsNew } from "./data/changelog";
 import { CadEntitiesRenderer, renderSingleCadEntity } from "./components/CadEntitiesRenderer";
 import { DraftingWorkspace } from "./components/DraftingWorkspace";
+import { Viewport3DWorkspace } from "./components/Viewport3DWorkspace";
 import { FloorPlanImage } from "./components/FloorPlanImage";
 import { ZoomControls } from "./components/ZoomControls";
 import { clearCachedPdf, hasCachedPdf, renderPdfFloorPlanPage } from "./editor/pdfFloorPlan";
@@ -275,8 +276,8 @@ export default function App() {
   }, []);
 
   // Diagram | Network mode switch + separate camera per mode
-  const [editorMode, setEditorMode] = useState<"diagram" | "network" | "cad">("diagram");
-  const savedCameraRef = useRef<{ diagram?: Camera; network?: Camera; cad?: Camera }>({});
+  const [editorMode, setEditorMode] = useState<"diagram" | "network" | "cad" | "3d">("diagram");
+  const savedCameraRef = useRef<{ diagram?: Camera; network?: Camera; cad?: Camera; "3d"?: Camera }>({});
   const [netReport, setNetReport] = useState<NetworkValidationReport | null>(null);
   const [netPanelTab, setNetPanelTab] = useState<"issues" | "ping" | "cameras" | null>(null);
   const [pingMode, setPingMode] = useState(false);
@@ -649,7 +650,7 @@ export default function App() {
   }, [activePage]);
 
   const switchEditorMode = useCallback(
-    (nextMode: "diagram" | "network" | "cad") => {
+    (nextMode: "diagram" | "network" | "cad" | "3d") => {
       if (nextMode === editorMode) return;
       // Preserve current mode camera and restore target mode camera
       savedCameraRef.current[editorMode] = { ...activePage.camera };
@@ -3291,6 +3292,12 @@ export default function App() {
           >
             {lang === "fa" ? "📐 ترسیم فنی (Drafting)" : "📐 Drafting"}
           </button>
+          <button
+            className={`mode-pill ${editorMode === "3d" ? "active" : ""}`}
+            onClick={() => switchEditorMode("3d")}
+          >
+            {lang === "fa" ? "🧊 سه‌بعدی (3D)" : "🧊 3D"}
+          </button>
         </div>
 
         <div className="doc-title-bar" data-tauri-drag-region style={{ flex: 1, textAlign: "center" }}>
@@ -3662,6 +3669,8 @@ export default function App() {
             )}
           </section>
         </div>
+      ) : editorMode === "3d" ? (
+        <Viewport3DWorkspace lang={lang} themeMode={themeMode} />
       ) : editorMode === "cad" ? (
         <DraftingWorkspace
           lang={lang}
