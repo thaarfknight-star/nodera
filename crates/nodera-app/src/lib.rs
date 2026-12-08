@@ -1217,6 +1217,186 @@ fn n3d_clear_scene(state: tauri::State<'_, AppState>) {
     s.delete_nodes(&ids);
 }
 
+#[tauri::command]
+fn n3d_add_building(
+    state: tauri::State<'_, AppState>,
+    name: String,
+    spec: nodera_3d::BuildingSpec,
+    position: nodera_3d::Vec3,
+    rotation_deg: nodera_3d::Vec3,
+    material: nodera_3d::PbrMaterial,
+) -> nodera_3d::SceneNode {
+    state
+        .scene3d
+        .lock()
+        .unwrap()
+        .add_building(name, spec, position, rotation_deg, material)
+}
+
+#[tauri::command]
+fn n3d_add_wall_opening(
+    state: tauri::State<'_, AppState>,
+    wall_id: u64,
+    opening: nodera_3d::WallOpening,
+) -> Result<nodera_3d::SceneNode, String> {
+    state
+        .scene3d
+        .lock()
+        .unwrap()
+        .add_wall_opening(wall_id, opening)
+}
+
+#[tauri::command]
+fn n3d_add_equipment(
+    state: tauri::State<'_, AppState>,
+    name: String,
+    equip: nodera_3d::EquipmentKind,
+    position: nodera_3d::Vec3,
+    rotation_deg: nodera_3d::Vec3,
+    material: nodera_3d::PbrMaterial,
+) -> nodera_3d::SceneNode {
+    state
+        .scene3d
+        .lock()
+        .unwrap()
+        .add_equipment(name, equip, position, rotation_deg, material)
+}
+
+#[tauri::command]
+fn n3d_extrude_from_drafting(
+    state: tauri::State<'_, AppState>,
+    wall_height: f32,
+    wall_thickness: f32,
+) -> Result<usize, String> {
+    let cad = state.drafting.lock().unwrap();
+    let unit_to_m = match cad.units {
+        nodera_cad::Units::Mm => 0.001_f32,
+        nodera_cad::Units::Cm => 0.01_f32,
+        nodera_cad::Units::M => 1.0_f32,
+        nodera_cad::Units::Inch => 0.0254_f32,
+        nodera_cad::Units::Ft => 0.3048_f32,
+    };
+    let h = wall_height.clamp(0.8, 12.0);
+    let t = wall_thickness.clamp(0.08, 0.8);
+
+    let ext = cad
+        .extents()
+        .ok_or_else(|| "Drafting plan is empty — draw walls in Drafting Mode first.".to_string())?;
+    let cx = ((ext.min_x + ext.max_x) * 0.5) as f32 * unit_to_m;
+    let cz = -((ext.min_y + ext.max_y) * 0.5) as f32 * unit_to_m;
+    let floor_w = (((ext.max_x - ext.min_x) as f32) * unit_to_m + 2.0).max(4.0);
+    let floor_d = (((ext.max_y - ext.min_y) as f32) * unit_to_m + 2.0).max(4.0);
+
+    let presets = nodera_3d::PbrMaterial::presets();
+    let wall_mat = presets[0].clone();
+    let rack_mat = presets[4].clone();
+    let cam_mat = presets[3].clone();
+
+    let mut scene = state.scene3d.lock().unwrap();
+    let mut created = 0usize;
+
+    scene.add_building(
+        "Extruded Floor Slab".into(),
+        nodera_3d::BuildingSpec::FloorSlab {
+            width: floor_w,
+            depth: floor_d,
+            thickness: 0.14,
+        },
+        nodera_3d::Vec3::new(0.0, -0.07, 0.0),
+        nodera_3d::Vec3::ZERO,
+        wall_mat.clone(),
+    );
+    created += 1;
+
+    let add_seg_wall = |scene: &mut nodera_3d::Scene3D,
+                        created: &mut usize,
+                        ax: f64,
+                        ay: f64,
+                        bx: f64,
+                        by: f64| {
+        let x1 = ax as f32 * unit_to_m - cx;
+        let z1 = -(ay as f32) * unit_to_m - cz;
+        let x2 = bx as f32 * unit_to_m - cx;
+        let z2 = -(by as f32) * unit_to_m - cz;
+        let dx = x2 - x1;
+        let dz = z2 - z1;
+        let len = dx.hypot(dz);
+        if len < 0.08 {
+            return;
+        }
+        let yaw_deg = (-dz).atan2(dx).to_degrees();
+        scene.add_building(
+            format!("Wall {}", *created),
+            nodera_3d::BuildingSpec::Wall {
+                length: len,
+                height: h,
+                thickness: t,
+                openings: Vec::new(),
+            },
+            nodera_3d::Vec3::new((x1 + x2) * 0.5, h * 0.5, (z1 + z2) * 0.5),
+            nodera_3d::Vec3::new(0.0, yaw_deg, 0.0),
+            wall_mat.clone(),
+        );
+        *created += 1;
+    };
+
+    for ent in cad.entities.values() {
+        if !cad.is_layer_visible(&ent.layer) {
+            continue;
+        }
+        match &ent.geom {
+            nodera_cad::EntityGeom::Line { start, end } => {
+                add_seg_wall(&mut scene, &mut created, start.x, start.y, end.x, end.y);
+            }
+            nodera_cad::EntityGeom::Polyline {
+                vertices, closed, ..
+            } if vertices.len() >= 2 => {
+                let n = vertices.len();
+                let count = if *closed { n } else { n - 1 };
+                for i in 0..count {
+                    let a = vertices[i];
+                    let b = vertices[(i + 1) % n];
+                    add_seg_wall(&mut scene, &mut created, a.x, a.y, b.x, b.y);
+                }
+            }
+            nodera_cad::EntityGeom::BlockInsert {
+                block_name,
+                pos,
+                rotation,
+                ..
+            } => {
+                let wx = pos.x as f32 * unit_to_m - cx;
+                let wz = -(pos.y as f32) * unit_to_m - cz;
+                let yaw = rotation.to_degrees() as f32;
+                let eq = match block_name.as_str() {
+                    "RACK_19" => Some((nodera_3d::EquipmentKind::Rack19U42, 1.0, &rack_mat)),
+                    "SWITCH_24" => Some((nodera_3d::EquipmentKind::Switch24, 1.1, &rack_mat)),
+                    "CAMERA_BULLET" => {
+                        Some((nodera_3d::EquipmentKind::CameraBullet, h - 0.35, &cam_mat))
+                    }
+                    "CAMERA_DOME" => {
+                        Some((nodera_3d::EquipmentKind::CameraDome, h - 0.12, &cam_mat))
+                    }
+                    _ => None,
+                };
+                if let Some((kind, y_pos, mat)) = eq {
+                    scene.add_equipment(
+                        format!("{block_name} 3D"),
+                        kind,
+                        nodera_3d::Vec3::new(wx, y_pos, wz),
+                        nodera_3d::Vec3::new(0.0, yaw, 0.0),
+                        mat.clone(),
+                    );
+                    created += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    Ok(created)
+}
+
 pub fn run() {
     let initial_file = extract_launch_nodera_arg();
     let app_state = AppState {
@@ -1330,6 +1510,10 @@ pub fn run() {
             n3d_undo,
             n3d_redo,
             n3d_clear_scene,
+            n3d_add_building,
+            n3d_add_wall_opening,
+            n3d_add_equipment,
+            n3d_extrude_from_drafting,
             import_vsdx_dialog,
             export_vsdx_dialog,
             export_diagram_dialog,

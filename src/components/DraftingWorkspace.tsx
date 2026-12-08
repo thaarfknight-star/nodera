@@ -39,6 +39,8 @@ interface DraftingWorkspaceProps {
   lang: "fa" | "en";
   themeMode: "dark" | "light";
   onSendToNetwork?: (payload: CadToNetworkPayload) => void;
+  onLayerAdded?: (layerName: string) => void;
+  onLayerDeleted?: (layerName: string) => void;
 }
 
 interface Camera {
@@ -184,7 +186,7 @@ function drawArrowhead(
   ctx.fill();
 }
 
-export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, themeMode, onSendToNetwork }) => {
+export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, themeMode, onSendToNetwork, onLayerAdded, onLayerDeleted }) => {
   const isFa = lang === "fa";
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const cliInputRef = useRef<HTMLInputElement | null>(null);
@@ -393,7 +395,7 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, them
       try {
         const [sum, vis] = await Promise.all([
           invoke<CadStateSummary>("cad_get_state"),
-          invoke<CadEntity[]>("cad_query_viewport", { view }),
+          invoke<CadEntity[]>("cad_query_viewport", { minX: view.min_x, minY: view.min_y, maxX: view.max_x, maxY: view.max_y }),
         ]);
         setSummary(sum);
         setEntities(vis);
@@ -1929,9 +1931,11 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, them
         try {
           const snapRadiusWorld = 14 / camera.ppu;
           const snap = await invoke<SnapResult | null>("cad_snap_point", {
-            cursor: rawWorld,
+            x: rawWorld.x,
+            y: rawWorld.y,
             radius: snapRadiusWorld,
-            fromPt: base,
+            fromX: base ? base.x : null,
+            fromY: base ? base.y : null,
             mask: DEFAULT_SNAP_MASK,
           });
           setActiveSnap(snap);
@@ -2721,19 +2725,38 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, them
 
   const addNewLayer = async () => {
     const idx = (summary?.layers.length ?? 0) + 1;
+    const rawName = window.prompt(
+      isFa ? "نام لایه جدید را وارد کنید:" : "Enter new layer name:",
+      `Layer_${idx}`,
+    );
+    const name = rawName?.trim();
+    if (!name) return;
     await invoke("cad_upsert_layer", {
       layer: {
-        name: `Layer_${idx}`,
+        name,
         on: true,
         frozen: false,
         locked: false,
-        color: [56, 189, 248],
+        color: [22, 139, 255],
         linetype: "continuous",
         lineweight_mm: 0.25,
         plot: true,
       },
     });
+    onLayerAdded?.(name);
+    pushLog(`LAYER: added "${name}" (synced with Diagram/Network).`);
     await refreshFromKernel();
+  };
+
+  const deleteLayer = async (name: string) => {
+    try {
+      await invoke("cad_delete_layer", { name });
+      onLayerDeleted?.(name);
+      pushLog(`LAYER: deleted "${name}" (synced with Diagram/Network).`);
+      await refreshFromKernel();
+    } catch (err) {
+      pushLog(`LAYER delete error: ${String(err)}`);
+    }
   };
 
   const updateDimStyle = async (patch: Partial<DimStyle>) => {
@@ -2892,28 +2915,12 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, them
                 {onSendToNetwork && (
                   <button
                     className="btn net-bridge"
-                    title={isFa ? "ارسال نقشه به حالت شبکه با مقیاس واقعی متری برای دوربین‌ها و BOM کابل" : "Use this CAD floor plan as real-scale Network Mode underlay"}
+                    title={isFa ? "ثبت نقشه ترسیم فنی به‌عنوان یک لایه مقیاس‌دار در حالت‌های نقشه و شبکه" : "Register this CAD floor plan as a real-scale layer in Diagram & Network"}
                     onClick={() => void handleSendToNetwork()}
                   >
-                    📡 {isFa ? "ارسال به شبکه" : "Send to Network"}
+                    📌 {isFa ? "ثبت در لایه نقشه/شبکه" : "Add to Diagram/Network Layer"}
                   </button>
                 )}
-                <label className="drafting-inline-field">
-                  <select
-                    className="select"
-                    value={summary?.current_layer ?? "0"}
-                    onChange={async (e) => {
-                      await invoke("cad_set_current_layer", { name: e.target.value });
-                      await refreshFromKernel();
-                    }}
-                  >
-                    {(summary?.layers ?? []).map((l) => (
-                      <option key={l.name} value={l.name}>
-                        {l.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
               </div>
             </>
           )}
@@ -3140,13 +3147,59 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, them
             onContextMenu={(e) => e.preventDefault()}
           />
 
-          {/* Simple ViewCube */}
-          <div className="drafting-viewcube" title={isFa ? "کلیک برای زوم کامل (TOP)" : "Click for Zoom Extents (TOP)"}>
-            <span className="vc-dir vc-n">N</span>
-            <button className="vc-face" onClick={() => void zoomExtents()}>
+          {/* Interactive 4-Direction Navigation Compass + ViewCube */}
+          <div className="drafting-viewcube">
+            <button
+              className="vc-dir vc-n"
+              title={isFa ? "نمای بالا (North)" : "Pan Up (North)"}
+              onClick={() => {
+                const next = { ...camera, cy: camera.cy + 160 / camera.ppu };
+                setCamera(next);
+                void refreshFromKernel(next);
+              }}
+            >
+              ↑ {isFa ? "بالا" : "N"}
+            </button>
+            <button
+              className="vc-dir vc-w"
+              title={isFa ? "نمای چپ (West)" : "Pan Left (West)"}
+              onClick={() => {
+                const next = { ...camera, cx: camera.cx - 160 / camera.ppu };
+                setCamera(next);
+                void refreshFromKernel(next);
+              }}
+            >
+              ← {isFa ? "چپ" : "W"}
+            </button>
+            <button
+              className="vc-face"
+              title={isFa ? "زوم کامل و مرکز (TOP)" : "Zoom Extents (TOP)"}
+              onClick={() => void zoomExtents()}
+            >
               TOP
             </button>
-            <span className="vc-dir vc-s">S</span>
+            <button
+              className="vc-dir vc-e"
+              title={isFa ? "نمای راست (East)" : "Pan Right (East)"}
+              onClick={() => {
+                const next = { ...camera, cx: camera.cx + 160 / camera.ppu };
+                setCamera(next);
+                void refreshFromKernel(next);
+              }}
+            >
+              {isFa ? "راست" : "E"} →
+            </button>
+            <button
+              className="vc-dir vc-s"
+              title={isFa ? "نمای پایین (South)" : "Pan Down (South)"}
+              onClick={() => {
+                const next = { ...camera, cy: camera.cy - 160 / camera.ppu };
+                setCamera(next);
+                void refreshFromKernel(next);
+              }}
+            >
+              ↓ {isFa ? "پایین" : "S"}
+            </button>
           </div>
 
           {/* Selection Cycling Floating Menu */}
@@ -3287,6 +3340,18 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, them
                     >
                       🔒
                     </button>
+                    {l.name !== "0" && (
+                      <button
+                        className="mini-flag warn"
+                        title={isFa ? "حذف لایه" : "Delete Layer"}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void deleteLayer(l.name);
+                        }}
+                      >
+                        ✕
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>

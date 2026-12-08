@@ -20,6 +20,38 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.20.0",
+    date: "2026-12-08",
+    title: {
+      en: "Nodera3D Milestone 2 (Buildings, Auto-Extrude 2D Plan, Rack & CCTV Models) + Critical Drafting Fixes",
+      fa: "فاز ۲ موتور سه‌بعدی Nodera3D (ساختمان، تبدیل پلان ۲بعدی به ۳بعدی، رک و دوربین) + رفع کامل باگ‌های ترسیم فنی",
+    },
+    features: {
+      en: [
+        "Nodera3D Architectural Building Tools: Walls with analytical Door & Window Boolean cutouts, Floor/Roof slabs, Columns, and parametric multi-step Stairs.",
+        "One-click **Extrude 2D Plan to 3D** (`n3d_extrude_from_drafting`): turns Drafting Mode walls, floor extents, racks, switches, and CCTV blocks directly into a 3D building.",
+        "Built-in parametric low-poly equipment library: 19-inch 42U Rack, 24-port Switch, 2U Server, UPS, NVR, Bullet/Dome/PTZ/Fisheye Cameras, Wi-Fi AP, and Desk+Monitor.",
+        "Added 4-direction navigation compass (`Up`/`Down`/`Left`/`Right` + `TOP`) in Drafting Mode and two-way Layer synchronization between Drafting and Diagram/Network modes.",
+      ],
+      fa: [
+        "ابزارهای ساختمان سه‌بعدی: دیوار با برش خودکار (Boolean) درب و پنجره، کف/سقف، ستون و راه‌پله پارامتریک چندپله‌ای.",
+        "تبدیل یک‌کلیک **پلان ۲بعدی به ساختمان ۳بعدی**: تبدیل خودکار دیوارها، کف و بلوک‌های رک/سوئیچ/دوربین حالت ترسیم فنی به مدل سه‌بعدی.",
+        "کتابخانه مدل‌های پارامتریک داخلی: رک ۴۲ یونیت ۱۹ اینچ، سوئیچ ۲۴ پورت، سرور 2U، UPS، NVR، دوربین‌های بولت/دام/PTZ/Fisheye، اکسس‌پوینت و میز مانیتور.",
+        "افزودن دکمه‌های جهت‌نما (بالا، پایین، راست، چپ و TOP) در ترسیم فنی و همگام‌سازی کامل افزودن/حذف لایه‌ها با حالت‌های نقشه و شبکه.",
+      ],
+    },
+    fixes: {
+      en: [
+        "Fixed `cad_query_viewport` and `cad_snap_point` IPC parameter names so Drafting Mode drawing, OSNAP, and Layer Manager work cleanly with zero errors.",
+        "Changed Drafting floor plan integration to register as a dedicated layer in Diagram/Network, removed the unused dropdown, and restricted the Command Line strictly to Drafting Mode.",
+      ],
+      fa: [
+        "رفع کامل خطای `cad_query_viewport` و `cad_snap_point` — اکنون رسم تمام خطوط و اشکال، OSNAP و مدیریت لایه‌ها در ترسیم فنی بدون خطا کار می‌کنند.",
+        "اصلاح دکمه انتقال نقشه به «ثبت در لایه نقشه/شبکه»، حذف لیست کشویی خالی و مخفی کردن خط فرمان در حالت‌های نقشه و شبکه (مختص ترسیم فنی).",
+      ],
+    },
+  },
+  {
     version: "1.19.0",
     date: "2026-12-08",
     title: {

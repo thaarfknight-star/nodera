@@ -3676,24 +3676,58 @@ export default function App() {
           lang={lang}
           themeMode={themeMode}
           onSendToNetwork={(payload) => {
+            const fp = {
+              name: payload.name,
+              format: "svg",
+              data_url: payload.dataUrl,
+              x: 60,
+              y: 60,
+              width: payload.widthPx,
+              height: payload.heightPx,
+              opacity: 0.85,
+              visible: true,
+              locked: true,
+              invert_in_dark: true,
+              pixels_per_meter: payload.pixelsPerMeter,
+            };
+            const cadLayerName = lang === "fa" ? "پلان ترسیم فنی (CAD)" : "CAD Floor Plan";
+            mutateActivePage((pg) => {
+              const exists = pg.layers.some((l) => l.name === cadLayerName);
+              const nextLayers = exists
+                ? pg.layers.map((l) =>
+                    l.name === cadLayerName ? { ...l, visible: true, floor_plan: fp } : l,
+                  )
+                : [
+                    ...pg.layers,
+                    {
+                      id: Date.now(),
+                      name: cadLayerName,
+                      visible: true,
+                      locked: false,
+                      opacity: 1,
+                      floor_plan: fp,
+                    },
+                  ];
+              return { ...pg, layers: nextLayers, floor_plan: fp };
+            });
+          }}
+          onLayerAdded={(layerName) => {
+            mutateActivePage((pg) => {
+              if (pg.layers.some((l) => l.name === layerName)) return pg;
+              return {
+                ...pg,
+                layers: [
+                  ...pg.layers,
+                  { id: Date.now(), name: layerName, visible: true, locked: false, opacity: 1 },
+                ],
+              };
+            });
+          }}
+          onLayerDeleted={(layerName) => {
             mutateActivePage((pg) => ({
               ...pg,
-              floor_plan: {
-                name: payload.name,
-                format: "svg",
-                data_url: payload.dataUrl,
-                x: 60,
-                y: 60,
-                width: payload.widthPx,
-                height: payload.heightPx,
-                opacity: 0.85,
-                visible: true,
-                locked: true,
-                invert_in_dark: true,
-                pixels_per_meter: payload.pixelsPerMeter,
-              },
+              layers: pg.layers.filter((l) => l.name !== layerName),
             }));
-            switchEditorMode("network");
           }}
         />
       ) : (
@@ -5426,69 +5460,7 @@ export default function App() {
                 onSelectZoom={handleZoomTo}
                 onFitView={handleFitView}
               />
-              <form
-                className="cmd-bar"
-                dir="ltr"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  executeCommandLine(cmdText);
-                }}
-              >
-                <span className="cmd-prompt">
-                  {(editorMode as string) === "cad" ? "CAD >" : editorMode === "network" ? "NET >" : "NODERA >"}
-                </span>
-                <input
-                  ref={cmdInputRef}
-                  className="cmd-input"
-                  value={cmdText}
-                  onChange={(e) => setCmdText(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "ArrowUp" && cmdHistory.length > 0) {
-                      e.preventDefault();
-                      const nextIdx = Math.min(cmdHistory.length - 1, cmdHistIdx + 1);
-                      setCmdHistIdx(nextIdx);
-                      setCmdText(cmdHistory[nextIdx]);
-                    } else if (e.key === "ArrowDown") {
-                      e.preventDefault();
-                      if (cmdHistIdx <= 0) {
-                        setCmdHistIdx(-1);
-                        setCmdText("");
-                      } else {
-                        const nextIdx = cmdHistIdx - 1;
-                        setCmdHistIdx(nextIdx);
-                        setCmdText(cmdHistory[nextIdx]);
-                      }
-                    } else if (e.key === "Escape") {
-                      setCmdText("");
-                      cmdInputRef.current?.blur();
-                    }
-                  }}
-                  placeholder={
-                    (editorMode as string) === "cad"
-                      ? lang === "fa"
-                        ? "فرمان CAD: wall, line, rect, door, win, col, stair, 5 (متر), @4,2, ortho, help..."
-                        : "CAD command: wall, line, rect, door, win, col, stair, 5 (m), @4,2, ortho, help..."
-                      : editorMode === "network"
-                      ? lang === "fa"
-                        ? "فرمان شبکه: validate, ping, ping ip1 ip2, nvr, bom, add switch, help..."
-                        : "Network command: validate, ping, ping ip1 ip2, nvr, bom, add switch, help..."
-                      : lang === "fa"
-                      ? "خط فرمان: add camera, add switch, connect, manual, import, fit, mode cad, help..."
-                      : "Command: add camera, add switch, connect, manual, import, fit, mode cad, help..."
-                  }
-                />
-                <button
-                  type="button"
-                  className="cmd-help-btn"
-                  title={lang === "fa" ? "راهنمای کامل خط فرمان" : "Command Line Guide"}
-                  onClick={() => {
-                    setSettingsTab("cli");
-                    setShowSettingsPage(true);
-                  }}
-                >
-                  ?
-                </button>
-              </form>
+
             </main>
 
             {/* Right Inspector */}

@@ -1,9 +1,13 @@
 //! `nodera-3d` — Lightweight 3D Modeler & Renderer Core for Nodera3D.
 
+pub mod building;
+pub mod equipment;
 pub mod math;
 pub mod mesh;
 pub mod scene;
 
+pub use building::{generate_building_mesh, BuildingSpec, OpeningKind, WallOpening};
+pub use equipment::{generate_equipment_mesh, EquipmentKind};
 pub use math::{Aabb, Ray, Vec3};
 pub use mesh::{generate_primitive_mesh, MeshData, PrimitiveSpec};
 pub use scene::{Light3D, NodeKind, PbrMaterial, Scene3D, SceneNode, SceneSnapshot};
@@ -86,5 +90,58 @@ mod tests {
         assert!(scene.nodes[&node.id].position.x.abs() < 1e-5);
         assert!(scene.redo());
         assert!((scene.nodes[&node.id].position.x - 4.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn building_cutouts_and_equipment_library_generate_valid_meshes() {
+        let wall = generate_building_mesh(&BuildingSpec::Wall {
+            length: 6.0,
+            height: 3.0,
+            thickness: 0.2,
+            openings: vec![
+                WallOpening {
+                    offset_m: 1.5,
+                    width_m: 0.9,
+                    sill_m: 0.0,
+                    height_m: 2.1,
+                    kind: OpeningKind::Door,
+                },
+                WallOpening {
+                    offset_m: 4.2,
+                    width_m: 1.4,
+                    sill_m: 0.9,
+                    height_m: 1.2,
+                    kind: OpeningKind::Window,
+                },
+            ],
+        });
+        assert!(wall.triangle_count() > 24);
+        assert_eq!(wall.positions.len(), wall.normals.len());
+
+        let stairs = generate_building_mesh(&BuildingSpec::Stairs {
+            width: 1.2,
+            total_height: 3.0,
+            total_run: 4.0,
+            steps: 12,
+        });
+        assert_eq!(stairs.triangle_count(), 12 * 12);
+
+        for eq in [
+            EquipmentKind::Rack19U42,
+            EquipmentKind::Switch24,
+            EquipmentKind::Server2U,
+            EquipmentKind::UpsTower,
+            EquipmentKind::NvrBox,
+            EquipmentKind::CameraBullet,
+            EquipmentKind::CameraDome,
+            EquipmentKind::CameraPtz,
+            EquipmentKind::CameraFisheye,
+            EquipmentKind::AccessPoint,
+            EquipmentKind::DeskMonitor,
+        ] {
+            let m = generate_equipment_mesh(eq);
+            assert!(m.triangle_count() >= 12);
+            assert_eq!(m.positions.len(), m.normals.len());
+        }
     }
 }
