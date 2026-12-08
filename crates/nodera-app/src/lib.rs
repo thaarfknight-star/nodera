@@ -1308,7 +1308,12 @@ fn n3d_extrude_from_drafting(
     );
     created += 1;
 
-    let mut add_seg_wall = |scene: &mut nodera_3d::Scene3D, ax: f64, ay: f64, bx: f64, by: f64| {
+    let add_seg_wall = |scene: &mut nodera_3d::Scene3D,
+                        created: &mut usize,
+                        ax: f64,
+                        ay: f64,
+                        bx: f64,
+                        by: f64| {
         let x1 = ax as f32 * unit_to_m - cx;
         let z1 = -(ay as f32) * unit_to_m - cz;
         let x2 = bx as f32 * unit_to_m - cx;
@@ -1321,7 +1326,7 @@ fn n3d_extrude_from_drafting(
         }
         let yaw_deg = (-dz).atan2(dx).to_degrees();
         scene.add_building(
-            format!("Wall {}", created),
+            format!("Wall {}", *created),
             nodera_3d::BuildingSpec::Wall {
                 length: len,
                 height: h,
@@ -1332,7 +1337,7 @@ fn n3d_extrude_from_drafting(
             nodera_3d::Vec3::new(0.0, yaw_deg, 0.0),
             wall_mat.clone(),
         );
-        created += 1;
+        *created += 1;
     };
 
     for ent in cad.entities.values() {
@@ -1341,7 +1346,7 @@ fn n3d_extrude_from_drafting(
         }
         match &ent.geom {
             nodera_cad::EntityGeom::Line { start, end } => {
-                add_seg_wall(&mut scene, start.x, start.y, end.x, end.y);
+                add_seg_wall(&mut scene, &mut created, start.x, start.y, end.x, end.y);
             }
             nodera_cad::EntityGeom::Polyline {
                 vertices, closed, ..
@@ -1351,7 +1356,7 @@ fn n3d_extrude_from_drafting(
                 for i in 0..count {
                     let a = vertices[i];
                     let b = vertices[(i + 1) % n];
-                    add_seg_wall(&mut scene, a.x, a.y, b.x, b.y);
+                    add_seg_wall(&mut scene, &mut created, a.x, a.y, b.x, b.y);
                 }
             }
             nodera_cad::EntityGeom::BlockInsert {
