@@ -1,4 +1,4 @@
-//! CAD Document Model (Model Space, Layers, Linetypes, Entities, Multi-step Undo/Redo).
+//! CAD Document Model (Model Space, Layers, Linetypes, Entities, Dimensions, Multi-step Undo/Redo).
 
 use crate::geom::{BBox, Point2};
 use crate::rtree::SpatialIndex;
@@ -64,6 +64,41 @@ impl CadLayer {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DimKind {
+    Linear,
+    Aligned,
+    Angular,
+    Radius,
+    Diameter,
+    ArcLength,
+    Ordinate,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct DimStyle {
+    pub arrow_size: f64,
+    pub text_height: f64,
+    pub precision: u8,
+    pub show_tolerance: bool,
+    pub tolerance_plus: f64,
+    pub tolerance_minus: f64,
+}
+
+impl Default for DimStyle {
+    fn default() -> Self {
+        Self {
+            arrow_size: 0.25,
+            text_height: 0.28,
+            precision: 2,
+            show_tolerance: false,
+            tolerance_plus: 0.01,
+            tolerance_minus: 0.01,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct PolyVertex {
     pub x: f64,
@@ -101,6 +136,29 @@ pub enum EntityGeom {
     Point {
         pos: Point2,
     },
+    Text {
+        pos: Point2,
+        text: String,
+        height: f64,
+        #[serde(default)]
+        rotation: f64,
+    },
+    Dimension {
+        dim_kind: DimKind,
+        p1: Point2,
+        p2: Point2,
+        /// Dimension line / arc placement point
+        line_pt: Point2,
+        /// Optional vertex for Angular dimension
+        #[serde(default)]
+        vertex: Option<Point2>,
+        /// Optional override text (empty = automatic measurement)
+        #[serde(default)]
+        override_text: Option<String>,
+        /// Associative entity IDs (updates automatically when referenced entity changes)
+        #[serde(default)]
+        assoc_entity_ids: Vec<u64>,
+    },
 }
 
 impl EntityGeom {
@@ -128,7 +186,6 @@ impl EntityGeom {
                 }
             }
             EntityGeom::Arc { center, radius, .. } => {
-                // Conservative exact-safe bounding box for fast R-tree indexing
                 let r = radius.abs();
                 BBox {
                     min_x: center.x - r,
@@ -138,6 +195,44 @@ impl EntityGeom {
                 }
             }
             EntityGeom::Point { pos } => BBox::from_point(*pos),
+            EntityGeom::Text {
+                pos, text, height, ..
+            } => {
+                let w = (text.chars().count().max(1) as f64) * height.abs().max(0.1) * 0.65;
+                let h = height.abs().max(0.1);
+                BBox {
+                    min_x: pos.x,
+                    min_y: pos.y - h * 0.2,
+                    max_x: pos.x + w,
+                    max_y: pos.y + h,
+                }
+            }
+            EntityGeom::Dimension {
+                p1,
+                p2,
+                line_pt,
+                vertex,
+                ..
+            } => {
+                let mut b = BBox::from_points(*p1, *p2);
+                b.expand_point(*line_pt);
+                if let Some(v) = vertex {
+                    b.expand_point(*v);
+                }
+                b.inflated(0.5)
+            }
+        }
+    }
+
+    pub fn kind_name(&self) -> &'static str {
+        match self {
+            EntityGeom::Line { .. } => "line",
+            EntityGeom::Polyline { .. } => "polyline",
+            EntityGeom::Circle { .. } => "circle",
+            EntityGeom::Arc { .. } => "arc",
+            EntityGeom::Point { .. } => "point",
+            EntityGeom::Text { .. } => "text",
+            EntityGeom::Dimension { .. } => "dimension",
         }
     }
 }
@@ -160,9 +255,10 @@ impl CadEntity {
 }
 
 #[derive(Debug, Clone)]
-enum UndoOp {
+pub(crate) enum UndoOp {
     Add(CadEntity),
     Remove(CadEntity),
+    Modify { before: CadEntity, after: CadEntity },
     Batch(Vec<UndoOp>),
     Mark,
 }
@@ -172,6 +268,7 @@ pub struct CadStateSummary {
     pub units: Units,
     pub current_layer: String,
     pub layers: Vec<CadLayer>,
+    pub dim_style: DimStyle,
     pub entity_count: usize,
     pub can_undo: bool,
     pub can_redo: bool,
@@ -181,6 +278,7 @@ pub struct CadDocument {
     pub units: Units,
     pub layers: Vec<CadLayer>,
     pub current_layer: String,
+    pub dim_style: DimStyle,
     pub entities: HashMap<u64, CadEntity>,
     pub index: SpatialIndex,
     next_id: u64,
@@ -292,6 +390,7 @@ impl CadDocument {
             units: Units::M,
             layers,
             current_layer: "0".into(),
+            dim_style: DimStyle::default(),
             entities: HashMap::new(),
             index: SpatialIndex::new(),
             next_id: 1,
@@ -305,6 +404,7 @@ impl CadDocument {
             units: self.units,
             current_layer: self.current_layer.clone(),
             layers: self.layers.clone(),
+            dim_style: self.dim_style,
             entity_count: self.entities.len(),
             can_undo: !self.undo_stack.is_empty(),
             can_redo: !self.redo_stack.is_empty(),
@@ -323,6 +423,143 @@ impl CadDocument {
         self.layer(name).map(|l| l.locked).unwrap_or(false)
     }
 
+    pub(crate) fn alloc_id(&mut self) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
+    }
+
+    pub(crate) fn insert_raw(&mut self, ent: CadEntity) -> UndoOp {
+        let bbox = ent.bbox();
+        self.entities.insert(ent.id, ent.clone());
+        self.index.insert(ent.id, bbox);
+        UndoOp::Add(ent)
+    }
+
+    pub(crate) fn remove_raw(&mut self, id: u64) -> Option<UndoOp> {
+        let ent = self.entities.remove(&id)?;
+        self.index.remove(id, &ent.bbox());
+        Some(UndoOp::Remove(ent))
+    }
+
+    pub(crate) fn replace_raw(&mut self, after: CadEntity) -> Option<UndoOp> {
+        let before = self.entities.get(&after.id)?.clone();
+        self.index.remove(before.id, &before.bbox());
+        let new_bbox = after.bbox();
+        self.entities.insert(after.id, after.clone());
+        self.index.insert(after.id, new_bbox);
+        Some(UndoOp::Modify { before, after })
+    }
+
+    pub(crate) fn push_undo_ops(&mut self, mut ops: Vec<UndoOp>) {
+        if ops.is_empty() {
+            return;
+        }
+        if ops.len() == 1 {
+            self.undo_stack.push(ops.pop().unwrap());
+        } else {
+            self.undo_stack.push(UndoOp::Batch(ops));
+        }
+        self.redo_stack.clear();
+    }
+
+    /// Automatically updates associative dimensions that reference any entity in `changed_ids`.
+    pub(crate) fn refresh_associative_dimensions(
+        &mut self,
+        changed_ids: &[u64],
+        ops: &mut Vec<UndoOp>,
+    ) {
+        if changed_ids.is_empty() {
+            return;
+        }
+        let dim_ids: Vec<u64> = self
+            .entities
+            .values()
+            .filter_map(|e| match &e.geom {
+                EntityGeom::Dimension {
+                    assoc_entity_ids, ..
+                } if assoc_entity_ids.iter().any(|id| changed_ids.contains(id)) => Some(e.id),
+                _ => None,
+            })
+            .collect();
+
+        for dim_id in dim_ids {
+            let Some(mut dim_ent) = self.entities.get(&dim_id).cloned() else {
+                continue;
+            };
+            let updated = if let EntityGeom::Dimension {
+                dim_kind,
+                ref mut p1,
+                ref mut p2,
+                ref mut line_pt,
+                ref assoc_entity_ids,
+                ..
+            } = dim_ent.geom
+            {
+                if let Some(target_id) = assoc_entity_ids.first() {
+                    if let Some(target) = self.entities.get(target_id) {
+                        match (&target.geom, dim_kind) {
+                            (
+                                EntityGeom::Line { start, end },
+                                DimKind::Linear | DimKind::Aligned,
+                            ) => {
+                                let offset_y = line_pt.y - p1.mid(*p2).y;
+                                let offset_x = line_pt.x - p1.mid(*p2).x;
+                                *p1 = *start;
+                                *p2 = *end;
+                                let m = start.mid(*end);
+                                *line_pt = Point2::new(m.x + offset_x, m.y + offset_y);
+                                true
+                            }
+                            (
+                                EntityGeom::Circle { center, radius },
+                                DimKind::Radius | DimKind::Diameter,
+                            ) => {
+                                let ang = center.angle_to(*p2);
+                                *p1 = *center;
+                                *p2 = Point2::new(
+                                    center.x + radius * ang.cos(),
+                                    center.y + radius * ang.sin(),
+                                );
+                                true
+                            }
+                            (
+                                EntityGeom::Arc {
+                                    center,
+                                    radius,
+                                    start_angle,
+                                    end_angle,
+                                },
+                                DimKind::Radius | DimKind::Diameter | DimKind::ArcLength,
+                            ) => {
+                                *p1 = *center;
+                                let mid_ang = (start_angle + end_angle) * 0.5;
+                                *p2 = Point2::new(
+                                    center.x + radius * mid_ang.cos(),
+                                    center.y + radius * mid_ang.sin(),
+                                );
+                                true
+                            }
+                            _ => false,
+                        }
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+
+            if updated {
+                if let Some(op) = self.replace_raw(dim_ent) {
+                    ops.push(op);
+                }
+            }
+        }
+    }
+
     pub fn add_entity(
         &mut self,
         geom: EntityGeom,
@@ -332,8 +569,7 @@ impl CadDocument {
         if self.is_layer_locked(&target_layer) {
             return Err(format!("Layer '{target_layer}' is locked."));
         }
-        let id = self.next_id;
-        self.next_id += 1;
+        let id = self.alloc_id();
         let ent = CadEntity {
             id,
             layer: target_layer,
@@ -343,11 +579,8 @@ impl CadDocument {
             ltscale: 1.0,
             geom,
         };
-        let bbox = ent.bbox();
-        self.entities.insert(id, ent.clone());
-        self.index.insert(id, bbox);
-        self.undo_stack.push(UndoOp::Add(ent.clone()));
-        self.redo_stack.clear();
+        let op = self.insert_raw(ent.clone());
+        self.push_undo_ops(vec![op]);
         Ok(ent)
     }
 
@@ -360,21 +593,50 @@ impl CadDocument {
                     continue;
                 }
             }
-            if let Some(ent) = self.entities.remove(&id) {
-                self.index.remove(id, &ent.bbox());
+            if let Some(op) = self.remove_raw(id) {
                 deleted.push(id);
-                ops.push(UndoOp::Remove(ent));
+                ops.push(op);
             }
         }
-        if !ops.is_empty() {
-            if ops.len() == 1 {
-                self.undo_stack.push(ops.pop().unwrap());
-            } else {
-                self.undo_stack.push(UndoOp::Batch(ops));
-            }
-            self.redo_stack.clear();
-        }
+        self.push_undo_ops(ops);
         deleted
+    }
+
+    /// Match Properties (`MA`): copy layer, color, linetype, lineweight, and ltscale from `source_id` to `target_ids`.
+    pub fn match_properties(
+        &mut self,
+        source_id: u64,
+        target_ids: &[u64],
+    ) -> Result<usize, String> {
+        let src = self
+            .entities
+            .get(&source_id)
+            .cloned()
+            .ok_or_else(|| format!("Source entity {source_id} not found."))?;
+        let mut ops = Vec::new();
+        let mut count = 0usize;
+        for &tid in target_ids {
+            if tid == source_id {
+                continue;
+            }
+            let Some(mut ent) = self.entities.get(&tid).cloned() else {
+                continue;
+            };
+            if self.is_layer_locked(&ent.layer) {
+                continue;
+            }
+            ent.layer = src.layer.clone();
+            ent.color = src.color;
+            ent.linetype = src.linetype;
+            ent.lineweight_mm = src.lineweight_mm;
+            ent.ltscale = src.ltscale;
+            if let Some(op) = self.replace_raw(ent) {
+                ops.push(op);
+                count += 1;
+            }
+        }
+        self.push_undo_ops(ops);
+        Ok(count)
     }
 
     pub fn query_viewport(&self, view: BBox) -> Vec<CadEntity> {
@@ -438,6 +700,10 @@ impl CadDocument {
         Ok(())
     }
 
+    pub fn set_dim_style(&mut self, style: DimStyle) {
+        self.dim_style = style;
+    }
+
     pub fn push_undo_mark(&mut self) {
         self.undo_stack.push(UndoOp::Mark);
     }
@@ -454,6 +720,16 @@ impl CadDocument {
                 self.entities.insert(ent.id, ent.clone());
                 self.index.insert(ent.id, bbox);
                 UndoOp::Add(ent)
+            }
+            UndoOp::Modify { before, after } => {
+                self.index.remove(after.id, &after.bbox());
+                let b = before.bbox();
+                self.entities.insert(before.id, before.clone());
+                self.index.insert(before.id, b);
+                UndoOp::Modify {
+                    before: after,
+                    after: before,
+                }
             }
             UndoOp::Batch(ops) => {
                 let mut inv = Vec::with_capacity(ops.len());

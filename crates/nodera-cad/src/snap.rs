@@ -255,6 +255,17 @@ pub fn find_osnap(
                     consider(SnapKind::Node, *pos, ent.id);
                 }
             }
+            EntityGeom::Text { pos, .. } => {
+                if mask.node {
+                    consider(SnapKind::Node, *pos, ent.id);
+                }
+            }
+            EntityGeom::Dimension { p1, p2, .. } => {
+                if mask.endpoint {
+                    consider(SnapKind::Endpoint, *p1, ent.id);
+                    consider(SnapKind::Endpoint, *p2, ent.id);
+                }
+            }
         }
     }
 
