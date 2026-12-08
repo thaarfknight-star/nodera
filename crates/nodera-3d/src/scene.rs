@@ -1,5 +1,7 @@
 //! Lightweight Scene Graph, PBR Materials, Lights, Camera, and Undo/Redo Journal for `nodera-3d`.
 
+use crate::building::{generate_building_mesh, BuildingSpec, WallOpening};
+use crate::equipment::{generate_equipment_mesh, EquipmentKind};
 use crate::math::{Aabb, Ray, Vec3};
 use crate::mesh::{generate_primitive_mesh, MeshData, PrimitiveSpec};
 use serde::{Deserialize, Serialize};
@@ -74,6 +76,8 @@ impl PbrMaterial {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum NodeKind {
     Primitive { spec: PrimitiveSpec },
+    Building { spec: BuildingSpec },
+    Equipment { equip: EquipmentKind },
     Group,
 }
 
@@ -96,6 +100,8 @@ impl SceneNode {
     pub fn mesh(&self) -> Option<MeshData> {
         match &self.kind {
             NodeKind::Primitive { spec } => Some(generate_primitive_mesh(*spec)),
+            NodeKind::Building { spec } => Some(generate_building_mesh(spec)),
+            NodeKind::Equipment { equip } => Some(generate_equipment_mesh(*equip)),
             NodeKind::Group => None,
         }
     }
@@ -247,6 +253,94 @@ impl Scene3D {
             rotation_deg: Vec3::ZERO,
             scale: Vec3::ONE,
             kind: NodeKind::Primitive { spec },
+            material,
+        };
+        self.nodes.insert(id, node.clone());
+        self.undo_stack.push(Undo3DOp::Add(node.clone()));
+        self.redo_stack.clear();
+        node
+    }
+
+    pub fn add_building(
+        &mut self,
+        name: String,
+        spec: BuildingSpec,
+        position: Vec3,
+        rotation_deg: Vec3,
+        material: PbrMaterial,
+    ) -> SceneNode {
+        let id = self.next_id;
+        self.next_id += 1;
+        let node = SceneNode {
+            id,
+            name,
+            parent_id: None,
+            layer: "Architecture".into(),
+            visible: true,
+            locked: false,
+            position,
+            rotation_deg,
+            scale: Vec3::ONE,
+            kind: NodeKind::Building { spec },
+            material,
+        };
+        self.nodes.insert(id, node.clone());
+        self.undo_stack.push(Undo3DOp::Add(node.clone()));
+        self.redo_stack.clear();
+        node
+    }
+
+    pub fn add_wall_opening(
+        &mut self,
+        wall_id: u64,
+        opening: WallOpening,
+    ) -> Result<SceneNode, String> {
+        let before = self
+            .nodes
+            .get(&wall_id)
+            .cloned()
+            .ok_or_else(|| format!("Wall {wall_id} not found."))?;
+        let mut after = before.clone();
+        if let NodeKind::Building {
+            spec: BuildingSpec::Wall {
+                ref mut openings, ..
+            },
+        } = after.kind
+        {
+            openings.push(opening);
+        } else {
+            return Err("Selected object is not a Wall.".into());
+        }
+        self.nodes.insert(wall_id, after.clone());
+        self.undo_stack.push(Undo3DOp::Modify {
+            before,
+            after: after.clone(),
+        });
+        self.redo_stack.clear();
+        Ok(after)
+    }
+
+    pub fn add_equipment(
+        &mut self,
+        name: String,
+        equip: EquipmentKind,
+        position: Vec3,
+        rotation_deg: Vec3,
+        material: PbrMaterial,
+    ) -> SceneNode {
+        let id = self.next_id;
+        self.next_id += 1;
+        let node = SceneNode {
+            id,
+            name,
+            parent_id: None,
+            layer: "Equipment".into(),
+            visible: true,
+            locked: false,
+            position,
+            rotation_deg,
+            scale: Vec3::ONE,
+            kind: NodeKind::Equipment { equip },
             material,
         };
         self.nodes.insert(id, node.clone());

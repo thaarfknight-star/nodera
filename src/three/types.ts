@@ -21,7 +21,40 @@ export type PrimitiveSpec =
   | { shape: "plane"; width: number; depth: number }
   | { shape: "pyramid"; width: number; height: number; depth: number };
 
-export type NodeKind = { kind: "primitive"; spec: PrimitiveSpec } | { kind: "group" };
+export type OpeningKind = "door" | "window";
+
+export interface WallOpening {
+  offset_m: number;
+  width_m: number;
+  sill_m: number;
+  height_m: number;
+  kind: OpeningKind;
+}
+
+export type BuildingSpec =
+  | { building: "wall"; length: number; height: number; thickness: number; openings: WallOpening[] }
+  | { building: "floor_slab"; width: number; depth: number; thickness: number }
+  | { building: "column"; width: number; depth: number; height: number }
+  | { building: "stairs"; width: number; total_height: number; total_run: number; steps: number };
+
+export type EquipmentKind =
+  | "rack19_u42"
+  | "switch24"
+  | "server2_u"
+  | "ups_tower"
+  | "nvr_box"
+  | "camera_bullet"
+  | "camera_dome"
+  | "camera_ptz"
+  | "camera_fisheye"
+  | "access_point"
+  | "desk_monitor";
+
+export type NodeKind =
+  | { kind: "primitive"; spec: PrimitiveSpec }
+  | { kind: "building"; spec: BuildingSpec }
+  | { kind: "equipment"; equip: EquipmentKind }
+  | { kind: "group" };
 
 export interface SceneNode {
   id: number;

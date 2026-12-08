@@ -2356,14 +2356,19 @@ body,
   position: absolute;
   top: 12px;
   right: 14px;
-  width: 68px;
-  height: 68px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  display: grid;
+  grid-template-columns: auto 44px auto;
+  grid-template-rows: auto 44px auto;
+  place-items: center;
+  gap: 3px;
   pointer-events: auto;
   z-index: 5;
 }
+.drafting-viewcube .vc-face { grid-column: 2; grid-row: 2; }
+.drafting-viewcube .vc-n { grid-column: 2; grid-row: 1; }
+.drafting-viewcube .vc-s { grid-column: 2; grid-row: 3; }
+.drafting-viewcube .vc-w { grid-column: 1; grid-row: 2; }
+.drafting-viewcube .vc-e { grid-column: 3; grid-row: 2; }
 
 .drafting-viewcube .vc-face {
   width: 42px;
@@ -2386,11 +2391,19 @@ body,
 }
 
 .drafting-viewcube .vc-dir {
-  position: absolute;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 2px 6px;
   font-size: 10px;
-  font-weight: 700;
-  color: var(--muted);
-  font-family: "Exo 2", sans-serif;
+  font-weight: 600;
+  color: var(--text);
+  font-family: inherit;
+  cursor: pointer;
+}
+.drafting-viewcube .vc-dir:hover {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .drafting-viewcube .vc-n {
