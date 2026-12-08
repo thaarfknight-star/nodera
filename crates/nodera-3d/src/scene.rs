@@ -343,6 +343,7 @@ impl Scene3D {
     ) -> SceneNode {
         let id = self.next_id;
         self.next_id += 1;
+        let meta = DeviceMeta::for_equipment(equip, &name);
         let node = SceneNode {
             id,
             name,
@@ -353,7 +354,7 @@ impl Scene3D {
             position,
             rotation_deg,
             scale: Vec3::ONE,
-            meta: DeviceMeta::for_equipment(equip, &name),
+            meta,
             kind: NodeKind::Equipment { equip },
             material,
         };
