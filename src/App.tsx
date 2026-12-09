@@ -3678,13 +3678,13 @@ export default function App() {
           onSendToNetwork={(payload) => {
             const fp = {
               name: payload.name,
-              format: "svg",
+              format: "png",
               data_url: payload.dataUrl,
               x: 60,
               y: 60,
               width: payload.widthPx,
               height: payload.heightPx,
-              opacity: 0.85,
+              opacity: 0.92,
               visible: true,
               locked: true,
               invert_in_dark: true,
@@ -3695,7 +3695,7 @@ export default function App() {
               const exists = pg.layers.some((l) => l.name === cadLayerName);
               const nextLayers = exists
                 ? pg.layers.map((l) =>
-                    l.name === cadLayerName ? { ...l, visible: true, floor_plan: fp } : l,
+                    l.name === cadLayerName ? { ...l, visible: true, locked: true, floor_plan: fp } : l,
                   )
                 : [
                     ...pg.layers,
@@ -3703,12 +3703,12 @@ export default function App() {
                       id: Date.now(),
                       name: cadLayerName,
                       visible: true,
-                      locked: false,
+                      locked: true,
                       opacity: 1,
                       floor_plan: fp,
                     },
                   ];
-              return { ...pg, layers: nextLayers, floor_plan: fp };
+              return { ...pg, layers: nextLayers };
             });
           }}
           onLayerAdded={(layerName) => {

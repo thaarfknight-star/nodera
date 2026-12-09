@@ -275,6 +275,8 @@ export const CadEntitiesRenderer: React.FC<CadEntitiesRendererProps> = React.mem
     return (
       <g className="cad-entities-layer" pointerEvents={eraserActive ? "auto" : "none"}>
         {entities.map((e) => {
+          // Annotations (dimensions & text labels) are visible strictly in Drafting Mode
+          if (e.kind === "dimension" || e.kind === "label") return null;
           const layer = layerMap.get(e.layer_id);
           if (layer && !layer.visible) return null;
           const op = layer?.opacity ?? 1;

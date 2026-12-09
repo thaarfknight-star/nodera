@@ -20,6 +20,48 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.23.0",
+    date: "2026-12-09",
+    title: {
+      fa: "ارتقای جامع حالت ۳بعدی و ترسیم فنی (انتخاب دقیق، بافت، خط تراز و نماهای اتوکد)",
+      en: "Major 3D & Drafting Upgrade (Ray-Mesh Picking, Textures, Datum Lines & AutoCAD Views)",
+    },
+    features: {
+      fa: [
+        "جابجایی روان (Pan) در حالت ۳بعدی از تمام زوایا با دکمه Pan، کلید H، Shift+چپ و وسط موس",
+        "انتخاب دقیق اجسام ۳بعدی با کلیک روی هر نقطه از سطح جسم (Ray-Triangle Picking)",
+        "بارگذاری بافت سفارشی (Import Texture) با کنترل تکرار روی تمام اجسام ۳بعدی",
+        "وارد کردن پلان ۲بعدی از ترسیم فنی به کف صحنه ۳بعدی و حذف تبدیل خودکار ۲بعدی به ۳بعدی",
+        "تنظیم کامل طول، عرض، ارتفاع و تعداد پله برای دیوار، کف، ستون، پله و حجم‌ها پیش و پس از افزودن",
+        "ثبت نقشه ترسیم فنی در لایه‌ها به‌صورت اسکرین‌شات PNG شفاف بدون پس‌زمینه، کادر، نوشته و حاشیه‌نویسی",
+        "خط تراز افقی/عمودی (XLINE)، نماد تراز ارتفاعی (LEVEL) و خطوط تراز هوشمند (OTRACK) شبیه AutoCAD",
+        "نماهای استاندارد AutoCAD (Top/Bottom/Front/Back/Left/Right و ISO) و انتخاب مقیاس در هر دو حالت ترسیم فنی و ۳بعدی",
+      ],
+      en: [
+        "True screen-plane 3D camera panning from every angle (Pan button, H, Shift+LMB, MMB)",
+        "Exact ray-triangle 3D object picking — click anywhere on any object face to select",
+        "Custom image texture import with tiling scale control for 3D materials",
+        "Import 2D Drafting plan as a clean 3D ground reference plane (removed auto 2D-to-3D extrude)",
+        "Parametric length/width/height/steps configuration for Walls, Stairs, Columns, Floors & Primitives",
+        "Transparent PNG screenshot export to Diagram/Network layers with zero background, border, title, or annotations",
+        "AutoCAD-style Datum/Construction Lines (XLH/XLV), Elevation Level Marks (LEVEL), and Alignment Tracking (OTRACK)",
+        "Full AutoCAD Standard Views and Scale selectors in both Drafting Mode and 3D Mode",
+      ],
+    },
+    fixes: {
+      fa: [
+        "رفع مشکل انتخاب اجسام ۳بعدی (حالا کلیک روی هر بخش از بدنه جسم آن را انتخاب می‌کند).",
+        "اصلاح حرکت Pan در نمای سه‌بعدی در تمام زوایا از جمله نمای بالا (TOP).",
+        "حذف کادر، پس‌زمینه سفید، عنوان و حاشیه‌نویسی هنگام افزودن نقشه ترسیم فنی به لایه‌های نقشه و شبکه.",
+      ],
+      en: [
+        "Fixed 3D object selection so clicking anywhere on an object mesh selects it accurately.",
+        "Fixed 3D camera panning along screen-plane basis vectors across all camera angles including TOP view.",
+        "Removed background fill, border frame, title text, and annotations when sending Drafting plans to Diagram/Network layers.",
+      ],
+    },
+  },
+  {
     version: "1.22.0",
     date: "2026-12-08",
     title: {

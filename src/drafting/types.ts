@@ -248,10 +248,20 @@ export type DraftingTool =
   | "text"
   | "mtext"
   | "insert_block"
+  | "xline_h"
+  | "xline_v"
+  | "level_datum"
   | "calibrate_underlay";
 
 export const AUTOCAD_ALIASES: Record<string, string> = {
   L: "LINE",
+  XL: "XLINE_H",
+  XLH: "XLINE_H",
+  XLV: "XLINE_V",
+  XLINE: "XLINE_H",
+  LEVEL: "LEVEL_DATUM",
+  ELEV: "LEVEL_DATUM",
+  DATUM: "LEVEL_DATUM",
   PL: "POLYLINE",
   PLINE: "POLYLINE",
   C: "CIRCLE",
@@ -329,6 +339,9 @@ export const AUTOCAD_ALIASES: Record<string, string> = {
 
 export const ALL_COMMAND_NAMES: string[] = [
   "LINE",
+  "XLINE_H",
+  "XLINE_V",
+  "LEVEL_DATUM",
   "POLYLINE",
   "CIRCLE",
   "ARC",

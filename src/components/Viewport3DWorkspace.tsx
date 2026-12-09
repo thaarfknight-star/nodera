@@ -3,19 +3,24 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   isCameraNode,
   mat4Identity,
+  presetOrbitForView,
   projectToScreen,
-  type CoverageReport,
   type BuildingSpec,
+  type CoverageReport,
   type DisplayMode3D,
   type EquipmentKind,
   type GizmoMode3D,
-  type OpeningKind,
+  type ImportedPlan2D,
   type MeshData,
+  type NodeKind,
+  type NodeTextureMeta,
+  type OpeningKind,
   type OrbitCamera,
   type PbrMaterial,
   type PrimitiveSpec,
   type SceneNode,
   type SceneSnapshot,
+  type StandardViewName,
   type Vec3,
 } from "../three/types";
 import { NoderaWebGL2Renderer } from "../three/webglRenderer";
@@ -24,6 +29,23 @@ interface Viewport3DWorkspaceProps {
   lang: "fa" | "en";
   themeMode: "dark" | "light";
 }
+
+type BuilderItemType =
+  | "wall"
+  | "floor_slab"
+  | "column"
+  | "stairs"
+  | "box"
+  | "cylinder"
+  | "sphere"
+  | "cone"
+  | "plane"
+  | "pyramid";
+
+type Unit3D = "m" | "cm" | "mm";
+
+const UNIT_FACTORS: Record<Unit3D, number> = { m: 1, cm: 100, mm: 1000 };
+const SCALE_OPTIONS = ["1:1", "1:5", "1:10", "1:20", "1:25", "1:50", "1:100", "1:200", "1:500"] as const;
 
 function rgbFloatToHex(rgb: [number, number, number]): string {
   return (
@@ -44,11 +66,36 @@ function hexToRgbFloat(hex: string): [number, number, number] {
   ];
 }
 
+async function rasterizeSvgToPngDataUrl(svg: string, widthPx: number, heightPx: number, invertForDark: boolean): Promise<string> {
+  const coloredSvg = invertForDark ? svg.replace(/#111827/g, "#38bdf8") : svg;
+  const blob = new Blob([coloredSvg], { type: "image/svg+xml;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = (e) => reject(e);
+      el.src = url;
+    });
+    const canvas = document.createElement("canvas");
+    canvas.width = widthPx;
+    canvas.height = heightPx;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Canvas 2D unavailable");
+    ctx.clearRect(0, 0, widthPx, heightPx);
+    ctx.drawImage(img, 0, 0, widthPx, heightPx);
+    return canvas.toDataURL("image/png");
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, themeMode }) => {
   const isFa = lang === "fa";
   const isDark = themeMode === "dark";
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const textureInputRef = useRef<HTMLInputElement | null>(null);
   const rendererRef = useRef<NoderaWebGL2Renderer | null>(null);
   const meshKeysRef = useRef<Map<number, string>>(new Map());
   const vpMatrixRef = useRef<Float32Array>(mat4Identity());
@@ -58,10 +105,35 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
   const [selectedId, setSelectedId] = useState<number | null>(2);
   const [displayMode, setDisplayMode] = useState<DisplayMode3D>("shaded_edges");
   const [gizmoMode, setGizmoMode] = useState<GizmoMode3D>("move");
+  const [panToolActive, setPanToolActive] = useState<boolean>(false);
   const [showGrid, setShowGrid] = useState(true);
   const [glError, setGlError] = useState<string | null>(null);
   const [tab3d, setTab3d] = useState<"building" | "equipment" | "primitives" | "render">("building");
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [renderTick, setRenderTick] = useState(0);
+
+  // Scale & Display Unit for 3D Mode
+  const [scaleLabel, setScaleLabel] = useState<string>("1:100");
+  const [unit3d, setUnit3d] = useState<Unit3D>("m");
+  const [activeView, setActiveView] = useState<StandardViewName>("se_iso");
+
+  // Custom Textures per node + Imported 2D Floor Plan from Drafting
+  const [nodeTextures, setNodeTextures] = useState<Record<number, NodeTextureMeta>>({});
+  const [importedPlan2d, setImportedPlan2d] = useState<ImportedPlan2D | null>(null);
+
+  // Parametric Creation Configurator State (for configurable Wall, Stairs, Column, Floor, Primitives)
+  const [builderType, setBuilderType] = useState<BuilderItemType | null>(null);
+  const [builderParams, setBuilderParams] = useState({
+    length: 5.0,
+    width: 1.2,
+    depth: 1.2,
+    height: 3.0,
+    thickness: 0.2,
+    totalRun: 3.8,
+    steps: 12,
+    radius: 0.75,
+  });
+
   // Milestone 3: 3D FOV Cones, Blind-Spot Coverage Heatmap, Simulated Camera View, 3D Cables, Persian Billboards
   const [showFovCones, setShowFovCones] = useState(true);
   const [showLabels, setShowLabels] = useState(true);
@@ -97,7 +169,7 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
     startCam: { target: { x: 0, y: 1, z: 0 }, distance: 11.5, yaw: 0.72, pitch: 0.48, fovDeg: 45, ortho: false },
   });
 
-  // Sync Scene3D + upload any new meshes to WebGL2 GPU cache
+  // Sync Scene3D + upload any new/updated meshes to WebGL2 GPU cache
   const refreshScene = useCallback(async () => {
     try {
       const snap = await invoke<SceneSnapshot>("n3d_get_scene");
@@ -115,6 +187,7 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
           }
         }
       }
+      setRenderTick((t) => t + 1);
     } catch (err) {
       setGlError(String(err));
     }
@@ -185,7 +258,7 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
     return { eye, target, fovDeg: fov };
   }, [cameraViewNode, walkthrough]);
 
-  // Render WebGL2 frame whenever state/camera/theme changes
+  // Render WebGL2 frame whenever state/camera/theme/textures/plan changes
   useEffect(() => {
     const canvas = canvasRef.current;
     const renderer = rendererRef.current;
@@ -206,15 +279,52 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
       camOverride,
       exposure,
       transparentBg,
+      nodeTextures,
+      importedPlan2d,
     );
-  }, [camOverride, camera, canvasSize, displayMode, exposure, isDark, scene, selectedId, showGrid, transparentBg]);
+  }, [
+    camOverride,
+    camera,
+    canvasSize,
+    displayMode,
+    exposure,
+    importedPlan2d,
+    isDark,
+    nodeTextures,
+    renderTick,
+    scene,
+    selectedId,
+    showGrid,
+    transparentBg,
+  ]);
 
   const selectedNode = useMemo(
     () => scene?.nodes.find((n) => n.id === selectedId) ?? null,
     [scene, selectedId],
   );
 
-  // Add Primitive helper
+  // Open Parametric Builder for Wall/Floor/Column/Stairs/Primitives with sensible defaults
+  const openBuilder = (type: BuilderItemType) => {
+    setBuilderType(type);
+    if (type === "wall") {
+      setBuilderParams((p) => ({ ...p, length: 5.0, height: 3.0, thickness: 0.2 }));
+    } else if (type === "floor_slab") {
+      setBuilderParams((p) => ({ ...p, width: 8.0, depth: 8.0, thickness: 0.16 }));
+    } else if (type === "column") {
+      setBuilderParams((p) => ({ ...p, width: 0.4, depth: 0.4, height: 3.0 }));
+    } else if (type === "stairs") {
+      setBuilderParams((p) => ({ ...p, width: 1.2, height: 3.0, totalRun: 3.8, steps: 12 }));
+    } else if (type === "box" || type === "pyramid") {
+      setBuilderParams((p) => ({ ...p, width: 1.6, height: 1.6, depth: 1.6 }));
+    } else if (type === "cylinder" || type === "cone") {
+      setBuilderParams((p) => ({ ...p, radius: 0.65, height: 2.0 }));
+    } else if (type === "sphere") {
+      setBuilderParams((p) => ({ ...p, radius: 0.85 }));
+    } else if (type === "plane") {
+      setBuilderParams((p) => ({ ...p, width: 4.0, depth: 4.0 }));
+    }
+  };
+
   const addPrimitive = useCallback(
     async (label: string, spec: PrimitiveSpec, yPos: number, matIdx = 5) => {
       const presets = scene?.material_presets ?? [];
@@ -265,6 +375,98 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
     [refreshScene, scene],
   );
 
+  const confirmBuilderAdd = async () => {
+    if (!builderType) return;
+    const p = builderParams;
+    if (builderType === "wall") {
+      await addBuilding(
+        isFa ? "دیوار" : "Wall",
+        { building: "wall", length: Math.max(0.2, p.length), height: Math.max(0.2, p.height), thickness: Math.max(0.05, p.thickness), openings: [] },
+        Math.max(0.2, p.height) * 0.5,
+        0,
+      );
+    } else if (builderType === "floor_slab") {
+      await addBuilding(
+        isFa ? "کف/سقف" : "Floor",
+        { building: "floor_slab", width: Math.max(0.2, p.width), depth: Math.max(0.2, p.depth), thickness: Math.max(0.04, p.thickness) },
+        Math.max(0.04, p.thickness) * 0.5,
+        0,
+      );
+    } else if (builderType === "column") {
+      await addBuilding(
+        isFa ? "ستون" : "Column",
+        { building: "column", width: Math.max(0.1, p.width), depth: Math.max(0.1, p.depth), height: Math.max(0.2, p.height) },
+        Math.max(0.2, p.height) * 0.5,
+        0,
+      );
+    } else if (builderType === "stairs") {
+      await addBuilding(
+        isFa ? "پله" : "Stairs",
+        {
+          building: "stairs",
+          width: Math.max(0.4, p.width),
+          total_height: Math.max(0.4, p.height),
+          total_run: Math.max(0.6, p.totalRun),
+          steps: Math.max(2, Math.min(40, Math.round(p.steps))),
+        },
+        Math.max(0.4, p.height) * 0.5,
+        1,
+      );
+    } else if (builderType === "box") {
+      await addPrimitive(
+        isFa ? "مکعب" : "Box",
+        { shape: "box", width: Math.max(0.1, p.width), height: Math.max(0.1, p.height), depth: Math.max(0.1, p.depth) },
+        Math.max(0.1, p.height) * 0.5,
+        5,
+      );
+    } else if (builderType === "cylinder") {
+      await addPrimitive(
+        isFa ? "استوانه" : "Cylinder",
+        { shape: "cylinder", radius: Math.max(0.05, p.radius), height: Math.max(0.1, p.height), segments: 24 },
+        Math.max(0.1, p.height) * 0.5,
+        3,
+      );
+    } else if (builderType === "sphere") {
+      await addPrimitive(
+        isFa ? "کره" : "Sphere",
+        { shape: "sphere", radius: Math.max(0.05, p.radius), rings: 16, segments: 24 },
+        Math.max(0.05, p.radius),
+        2,
+      );
+    } else if (builderType === "cone") {
+      await addPrimitive(
+        isFa ? "مخروط" : "Cone",
+        { shape: "cone", radius: Math.max(0.05, p.radius), height: Math.max(0.1, p.height), segments: 24 },
+        Math.max(0.1, p.height) * 0.5,
+        1,
+      );
+    } else if (builderType === "plane") {
+      await addPrimitive(
+        isFa ? "صفحه" : "Plane",
+        { shape: "plane", width: Math.max(0.2, p.width), depth: Math.max(0.2, p.depth) },
+        0.02,
+        0,
+      );
+    } else if (builderType === "pyramid") {
+      await addPrimitive(
+        isFa ? "هرم" : "Pyramid",
+        { shape: "pyramid", width: Math.max(0.1, p.width), height: Math.max(0.1, p.height), depth: Math.max(0.1, p.depth) },
+        Math.max(0.1, p.height) * 0.5,
+        4,
+      );
+    }
+    setBuilderType(null);
+  };
+
+  const updateSelectedKind = useCallback(
+    async (kind: NodeKind) => {
+      if (!selectedNode) return;
+      await invoke("n3d_update_kind", { id: selectedNode.id, kind });
+      await refreshScene();
+    },
+    [refreshScene, selectedNode],
+  );
+
   const addOpeningToSelectedWall = useCallback(
     async (kind: OpeningKind) => {
       if (!selectedNode || selectedNode.kind.kind !== "building" || selectedNode.kind.spec.building !== "wall") {
@@ -312,22 +514,101 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
     [refreshScene, scene],
   );
 
-  const extrudeFromDrafting = useCallback(async () => {
+  // Import 2D Plan from Drafting Mode as a crisp transparent ground plane underlay
+  const import2DPlanFromDrafting = useCallback(async () => {
     try {
-      const count = await invoke<number>("n3d_extrude_from_drafting", {
-        wallHeight: 3.0,
-        wallThickness: 0.2,
+      const [ext, cadState, cleanSvg] = await Promise.all([
+        invoke<{ min_x: number; min_y: number; max_x: number; max_y: number } | null>("cad_extents"),
+        invoke<{ units: "mm" | "cm" | "m" | "inch" | "ft" }>("cad_get_state"),
+        invoke<string>("cad_export_clean_plan_svg"),
+      ]);
+      if (!ext) {
+        setStatusMsg(
+          isFa
+            ? "پلان ترسیم فنی خالی است — ابتدا در حالت ترسیم فنی نقشه بکشید."
+            : "Drafting plan is empty — draw geometry in Drafting Mode first.",
+        );
+        return;
+      }
+      const unitToMeters: Record<string, number> = {
+        mm: 0.001,
+        cm: 0.01,
+        m: 1.0,
+        inch: 0.0254,
+        ft: 0.3048,
+      };
+      const u2m = unitToMeters[cadState?.units ?? "m"] ?? 1.0;
+      const worldW = Math.max(0.5, ext.max_x - ext.min_x);
+      const worldH = Math.max(0.5, ext.max_y - ext.min_y);
+      const pad = Math.max(worldW, worldH) * 0.04;
+      const widthM = Math.max(1.0, (worldW + pad * 2) * u2m);
+      const depthM = Math.max(1.0, (worldH + pad * 2) * u2m);
+
+      const texW = 1600;
+      const texH = Math.max(320, Math.min(2048, Math.round((texW * depthM) / widthM)));
+      const pngDataUrl = await rasterizeSvgToPngDataUrl(cleanSvg, texW, texH, isDark);
+
+      const texKey = `drafting-plan-2d-${Date.now()}`;
+      rendererRef.current?.uploadTexture(texKey, pngDataUrl, true, () => {
+        setRenderTick((t) => t + 1);
       });
+      setImportedPlan2d({
+        textureKey: texKey,
+        name: isFa ? `پلان ۲بعدی (${widthM.toFixed(1)}×${depthM.toFixed(1)}m)` : `2D Plan (${widthM.toFixed(1)}×${depthM.toFixed(1)}m)`,
+        widthM,
+        depthM,
+        opacity: 0.92,
+        visible: true,
+      });
+      setCamera((c) => ({
+        ...c,
+        target: { x: 0, y: 0, z: 0 },
+        distance: Math.max(6, Math.max(widthM, depthM) * 1.15),
+      }));
       setStatusMsg(
         isFa
-          ? `${count} المان سه‌بعدی از پلان ترسیم فنی ساخته شد!`
-          : `Extruded ${count} 3D elements from Drafting Mode plan!`,
+          ? `پلان ۲بعدی از ترسیم فنی با ابعاد واقعی ${widthM.toFixed(1)}×${depthM.toFixed(1)} متر وارد صحنه شد.`
+          : `Imported 2D Drafting plan (${widthM.toFixed(1)}×${depthM.toFixed(1)}m) onto 3D ground plane.`,
       );
-      await refreshScene();
     } catch (err) {
       setStatusMsg(String(err));
     }
-  }, [isFa, refreshScene]);
+  }, [isDark, isFa]);
+
+  // Handle Custom Texture Upload for Selected 3D Object
+  const handleTextureFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !selectedNode) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || "");
+      if (!dataUrl) return;
+      const key = `node-tex-${selectedNode.id}-${Date.now()}`;
+      rendererRef.current?.uploadTexture(key, dataUrl, false, () => {
+        setRenderTick((t) => t + 1);
+      });
+      setNodeTextures((prev) => ({
+        ...prev,
+        [selectedNode.id]: {
+          key,
+          name: file.name,
+          dataUrl,
+          scale: prev[selectedNode.id]?.scale ?? 1.0,
+        },
+      }));
+      setStatusMsg(
+        isFa ? `بافت «${file.name}» روی ${selectedNode.name} اعمال شد.` : `Applied texture "${file.name}" to ${selectedNode.name}.`,
+      );
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const applyStandardView = useCallback((view: StandardViewName) => {
+    const p = presetOrbitForView(view);
+    setActiveView(view);
+    setCamera((c) => ({ ...c, yaw: p.yaw, pitch: p.pitch, ortho: p.ortho }));
+  }, []);
 
   const downloadFile = useCallback((filename: string, content: string, mime = "text/plain;charset=utf-8") => {
     const blob = new Blob([content], { type: mime });
@@ -363,6 +644,8 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
         camOverride,
         exposure,
         transparentBg,
+        nodeTextures,
+        importedPlan2d,
       );
       const dataUrl = canvas.toDataURL("image/png");
       canvas.width = prevW;
@@ -380,6 +663,8 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
         camOverride,
         exposure,
         transparentBg,
+        nodeTextures,
+        importedPlan2d,
       );
       const a = document.createElement("a");
       a.href = dataUrl;
@@ -389,7 +674,20 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
       a.remove();
       setStatusMsg(isFa ? `تصویر رندر ${label} ذخیره شد.` : `Exported ${label} PNG render.`);
     },
-    [camOverride, camera, displayMode, exposure, isDark, isFa, scene, selectedId, showGrid, transparentBg],
+    [
+      camOverride,
+      camera,
+      displayMode,
+      exposure,
+      importedPlan2d,
+      isDark,
+      isFa,
+      nodeTextures,
+      scene,
+      selectedId,
+      showGrid,
+      transparentBg,
+    ],
   );
 
   const export3dFormat = useCallback(
@@ -454,7 +752,7 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
     return () => cancelAnimationFrame(raf);
   }, [turntable]);
 
-  // Familiar 3D Shortcuts: W/E/R (Move/Rotate/Scale), F (Focus), Delete, Ctrl+Z/Y
+  // Familiar 3D Shortcuts: W/E/R (Move/Rotate/Scale), H (Pan), F (Focus), Delete, Ctrl+Z/Y
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const inInput =
@@ -479,6 +777,8 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
         setCableStartId(null);
         setWalkthrough(null);
         setTurntable(false);
+        setPanToolActive(false);
+        setBuilderType(null);
         return;
       }
       if (walkthrough) {
@@ -494,9 +794,10 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
         if (k === "e") { setWalkthrough((w) => w && { ...w, y: w.y + spd }); return; }
         if (k === "q") { setWalkthrough((w) => w && { ...w, y: Math.max(0.4, w.y - spd) }); return; }
       }
-      if (k === "w") setGizmoMode("move");
-      else if (k === "e") setGizmoMode("rotate");
-      else if (k === "r") setGizmoMode("scale");
+      if (k === "h") setPanToolActive((v) => !v);
+      else if (k === "w") { setPanToolActive(false); setGizmoMode("move"); }
+      else if (k === "e") { setPanToolActive(false); setGizmoMode("rotate"); }
+      else if (k === "r") { setPanToolActive(false); setGizmoMode("scale"); }
       else if (k === "f") focusSelected();
       else if ((e.key === "Delete" || e.key === "Backspace") && selectedId != null) {
         e.preventDefault();
@@ -510,41 +811,45 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [focusSelected, refreshScene, selectedId, walkthrough]);
 
-  // Viewport pointer interaction (Orbit, Pan, Pick)
+  // Viewport pointer interaction (Smooth Screen-Plane Pan, Orbit, and Exact Ray-Mesh Picking)
   const onCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const isOrbit = e.button === 2 || (e.button === 0 && e.altKey);
-    const isPan = e.button === 1 || (e.button === 2 && e.shiftKey);
+    const isPan =
+      e.button === 1 ||
+      (e.button === 2 && e.shiftKey) ||
+      (e.button === 0 && (e.shiftKey || panToolActive));
+    const isOrbit = !isPan && (e.button === 2 || (e.button === 0 && e.altKey));
+
     if (isPan) {
       e.preventDefault();
-      dragRef.current = { mode: "pan", startX: e.clientX, startY: e.clientY, startCam: { ...camera } };
+      e.currentTarget.setPointerCapture(e.pointerId);
+      dragRef.current = { mode: "pan", startX: e.clientX, startY: e.clientY, startCam: { ...camera, target: { ...camera.target } } };
       return;
     }
     if (isOrbit) {
       e.preventDefault();
-      dragRef.current = { mode: "orbit", startX: e.clientX, startY: e.clientY, startCam: { ...camera } };
+      e.currentTarget.setPointerCapture(e.pointerId);
+      dragRef.current = { mode: "orbit", startX: e.clientX, startY: e.clientY, startCam: { ...camera, target: { ...camera.target } } };
       return;
     }
-    // Left-click pick nearest projected node center
-    if (e.button === 0 && scene) {
+
+    // Left-click: Exact Ray-Triangle Mesh Picking (click ANYWHERE on the 3D object!)
+    if (e.button === 0 && scene && rendererRef.current) {
       const rect = e.currentTarget.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
-      let bestId: number | null = null;
-      let bestDist = 48;
-      for (const n of scene.nodes) {
-        if (!n.visible) continue;
-        const p = projectToScreen(n.position, vpMatrixRef.current, canvasSize.w, canvasSize.h);
-        if (!p.visible) continue;
-        const d = Math.hypot(p.x - sx, p.y - sy);
-        if (d < bestDist) {
-          bestDist = d;
-          bestId = n.id;
-        }
-      }
-      if (cableStartId != null && bestId != null && bestId !== cableStartId) {
+      const hitId = rendererRef.current.pickNode(
+        sx,
+        sy,
+        rect.width,
+        rect.height,
+        vpMatrixRef.current,
+        scene.nodes,
+        meshKeysRef.current,
+      );
+      if (cableStartId != null && hitId != null && hitId !== cableStartId) {
         void invoke("n3d_add_cable", {
           fromId: cableStartId,
-          toId: bestId,
+          toId: hitId,
           cableType: "Cat6 PoE",
           trayY: 2.75,
         }).then(() => {
@@ -554,7 +859,7 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
         });
         return;
       }
-      setSelectedId(bestId);
+      setSelectedId(hitId);
     }
   };
 
@@ -573,18 +878,32 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
       setCamera({
         ...d.startCam,
         yaw: d.startCam.yaw - dx * 0.008,
-        pitch: Math.max(-1.48, Math.min(1.48, d.startCam.pitch + dy * 0.008)),
+        pitch: Math.max(-1.54, Math.min(1.54, d.startCam.pitch + dy * 0.008)),
       });
     } else if (d.mode === "pan") {
+      // Exact camera screen-plane basis vectors (works cleanly in TOP, FRONT, LEFT, RIGHT, and ISO!)
       const s = d.startCam.distance * 0.0018;
       const cosY = Math.cos(d.startCam.yaw);
       const sinY = Math.sin(d.startCam.yaw);
+      const cosP = Math.cos(d.startCam.pitch);
+      const sinP = Math.sin(d.startCam.pitch);
+
+      // Camera right = (cosY, 0, -sinY)
+      const rx = cosY;
+      const ry = 0;
+      const rz = -sinY;
+
+      // Camera up = (-sinY * sinP, cosP, -cosY * sinP)
+      const ux = -sinY * sinP;
+      const uy = cosP;
+      const uz = -cosY * sinP;
+
       setCamera({
         ...d.startCam,
         target: {
-          x: d.startCam.target.x - dx * s * cosY,
-          y: d.startCam.target.y + dy * s,
-          z: d.startCam.target.z + dx * s * sinY,
+          x: d.startCam.target.x - dx * s * rx + dy * s * ux,
+          y: d.startCam.target.y - dx * s * ry + dy * s * uy,
+          z: d.startCam.target.z - dx * s * rz + dy * s * uz,
         },
       });
     } else if (d.mode === "gizmo" && d.startNode && d.axis) {
@@ -626,7 +945,7 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
   const onWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
     e.preventDefault();
     const factor = e.deltaY > 0 ? 1.12 : 1 / 1.12;
-    setCamera((c) => ({ ...c, distance: Math.max(1.5, Math.min(120, c.distance * factor)) }));
+    setCamera((c) => ({ ...c, distance: Math.max(1.2, Math.min(140, c.distance * factor)) }));
   };
 
   // Compute screen-space 3D Gizmo overlay for selected node
@@ -654,7 +973,13 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
       canvasSize.h,
     );
     return { o, px, py, pz };
-  }, [camera, canvasSize, selectedNode]);
+  }, [camera, canvasSize, selectedNode, renderTick]);
+
+  const uFactor = UNIT_FACTORS[unit3d];
+  const toDisplayUnit = (meters: number) => Number((meters * uFactor).toFixed(unit3d === "mm" ? 0 : 2));
+  const fromDisplayUnit = (val: number) => val / uFactor;
+
+  const selectedTex = selectedNode ? nodeTextures[selectedNode.id] : undefined;
 
   return (
     <div
@@ -662,6 +987,15 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
       onPointerMove={onPointerMove}
       onPointerUp={() => void onPointerUp()}
     >
+      {/* Hidden File Input for Custom 3D Object Texture Import */}
+      <input
+        ref={textureInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/bmp"
+        style={{ display: "none" }}
+        onChange={handleTextureFileSelected}
+      />
+
       {/* Top Nodera3D Toolbar (Unified Nodera Theme) */}
       <div className="drafting-ribbon">
         <div className="drafting-ribbon-tabs">
@@ -681,18 +1015,8 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
         <div className="drafting-ribbon-bar">
           {tab3d === "building" && (
             <div className="drafting-group">
-              <button
-                className="btn"
-                onClick={() =>
-                  void addBuilding(
-                    "Wall",
-                    { building: "wall", length: 5.0, height: 3.0, thickness: 0.2, openings: [] },
-                    1.5,
-                    0,
-                  )
-                }
-              >
-                🧱 {isFa ? "دیوار" : "Wall"}
+              <button className={`btn ${builderType === "wall" ? "active" : ""}`} onClick={() => openBuilder("wall")}>
+                🧱 {isFa ? "دیوار (ابعاد دلخواه)" : "Wall"}
               </button>
               <button className="btn" onClick={() => void addOpeningToSelectedWall("door")}>
                 🚪 {isFa ? "+ برش درب" : "+ Door Cutout"}
@@ -700,33 +1024,49 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
               <button className="btn" onClick={() => void addOpeningToSelectedWall("window")}>
                 🪟 {isFa ? "+ برش پنجره" : "+ Window Cutout"}
               </button>
-              <button
-                className="btn"
-                onClick={() =>
-                  void addBuilding("Floor", { building: "floor_slab", width: 8.0, depth: 8.0, thickness: 0.16 }, 0.08, 0)
-                }
-              >
+              <button className={`btn ${builderType === "floor_slab" ? "active" : ""}`} onClick={() => openBuilder("floor_slab")}>
                 ▭ {isFa ? "کف / سقف" : "Floor/Roof"}
               </button>
-              <button
-                className="btn"
-                onClick={() =>
-                  void addBuilding("Column", { building: "column", width: 0.4, depth: 0.4, height: 3.0 }, 1.5, 0)
-                }
-              >
+              <button className={`btn ${builderType === "column" ? "active" : ""}`} onClick={() => openBuilder("column")}>
                 ▮ {isFa ? "ستون" : "Column"}
               </button>
-              <button
-                className="btn"
-                onClick={() =>
-                  void addBuilding("Stairs", { building: "stairs", width: 1.2, total_height: 3.0, total_run: 3.8, steps: 12 }, 1.5, 1)
-                }
-              >
+              <button className={`btn ${builderType === "stairs" ? "active" : ""}`} onClick={() => openBuilder("stairs")}>
                 🪜 {isFa ? "پله" : "Stairs"}
               </button>
-              <button className="btn net-bridge" onClick={() => void extrudeFromDrafting()}>
-                🏗 {isFa ? "تبدیل پلان ۲بعدی به ۳بعدی" : "Extrude 2D Plan"}
+              <button className="btn net-bridge" onClick={() => void import2DPlanFromDrafting()}>
+                📐 {isFa ? "وارد کردن پلان ۲بعدی از ترسیم فنی" : "Import 2D Plan"}
               </button>
+              {importedPlan2d && (
+                <>
+                  <button
+                    className={`btn ${importedPlan2d.visible ? "active" : ""}`}
+                    onClick={() => setImportedPlan2d((p) => (p ? { ...p, visible: !p.visible } : null))}
+                    title={isFa ? "نمایش/مخفی پلان ۲بعدی" : "Toggle 2D Plan"}
+                  >
+                    👁 {isFa ? "پلان" : "Plan"}
+                  </button>
+                  <input
+                    type="range"
+                    min="0.15"
+                    max="1"
+                    step="0.05"
+                    value={importedPlan2d.opacity}
+                    title={isFa ? "شفافیت پلان ۲بعدی" : "2D Plan Opacity"}
+                    onChange={(e) => setImportedPlan2d((p) => (p ? { ...p, opacity: Number(e.target.value) } : null))}
+                    style={{ width: 62 }}
+                  />
+                  <button
+                    className="btn"
+                    title={isFa ? "حذف پلان ۲بعدی" : "Remove 2D Plan"}
+                    onClick={() => {
+                      rendererRef.current?.removeTexture(importedPlan2d.textureKey);
+                      setImportedPlan2d(null);
+                    }}
+                  >
+                    ✕
+                  </button>
+                </>
+              )}
             </div>
           )}
 
@@ -823,53 +1163,51 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
 
           {tab3d === "primitives" && (
             <div className="drafting-group">
-              <button
-                className="btn"
-                onClick={() => void addPrimitive("Box", { shape: "box", width: 1.6, height: 1.6, depth: 1.6 }, 0.8, 5)}
-              >
+              <button className={`btn ${builderType === "box" ? "active" : ""}`} onClick={() => openBuilder("box")}>
                 🧊 {isFa ? "مکعب" : "Box"}
               </button>
-              <button
-                className="btn"
-                onClick={() => void addPrimitive("Cylinder", { shape: "cylinder", radius: 0.6, height: 2.0, segments: 24 }, 1.0, 3)}
-              >
+              <button className={`btn ${builderType === "cylinder" ? "active" : ""}`} onClick={() => openBuilder("cylinder")}>
                 🛢 {isFa ? "استوانه" : "Cylinder"}
               </button>
-              <button
-                className="btn"
-                onClick={() => void addPrimitive("Sphere", { shape: "sphere", radius: 0.85, rings: 16, segments: 24 }, 0.85, 2)}
-              >
+              <button className={`btn ${builderType === "sphere" ? "active" : ""}`} onClick={() => openBuilder("sphere")}>
                 ⚪ {isFa ? "کره" : "Sphere"}
               </button>
-              <button
-                className="btn"
-                onClick={() => void addPrimitive("Cone", { shape: "cone", radius: 0.8, height: 1.8, segments: 24 }, 0.9, 1)}
-              >
+              <button className={`btn ${builderType === "cone" ? "active" : ""}`} onClick={() => openBuilder("cone")}>
                 ▲ {isFa ? "مخروط" : "Cone"}
               </button>
-              <button
-                className="btn"
-                onClick={() => void addPrimitive("Plane", { shape: "plane", width: 4.0, depth: 4.0 }, 0.02, 0)}
-              >
+              <button className={`btn ${builderType === "plane" ? "active" : ""}`} onClick={() => openBuilder("plane")}>
                 ▱ {isFa ? "صفحه" : "Plane"}
               </button>
-              <button
-                className="btn"
-                onClick={() => void addPrimitive("Pyramid", { shape: "pyramid", width: 1.6, height: 1.8, depth: 1.6 }, 0.9, 4)}
-              >
+              <button className={`btn ${builderType === "pyramid" ? "active" : ""}`} onClick={() => openBuilder("pyramid")}>
                 △ {isFa ? "هرم" : "Pyramid"}
               </button>
             </div>
           )}
 
           <div className="drafting-group">
-            <button className={`btn ${gizmoMode === "move" ? "active" : ""}`} onClick={() => setGizmoMode("move")}>
+            <button
+              className={`btn ${panToolActive ? "active" : ""}`}
+              title={isFa ? "جابجایی دوربین (Pan — کلید H یا Shift+چپ یا وسط موس)" : "Pan Camera (H / Shift+LMB / MMB)"}
+              onClick={() => setPanToolActive((v) => !v)}
+            >
+              ✋ {isFa ? "جابجایی (Pan)" : "Pan (H)"}
+            </button>
+            <button
+              className={`btn ${!panToolActive && gizmoMode === "move" ? "active" : ""}`}
+              onClick={() => { setPanToolActive(false); setGizmoMode("move"); }}
+            >
               ✥ {isFa ? "انتقال (W)" : "Move (W)"}
             </button>
-            <button className={`btn ${gizmoMode === "rotate" ? "active" : ""}`} onClick={() => setGizmoMode("rotate")}>
+            <button
+              className={`btn ${!panToolActive && gizmoMode === "rotate" ? "active" : ""}`}
+              onClick={() => { setPanToolActive(false); setGizmoMode("rotate"); }}
+            >
               ↻ {isFa ? "چرخش (E)" : "Rotate (E)"}
             </button>
-            <button className={`btn ${gizmoMode === "scale" ? "active" : ""}`} onClick={() => setGizmoMode("scale")}>
+            <button
+              className={`btn ${!panToolActive && gizmoMode === "scale" ? "active" : ""}`}
+              onClick={() => { setPanToolActive(false); setGizmoMode("scale"); }}
+            >
               ⤢ {isFa ? "مقیاس (R)" : "Scale (R)"}
             </button>
           </div>
@@ -886,6 +1224,33 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
               <option value="wireframe">{isFa ? "سیمی (Wireframe)" : "Wireframe"}</option>
               <option value="xray">{isFa ? "شفاف (X-Ray)" : "X-Ray"}</option>
             </select>
+
+            <label className="drafting-inline-field">
+              <span>{isFa ? "مقیاس:" : "Scale:"}</span>
+              <select
+                className="select"
+                value={scaleLabel}
+                onChange={(e) => setScaleLabel(e.target.value)}
+                style={{ background: "var(--panel-alt)", color: "var(--text)", border: "1px solid var(--border)", borderRadius: 7, padding: "3px 6px", fontSize: 12 }}
+              >
+                {SCALE_OPTIONS.map((sc) => (
+                  <option key={sc} value={sc}>{sc}</option>
+                ))}
+              </select>
+            </label>
+
+            <select
+              className="select"
+              value={unit3d}
+              onChange={(e) => setUnit3d(e.target.value as Unit3D)}
+              title={isFa ? "واحد اندازه‌گیری سه‌بعدی" : "3D Display Units"}
+              style={{ background: "var(--panel-alt)", color: "var(--text)", border: "1px solid var(--border)", borderRadius: 7, padding: "3px 6px", fontSize: 12 }}
+            >
+              <option value="m">m</option>
+              <option value="cm">cm</option>
+              <option value="mm">mm</option>
+            </select>
+
             <button className={`btn ${camera.ortho ? "active" : ""}`} onClick={() => setCamera((c) => ({ ...c, ortho: !c.ortho }))}>
               {camera.ortho ? "Ortho" : "Persp"}
             </button>
@@ -957,6 +1322,155 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
             </button>
           </div>
         </div>
+
+        {/* Parametric Dimensions Bar before placing Wall / Stairs / Column / Floor / Primitives */}
+        {builderType && (
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              gap: 10,
+              padding: "7px 14px",
+              background: isDark ? "rgba(22, 139, 255, 0.14)" : "rgba(22, 139, 255, 0.08)",
+              borderTop: "1px solid var(--border)",
+              fontSize: 12,
+            }}
+          >
+            <strong style={{ color: "var(--accent)" }}>
+              {isFa ? "تنظیم ابعاد" : "Configure Dimensions"} ({unit3d}):
+            </strong>
+
+            {builderType === "wall" && (
+              <>
+                <label className="drafting-inline-field">
+                  <span>{isFa ? "طول:" : "Length:"}</span>
+                  <input type="number" step="0.1" className="select" style={{ width: 70 }} value={toDisplayUnit(builderParams.length)} onChange={(e) => setBuilderParams((p) => ({ ...p, length: Math.max(0.1, fromDisplayUnit(Number(e.target.value) || 0)) }))} />
+                </label>
+                <label className="drafting-inline-field">
+                  <span>{isFa ? "ارتفاع:" : "Height:"}</span>
+                  <input type="number" step="0.1" className="select" style={{ width: 70 }} value={toDisplayUnit(builderParams.height)} onChange={(e) => setBuilderParams((p) => ({ ...p, height: Math.max(0.1, fromDisplayUnit(Number(e.target.value) || 0)) }))} />
+                </label>
+                <label className="drafting-inline-field">
+                  <span>{isFa ? "ضخامت:" : "Thickness:"}</span>
+                  <input type="number" step="0.05" className="select" style={{ width: 70 }} value={toDisplayUnit(builderParams.thickness)} onChange={(e) => setBuilderParams((p) => ({ ...p, thickness: Math.max(0.05, fromDisplayUnit(Number(e.target.value) || 0)) }))} />
+                </label>
+              </>
+            )}
+
+            {builderType === "floor_slab" && (
+              <>
+                <label className="drafting-inline-field">
+                  <span>{isFa ? "طول (X):" : "Width:"}</span>
+                  <input type="number" step="0.2" className="select" style={{ width: 70 }} value={toDisplayUnit(builderParams.width)} onChange={(e) => setBuilderParams((p) => ({ ...p, width: Math.max(0.2, fromDisplayUnit(Number(e.target.value) || 0)) }))} />
+                </label>
+                <label className="drafting-inline-field">
+                  <span>{isFa ? "عرض (Z):" : "Depth:"}</span>
+                  <input type="number" step="0.2" className="select" style={{ width: 70 }} value={toDisplayUnit(builderParams.depth)} onChange={(e) => setBuilderParams((p) => ({ ...p, depth: Math.max(0.2, fromDisplayUnit(Number(e.target.value) || 0)) }))} />
+                </label>
+                <label className="drafting-inline-field">
+                  <span>{isFa ? "ضخامت:" : "Thickness:"}</span>
+                  <input type="number" step="0.04" className="select" style={{ width: 70 }} value={toDisplayUnit(builderParams.thickness)} onChange={(e) => setBuilderParams((p) => ({ ...p, thickness: Math.max(0.04, fromDisplayUnit(Number(e.target.value) || 0)) }))} />
+                </label>
+              </>
+            )}
+
+            {builderType === "column" && (
+              <>
+                <label className="drafting-inline-field">
+                  <span>{isFa ? "عرض (X):" : "Width:"}</span>
+                  <input type="number" step="0.05" className="select" style={{ width: 70 }} value={toDisplayUnit(builderParams.width)} onChange={(e) => setBuilderParams((p) => ({ ...p, width: Math.max(0.1, fromDisplayUnit(Number(e.target.value) || 0)) }))} />
+                </label>
+                <label className="drafting-inline-field">
+                  <span>{isFa ? "عمق (Z):" : "Depth:"}</span>
+                  <input type="number" step="0.05" className="select" style={{ width: 70 }} value={toDisplayUnit(builderParams.depth)} onChange={(e) => setBuilderParams((p) => ({ ...p, depth: Math.max(0.1, fromDisplayUnit(Number(e.target.value) || 0)) }))} />
+                </label>
+                <label className="drafting-inline-field">
+                  <span>{isFa ? "ارتفاع (Y):" : "Height:"}</span>
+                  <input type="number" step="0.1" className="select" style={{ width: 70 }} value={toDisplayUnit(builderParams.height)} onChange={(e) => setBuilderParams((p) => ({ ...p, height: Math.max(0.2, fromDisplayUnit(Number(e.target.value) || 0)) }))} />
+                </label>
+              </>
+            )}
+
+            {builderType === "stairs" && (
+              <>
+                <label className="drafting-inline-field">
+                  <span>{isFa ? "عرض:" : "Width:"}</span>
+                  <input type="number" step="0.1" className="select" style={{ width: 66 }} value={toDisplayUnit(builderParams.width)} onChange={(e) => setBuilderParams((p) => ({ ...p, width: Math.max(0.4, fromDisplayUnit(Number(e.target.value) || 0)) }))} />
+                </label>
+                <label className="drafting-inline-field">
+                  <span>{isFa ? "طول مسیر:" : "Run:"}</span>
+                  <input type="number" step="0.1" className="select" style={{ width: 66 }} value={toDisplayUnit(builderParams.totalRun)} onChange={(e) => setBuilderParams((p) => ({ ...p, totalRun: Math.max(0.5, fromDisplayUnit(Number(e.target.value) || 0)) }))} />
+                </label>
+                <label className="drafting-inline-field">
+                  <span>{isFa ? "ارتفاع کل:" : "Height:"}</span>
+                  <input type="number" step="0.1" className="select" style={{ width: 66 }} value={toDisplayUnit(builderParams.height)} onChange={(e) => setBuilderParams((p) => ({ ...p, height: Math.max(0.4, fromDisplayUnit(Number(e.target.value) || 0)) }))} />
+                </label>
+                <label className="drafting-inline-field">
+                  <span>{isFa ? "تعداد پله:" : "Steps:"}</span>
+                  <input type="number" step="1" min="2" max="40" className="select" style={{ width: 58 }} value={builderParams.steps} onChange={(e) => setBuilderParams((p) => ({ ...p, steps: Math.max(2, Math.min(40, Math.round(Number(e.target.value) || 2))) }))} />
+                </label>
+              </>
+            )}
+
+            {(builderType === "box" || builderType === "pyramid") && (
+              <>
+                <label className="drafting-inline-field">
+                  <span>{isFa ? "طول:" : "W:"}</span>
+                  <input type="number" step="0.1" className="select" style={{ width: 68 }} value={toDisplayUnit(builderParams.width)} onChange={(e) => setBuilderParams((p) => ({ ...p, width: Math.max(0.1, fromDisplayUnit(Number(e.target.value) || 0)) }))} />
+                </label>
+                <label className="drafting-inline-field">
+                  <span>{isFa ? "عرض:" : "D:"}</span>
+                  <input type="number" step="0.1" className="select" style={{ width: 68 }} value={toDisplayUnit(builderParams.depth)} onChange={(e) => setBuilderParams((p) => ({ ...p, depth: Math.max(0.1, fromDisplayUnit(Number(e.target.value) || 0)) }))} />
+                </label>
+                <label className="drafting-inline-field">
+                  <span>{isFa ? "ارتفاع:" : "H:"}</span>
+                  <input type="number" step="0.1" className="select" style={{ width: 68 }} value={toDisplayUnit(builderParams.height)} onChange={(e) => setBuilderParams((p) => ({ ...p, height: Math.max(0.1, fromDisplayUnit(Number(e.target.value) || 0)) }))} />
+                </label>
+              </>
+            )}
+
+            {(builderType === "cylinder" || builderType === "cone") && (
+              <>
+                <label className="drafting-inline-field">
+                  <span>{isFa ? "شعاع:" : "Radius:"}</span>
+                  <input type="number" step="0.1" className="select" style={{ width: 68 }} value={toDisplayUnit(builderParams.radius)} onChange={(e) => setBuilderParams((p) => ({ ...p, radius: Math.max(0.05, fromDisplayUnit(Number(e.target.value) || 0)) }))} />
+                </label>
+                <label className="drafting-inline-field">
+                  <span>{isFa ? "ارتفاع:" : "Height:"}</span>
+                  <input type="number" step="0.1" className="select" style={{ width: 68 }} value={toDisplayUnit(builderParams.height)} onChange={(e) => setBuilderParams((p) => ({ ...p, height: Math.max(0.1, fromDisplayUnit(Number(e.target.value) || 0)) }))} />
+                </label>
+              </>
+            )}
+
+            {builderType === "sphere" && (
+              <label className="drafting-inline-field">
+                <span>{isFa ? "شعاع:" : "Radius:"}</span>
+                <input type="number" step="0.1" className="select" style={{ width: 72 }} value={toDisplayUnit(builderParams.radius)} onChange={(e) => setBuilderParams((p) => ({ ...p, radius: Math.max(0.05, fromDisplayUnit(Number(e.target.value) || 0)) }))} />
+              </label>
+            )}
+
+            {builderType === "plane" && (
+              <>
+                <label className="drafting-inline-field">
+                  <span>{isFa ? "طول:" : "Width:"}</span>
+                  <input type="number" step="0.2" className="select" style={{ width: 70 }} value={toDisplayUnit(builderParams.width)} onChange={(e) => setBuilderParams((p) => ({ ...p, width: Math.max(0.2, fromDisplayUnit(Number(e.target.value) || 0)) }))} />
+                </label>
+                <label className="drafting-inline-field">
+                  <span>{isFa ? "عرض:" : "Depth:"}</span>
+                  <input type="number" step="0.2" className="select" style={{ width: 70 }} value={toDisplayUnit(builderParams.depth)} onChange={(e) => setBuilderParams((p) => ({ ...p, depth: Math.max(0.2, fromDisplayUnit(Number(e.target.value) || 0)) }))} />
+                </label>
+              </>
+            )}
+
+            <button className="btn net-bridge" onClick={() => void confirmBuilderAdd()}>
+              ✓ {isFa ? "افزودن به صحنه" : "Add to Scene"}
+            </button>
+            <button className="btn" onClick={() => setBuilderType(null)}>
+              {isFa ? "انصراف" : "Cancel"}
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Body: Left Scene Explorer | Center WebGL2 Viewport | Right Properties & Material Editor */}
@@ -1025,13 +1539,13 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
           )}
           <canvas
             ref={canvasRef}
-            style={{ display: "block", width: "100%", height: "100%", cursor: "grab" }}
+            style={{ display: "block", width: "100%", height: "100%", cursor: panToolActive ? "grab" : "default" }}
             onPointerDown={onCanvasPointerDown}
             onWheel={onWheel}
             onContextMenu={(e) => e.preventDefault()}
           />
 
-          {/* Milestone 3 SVG Projection Overlay: Coverage Heatmap, 3D Volumetric FOV Cones, 3D Cables & Persian/RTL Billboards */}
+          {/* Milestone 3 SVG Projection Overlay */}
           {scene && (
             <svg
               width={canvasSize.w}
@@ -1271,23 +1785,9 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
                     };
                   }}
                 >
-                  <line
-                    x1={gizmoOverlay.o.x}
-                    y1={gizmoOverlay.o.y}
-                    x2={tip.x}
-                    y2={tip.y}
-                    stroke={col}
-                    strokeWidth={3}
-                  />
+                  <line x1={gizmoOverlay.o.x} y1={gizmoOverlay.o.y} x2={tip.x} y2={tip.y} stroke={col} strokeWidth={3} />
                   <circle cx={tip.x} cy={tip.y} r={7} fill={col} stroke="#ffffff" strokeWidth={1.5} />
-                  <text
-                    x={tip.x}
-                    y={tip.y + 3.5}
-                    textAnchor="middle"
-                    fontSize={9}
-                    fontWeight={700}
-                    fill="#ffffff"
-                  >
+                  <text x={tip.x} y={tip.y + 3.5} textAnchor="middle" fontSize={9} fontWeight={700} fill="#ffffff">
                     {lbl}
                   </text>
                 </g>
@@ -1295,43 +1795,270 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
             </svg>
           )}
 
-          {/* Quick ViewCube & Preset Views */}
-          <div style={{ position: "absolute", top: 12, right: 14, display: "flex", flexDirection: "column", gap: 4 }}>
-            <button
-              className="st-toggle"
-              onClick={() => setCamera((c) => ({ ...c, yaw: 0.72, pitch: 0.48, ortho: false }))}
-            >
-              ISO
-            </button>
-            <button
-              className="st-toggle"
-              onClick={() => setCamera((c) => ({ ...c, yaw: 0, pitch: 1.46, ortho: true }))}
-            >
-              TOP
-            </button>
-            <button
-              className="st-toggle"
-              onClick={() => setCamera((c) => ({ ...c, yaw: 0, pitch: 0.02, ortho: true }))}
-            >
-              FRONT
-            </button>
-            <button
-              className="st-toggle"
-              onClick={() => setCamera((c) => ({ ...c, yaw: -Math.PI * 0.5, pitch: 0.02, ortho: true }))}
-            >
-              LEFT
-            </button>
+          {/* AutoCAD-Style Standard Views & ViewCube Panel */}
+          <div
+            style={{
+              position: "absolute",
+              top: 12,
+              right: 14,
+              display: "flex",
+              flexDirection: "column",
+              gap: 4,
+              background: isDark ? "rgba(15, 23, 42, 0.82)" : "rgba(255, 255, 255, 0.9)",
+              border: "1px solid var(--border)",
+              borderRadius: 10,
+              padding: 6,
+              backdropFilter: "blur(6px)",
+              zIndex: 8,
+            }}
+          >
+            <div style={{ fontSize: 10, fontWeight: 700, color: "var(--muted)", textAlign: "center", marginBottom: 2 }}>
+              {isFa ? "نماهای استاندارد (AutoCAD)" : "Standard Views"}
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 3 }}>
+              {(
+                [
+                  ["top", isFa ? "بالا (Top)" : "TOP"],
+                  ["bottom", isFa ? "پایین (Bot)" : "BOTTOM"],
+                  ["front", isFa ? "روبه‌رو" : "FRONT"],
+                  ["back", isFa ? "پشت" : "BACK"],
+                  ["left", isFa ? "چپ" : "LEFT"],
+                  ["right", isFa ? "راست" : "RIGHT"],
+                  ["sw_iso", "SW ISO"],
+                  ["se_iso", "SE ISO"],
+                  ["ne_iso", "NE ISO"],
+                  ["nw_iso", "NW ISO"],
+                ] as const
+              ).map(([viewKey, label]) => (
+                <button
+                  key={viewKey}
+                  className={`st-toggle ${activeView === viewKey ? "on" : ""}`}
+                  style={{ fontSize: 10, padding: "3px 6px" }}
+                  onClick={() => applyStandardView(viewKey)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
-        {/* Right Panel: Properties & PBR Material Editor */}
+        {/* Right Panel: Properties, Parametric Dimensions & PBR Material + Texture Editor */}
         <aside className="drafting-panel">
           <div className="drafting-panel-header">
-            <span>{isFa ? "ویژگی‌ها و متریال PBR" : "Properties & PBR Material"}</span>
+            <span>{isFa ? "ویژگی‌ها، ابعاد و متریال" : "Properties, Dimensions & PBR"}</span>
           </div>
           {selectedNode ? (
             <div style={{ padding: 12, display: "flex", flexDirection: "column", gap: 10, overflowY: "auto" }}>
               <div style={{ fontWeight: 700, color: "var(--accent)" }}>{selectedNode.name}</div>
+
+              {/* Live Parametric Dimensions for Building & Primitive Nodes */}
+              {selectedNode.kind.kind === "building" && (
+                <div style={{ borderBottom: "1px solid var(--border)", paddingBottom: 10, display: "flex", flexDirection: "column", gap: 6 }}>
+                  <div style={{ fontWeight: 700, fontSize: 12 }}>
+                    📐 {isFa ? `ابعاد هندسی (${unit3d})` : `Parametric Dimensions (${unit3d})`}
+                  </div>
+                  {selectedNode.kind.spec.building === "wall" && (() => {
+                    const spec = selectedNode.kind.spec;
+                    return (
+                      <>
+                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 4 }}>
+                          <label style={{ fontSize: 10, color: "var(--muted)" }}>
+                            {isFa ? "طول" : "Length"}
+                            <input
+                              type="number"
+                              step="0.1"
+                              className="select"
+                              style={{ width: "100%", textAlign: "center" }}
+                              value={toDisplayUnit(spec.length)}
+                              onChange={(e) => {
+                                const v = fromDisplayUnit(Number(e.target.value));
+                                if (v > 0.1) void updateSelectedKind({ kind: "building", spec: { ...spec, length: v } });
+                              }}
+                            />
+                          </label>
+                          <label style={{ fontSize: 10, color: "var(--muted)" }}>
+                            {isFa ? "ارتفاع" : "Height"}
+                            <input
+                              type="number"
+                              step="0.1"
+                              className="select"
+                              style={{ width: "100%", textAlign: "center" }}
+                              value={toDisplayUnit(spec.height)}
+                              onChange={(e) => {
+                                const v = fromDisplayUnit(Number(e.target.value));
+                                if (v > 0.1) void updateSelectedKind({ kind: "building", spec: { ...spec, height: v } });
+                              }}
+                            />
+                          </label>
+                          <label style={{ fontSize: 10, color: "var(--muted)" }}>
+                            {isFa ? "ضخامت" : "Thick"}
+                            <input
+                              type="number"
+                              step="0.05"
+                              className="select"
+                              style={{ width: "100%", textAlign: "center" }}
+                              value={toDisplayUnit(spec.thickness)}
+                              onChange={(e) => {
+                                const v = fromDisplayUnit(Number(e.target.value));
+                                if (v > 0.04) void updateSelectedKind({ kind: "building", spec: { ...spec, thickness: v } });
+                              }}
+                            />
+                          </label>
+                        </div>
+                        {spec.openings.length > 0 && (
+                          <div style={{ display: "flex", flexDirection: "column", gap: 3, marginTop: 4 }}>
+                            <span style={{ fontSize: 10, color: "var(--muted)" }}>{isFa ? "بازشوها:" : "Openings:"}</span>
+                            {spec.openings.map((op, idx) => (
+                              <div key={idx} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11 }}>
+                                <span>{op.kind === "door" ? (isFa ? "🚪 درب" : "🚪 Door") : (isFa ? "🪟 پنجره" : "🪟 Window")} ({op.width_m.toFixed(1)}×{op.height_m.toFixed(1)}m)</span>
+                                <button
+                                  className="mini-flag warn"
+                                  onClick={() =>
+                                    void invoke("n3d_remove_wall_opening", { wallId: selectedNode.id, openingIdx: idx }).then(() => refreshScene())
+                                  }
+                                >
+                                  ✕
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
+
+                  {selectedNode.kind.spec.building === "floor_slab" && (() => {
+                    const spec = selectedNode.kind.spec;
+                    return (
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 4 }}>
+                        <label style={{ fontSize: 10, color: "var(--muted)" }}>
+                          {isFa ? "طول" : "Width"}
+                          <input type="number" step="0.2" className="select" style={{ width: "100%", textAlign: "center" }} value={toDisplayUnit(spec.width)} onChange={(e) => { const v = fromDisplayUnit(Number(e.target.value)); if (v > 0.1) void updateSelectedKind({ kind: "building", spec: { ...spec, width: v } }); }} />
+                        </label>
+                        <label style={{ fontSize: 10, color: "var(--muted)" }}>
+                          {isFa ? "عرض" : "Depth"}
+                          <input type="number" step="0.2" className="select" style={{ width: "100%", textAlign: "center" }} value={toDisplayUnit(spec.depth)} onChange={(e) => { const v = fromDisplayUnit(Number(e.target.value)); if (v > 0.1) void updateSelectedKind({ kind: "building", spec: { ...spec, depth: v } }); }} />
+                        </label>
+                        <label style={{ fontSize: 10, color: "var(--muted)" }}>
+                          {isFa ? "ضخامت" : "Thick"}
+                          <input type="number" step="0.04" className="select" style={{ width: "100%", textAlign: "center" }} value={toDisplayUnit(spec.thickness)} onChange={(e) => { const v = fromDisplayUnit(Number(e.target.value)); if (v > 0.02) void updateSelectedKind({ kind: "building", spec: { ...spec, thickness: v } }); }} />
+                        </label>
+                      </div>
+                    );
+                  })()}
+
+                  {selectedNode.kind.spec.building === "column" && (() => {
+                    const spec = selectedNode.kind.spec;
+                    return (
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 4 }}>
+                        <label style={{ fontSize: 10, color: "var(--muted)" }}>
+                          {isFa ? "عرض" : "Width"}
+                          <input type="number" step="0.05" className="select" style={{ width: "100%", textAlign: "center" }} value={toDisplayUnit(spec.width)} onChange={(e) => { const v = fromDisplayUnit(Number(e.target.value)); if (v > 0.05) void updateSelectedKind({ kind: "building", spec: { ...spec, width: v } }); }} />
+                        </label>
+                        <label style={{ fontSize: 10, color: "var(--muted)" }}>
+                          {isFa ? "عمق" : "Depth"}
+                          <input type="number" step="0.05" className="select" style={{ width: "100%", textAlign: "center" }} value={toDisplayUnit(spec.depth)} onChange={(e) => { const v = fromDisplayUnit(Number(e.target.value)); if (v > 0.05) void updateSelectedKind({ kind: "building", spec: { ...spec, depth: v } }); }} />
+                        </label>
+                        <label style={{ fontSize: 10, color: "var(--muted)" }}>
+                          {isFa ? "ارتفاع" : "Height"}
+                          <input type="number" step="0.1" className="select" style={{ width: "100%", textAlign: "center" }} value={toDisplayUnit(spec.height)} onChange={(e) => { const v = fromDisplayUnit(Number(e.target.value)); if (v > 0.1) void updateSelectedKind({ kind: "building", spec: { ...spec, height: v } }); }} />
+                        </label>
+                      </div>
+                    );
+                  })()}
+
+                  {selectedNode.kind.spec.building === "stairs" && (() => {
+                    const spec = selectedNode.kind.spec;
+                    return (
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4 }}>
+                        <label style={{ fontSize: 10, color: "var(--muted)" }}>
+                          {isFa ? "عرض" : "Width"}
+                          <input type="number" step="0.1" className="select" style={{ width: "100%", textAlign: "center" }} value={toDisplayUnit(spec.width)} onChange={(e) => { const v = fromDisplayUnit(Number(e.target.value)); if (v > 0.3) void updateSelectedKind({ kind: "building", spec: { ...spec, width: v } }); }} />
+                        </label>
+                        <label style={{ fontSize: 10, color: "var(--muted)" }}>
+                          {isFa ? "طول مسیر" : "Run"}
+                          <input type="number" step="0.1" className="select" style={{ width: "100%", textAlign: "center" }} value={toDisplayUnit(spec.total_run)} onChange={(e) => { const v = fromDisplayUnit(Number(e.target.value)); if (v > 0.4) void updateSelectedKind({ kind: "building", spec: { ...spec, total_run: v } }); }} />
+                        </label>
+                        <label style={{ fontSize: 10, color: "var(--muted)" }}>
+                          {isFa ? "ارتفاع کل" : "Height"}
+                          <input type="number" step="0.1" className="select" style={{ width: "100%", textAlign: "center" }} value={toDisplayUnit(spec.total_height)} onChange={(e) => { const v = fromDisplayUnit(Number(e.target.value)); if (v > 0.3) void updateSelectedKind({ kind: "building", spec: { ...spec, total_height: v } }); }} />
+                        </label>
+                        <label style={{ fontSize: 10, color: "var(--muted)" }}>
+                          {isFa ? "تعداد پله" : "Steps"}
+                          <input type="number" step="1" min="2" max="40" className="select" style={{ width: "100%", textAlign: "center" }} value={spec.steps} onChange={(e) => { const v = Math.max(2, Math.min(40, Math.round(Number(e.target.value) || 2))); void updateSelectedKind({ kind: "building", spec: { ...spec, steps: v } }); }} />
+                        </label>
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
+
+              {selectedNode.kind.kind === "primitive" && (
+                <div style={{ borderBottom: "1px solid var(--border)", paddingBottom: 10, display: "flex", flexDirection: "column", gap: 6 }}>
+                  <div style={{ fontWeight: 700, fontSize: 12 }}>
+                    📐 {isFa ? `ابعاد حجم (${unit3d})` : `Primitive Dimensions (${unit3d})`}
+                  </div>
+                  {(selectedNode.kind.spec.shape === "box" || selectedNode.kind.spec.shape === "pyramid") && (() => {
+                    const spec = selectedNode.kind.spec;
+                    return (
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 4 }}>
+                        <label style={{ fontSize: 10, color: "var(--muted)" }}>
+                          {isFa ? "طول" : "W"}
+                          <input type="number" step="0.1" className="select" style={{ width: "100%", textAlign: "center" }} value={toDisplayUnit(spec.width)} onChange={(e) => { const v = fromDisplayUnit(Number(e.target.value)); if (v > 0.05) void updateSelectedKind({ kind: "primitive", spec: { ...spec, width: v } }); }} />
+                        </label>
+                        <label style={{ fontSize: 10, color: "var(--muted)" }}>
+                          {isFa ? "ارتفاع" : "H"}
+                          <input type="number" step="0.1" className="select" style={{ width: "100%", textAlign: "center" }} value={toDisplayUnit(spec.height)} onChange={(e) => { const v = fromDisplayUnit(Number(e.target.value)); if (v > 0.05) void updateSelectedKind({ kind: "primitive", spec: { ...spec, height: v } }); }} />
+                        </label>
+                        <label style={{ fontSize: 10, color: "var(--muted)" }}>
+                          {isFa ? "عمق" : "D"}
+                          <input type="number" step="0.1" className="select" style={{ width: "100%", textAlign: "center" }} value={toDisplayUnit(spec.depth)} onChange={(e) => { const v = fromDisplayUnit(Number(e.target.value)); if (v > 0.05) void updateSelectedKind({ kind: "primitive", spec: { ...spec, depth: v } }); }} />
+                        </label>
+                      </div>
+                    );
+                  })()}
+                  {(selectedNode.kind.spec.shape === "cylinder" || selectedNode.kind.spec.shape === "cone") && (() => {
+                    const spec = selectedNode.kind.spec;
+                    return (
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4 }}>
+                        <label style={{ fontSize: 10, color: "var(--muted)" }}>
+                          {isFa ? "شعاع" : "Radius"}
+                          <input type="number" step="0.1" className="select" style={{ width: "100%", textAlign: "center" }} value={toDisplayUnit(spec.radius)} onChange={(e) => { const v = fromDisplayUnit(Number(e.target.value)); if (v > 0.05) void updateSelectedKind({ kind: "primitive", spec: { ...spec, radius: v } }); }} />
+                        </label>
+                        <label style={{ fontSize: 10, color: "var(--muted)" }}>
+                          {isFa ? "ارتفاع" : "Height"}
+                          <input type="number" step="0.1" className="select" style={{ width: "100%", textAlign: "center" }} value={toDisplayUnit(spec.height)} onChange={(e) => { const v = fromDisplayUnit(Number(e.target.value)); if (v > 0.05) void updateSelectedKind({ kind: "primitive", spec: { ...spec, height: v } }); }} />
+                        </label>
+                      </div>
+                    );
+                  })()}
+                  {selectedNode.kind.spec.shape === "sphere" && (() => {
+                    const spec = selectedNode.kind.spec;
+                    return (
+                      <label style={{ fontSize: 10, color: "var(--muted)" }}>
+                        {isFa ? "شعاع" : "Radius"}
+                        <input type="number" step="0.1" className="select" style={{ width: "100%", textAlign: "center" }} value={toDisplayUnit(spec.radius)} onChange={(e) => { const v = fromDisplayUnit(Number(e.target.value)); if (v > 0.05) void updateSelectedKind({ kind: "primitive", spec: { ...spec, radius: v } }); }} />
+                      </label>
+                    );
+                  })()}
+                  {selectedNode.kind.spec.shape === "plane" && (() => {
+                    const spec = selectedNode.kind.spec;
+                    return (
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4 }}>
+                        <label style={{ fontSize: 10, color: "var(--muted)" }}>
+                          {isFa ? "طول" : "Width"}
+                          <input type="number" step="0.2" className="select" style={{ width: "100%", textAlign: "center" }} value={toDisplayUnit(spec.width)} onChange={(e) => { const v = fromDisplayUnit(Number(e.target.value)); if (v > 0.1) void updateSelectedKind({ kind: "primitive", spec: { ...spec, width: v } }); }} />
+                        </label>
+                        <label style={{ fontSize: 10, color: "var(--muted)" }}>
+                          {isFa ? "عرض" : "Depth"}
+                          <input type="number" step="0.2" className="select" style={{ width: "100%", textAlign: "center" }} value={toDisplayUnit(spec.depth)} onChange={(e) => { const v = fromDisplayUnit(Number(e.target.value)); if (v > 0.1) void updateSelectedKind({ kind: "primitive", spec: { ...spec, depth: v } }); }} />
+                        </label>
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
 
               {(
                 [
@@ -1461,7 +2188,69 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
               </div>
 
               <div style={{ borderTop: "1px solid var(--border)", paddingTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
-                <div style={{ fontWeight: 700, fontSize: 12 }}>{isFa ? "متریال PBR" : "PBR Material"}</div>
+                <div style={{ fontWeight: 700, fontSize: 12 }}>{isFa ? "متریال PBR و بافت (Texture)" : "PBR Material & Texture"}</div>
+
+                {/* Custom Texture Import Controls */}
+                <div style={{ display: "flex", flexDirection: "column", gap: 6, padding: 8, borderRadius: 8, background: "var(--panel-alt)", border: "1px solid var(--border)" }}>
+                  <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                    <button
+                      className="btn"
+                      style={{ flex: 1, fontSize: 11 }}
+                      onClick={() => textureInputRef.current?.click()}
+                    >
+                      🖼 {isFa ? "بارگذاری بافت (Texture)" : "Import Texture"}
+                    </button>
+                    {selectedTex && (
+                      <button
+                        className="btn"
+                        title={isFa ? "حذف بافت" : "Remove Texture"}
+                        onClick={() => {
+                          rendererRef.current?.removeTexture(selectedTex.key);
+                          setNodeTextures((prev) => {
+                            const copy = { ...prev };
+                            delete copy[selectedNode.id];
+                            return copy;
+                          });
+                        }}
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
+                  {selectedTex && (
+                    <>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        <img
+                          src={selectedTex.dataUrl}
+                          alt={selectedTex.name}
+                          style={{ width: 32, height: 32, objectFit: "cover", borderRadius: 4, border: "1px solid var(--border)" }}
+                        />
+                        <span style={{ fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {selectedTex.name}
+                        </span>
+                      </div>
+                      <label className="drafting-inline-field" style={{ justifyContent: "space-between", fontSize: 11 }}>
+                        <span>{isFa ? "تکرار بافت:" : "Tiling:"} ({selectedTex.scale.toFixed(1)}x)</span>
+                        <input
+                          type="range"
+                          min="0.2"
+                          max="5"
+                          step="0.1"
+                          value={selectedTex.scale}
+                          onChange={(e) => {
+                            const sc = Number(e.target.value);
+                            setNodeTextures((prev) => ({
+                              ...prev,
+                              [selectedNode.id]: { ...selectedTex, scale: sc },
+                            }));
+                          }}
+                          style={{ width: 88 }}
+                        />
+                      </label>
+                    </>
+                  )}
+                </div>
+
                 <label className="drafting-inline-field" style={{ justifyContent: "space-between" }}>
                   <span>{isFa ? "رنگ پایه:" : "Base Color:"}</span>
                   <input
@@ -1547,7 +2336,7 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
             </div>
           ) : (
             <div style={{ padding: 14, color: "var(--muted)" }}>
-              {isFa ? "یک جسم سه‌بعدی را در صحنه انتخاب کنید." : "Select a 3D object in the viewport or Scene Explorer."}
+              {isFa ? "روی هر بخش از یک جسم سه‌بعدی در صحنه کلیک کنید تا انتخاب شود." : "Click anywhere on a 3D object to select it."}
             </div>
           )}
         </aside>
@@ -1556,12 +2345,12 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
       {/* Status Bar */}
       <div className="drafting-statusbar">
         <span>
-          Nodera3D WebGL2 &nbsp;|&nbsp; {scene?.total_triangles ?? 0} {isFa ? "مثلث" : "tris"} &nbsp;|&nbsp; 🔌 {(scene?.total_cable_meters ?? 0).toFixed(1)}m{statusMsg ? `  •  ${statusMsg}` : ""}
+          Nodera3D WebGL2 &nbsp;|&nbsp; {isFa ? "مقیاس" : "Scale"}: {scaleLabel} ({unit3d}) &nbsp;|&nbsp; {scene?.total_triangles ?? 0} {isFa ? "مثلث" : "tris"} &nbsp;|&nbsp; 🔌 {(scene?.total_cable_meters ?? 0).toFixed(1)}m{statusMsg ? `  •  ${statusMsg}` : ""}
         </span>
         <span>
           {isFa
-            ? "W/E/R: گیزما • F: فوکوس • Alt+چپ / راست‌کلیک: چرخش دوربین • وسط موس: جابجایی"
-            : "W/E/R: Gizmo • F: Focus • Alt+LMB / RMB: Orbit • MMB: Pan • Wheel: Zoom"}
+            ? "کلیک چپ: انتخاب دقیق جسم • H / Shift+چپ / وسط موس: جابجایی (Pan) • راست‌کلیک: چرخش • اسکرول: زوم"
+            : "LMB: Pick Anywhere • H / Shift+LMB / MMB: Pan • RMB: Orbit • Wheel: Zoom"}
         </span>
       </div>
     </div>

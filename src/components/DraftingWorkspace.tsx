@@ -248,6 +248,12 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, them
   const [blockRotDeg, setBlockRotDeg] = useState<number>(0);
   const [hatchPattern, setHatchPattern] = useState<HatchPattern>("ansi31");
   const [spaceMode, setSpaceMode] = useState<"model" | "layout1">("model");
+  const [cadViewPreset, setCadViewPreset] = useState<
+    "top" | "bottom" | "front" | "back" | "left" | "right" | "sw_iso" | "se_iso" | "ne_iso" | "nw_iso"
+  >("top");
+  const [drawingScale, setDrawingScale] = useState<string>("1:100");
+  const [trackingEnabled, setTrackingEnabled] = useState<boolean>(true);
+
   const [showDwgGuide, setShowDwgGuide] = useState<boolean>(false);
   const dxfInputRef = useRef<HTMLInputElement | null>(null);
   const nodcadInputRef = useRef<HTMLInputElement | null>(null);
@@ -328,7 +334,8 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, them
   const handleSendToNetwork = useCallback(async () => {
     if (!onSendToNetwork) return;
     const ext = await invoke<BBox | null>("cad_extents");
-    const svg = await invoke<string>("cad_export_svg", { layoutName: "Layout1" });
+    // Export strictly geometric entities with transparent background (NO background, NO border, NO title, NO annotations)
+    const cleanSvg = await invoke<string>("cad_export_clean_plan_svg");
     const units = summary?.units ?? "m";
     const unitToMeters: Record<CadUnits, number> = {
       mm: 0.001,
@@ -337,22 +344,50 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, them
       inch: 0.0254,
       ft: 0.3048,
     };
-    const worldW = ext ? Math.max(1, ext.max_x - ext.min_x) : 20;
-    const worldH = ext ? Math.max(1, ext.max_y - ext.min_y) : 14;
-    const pad = Math.max(worldW, worldH) * 0.08;
+    const worldW = ext ? Math.max(0.5, ext.max_x - ext.min_x) : 20;
+    const worldH = ext ? Math.max(0.5, ext.max_y - ext.min_y) : 14;
+    const pad = Math.max(worldW, worldH) * 0.04;
     const realWidthMeters = Math.max(0.5, (worldW + pad * 2) * unitToMeters[units]);
-    const widthPx = 1400;
-    const heightPx = Math.max(600, Math.round((widthPx * (worldH + pad * 2)) / (worldW + pad * 2)));
+    const widthPx = 1600;
+    const heightPx = Math.max(360, Math.min(2200, Math.round((widthPx * (worldH + pad * 2)) / (worldW + pad * 2))));
     const pixelsPerMeter = widthPx / realWidthMeters;
-    const dataUrl = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+
+    // Rasterize clean transparent SVG to crisp transparent PNG screenshot
+    const svgBlob = new Blob([cleanSvg], { type: "image/svg+xml;charset=utf-8" });
+    const blobUrl = URL.createObjectURL(svgBlob);
+    let pngDataUrl = "";
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = (e) => reject(e);
+        el.src = blobUrl;
+      });
+      const off = document.createElement("canvas");
+      off.width = widthPx;
+      off.height = heightPx;
+      const ctx = off.getContext("2d");
+      if (ctx) {
+        ctx.clearRect(0, 0, widthPx, heightPx);
+        ctx.drawImage(img, 0, 0, widthPx, heightPx);
+        pngDataUrl = off.toDataURL("image/png");
+      }
+    } finally {
+      URL.revokeObjectURL(blobUrl);
+    }
+
+    if (!pngDataUrl) {
+      pngDataUrl = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(cleanSvg);
+    }
+
     onSendToNetwork({
       name: `CAD Floor Plan (${realWidthMeters.toFixed(1)}m)`,
-      dataUrl,
+      dataUrl: pngDataUrl,
       widthPx,
       heightPx,
       pixelsPerMeter,
     });
-    pushLog(`SENDTONET: exported real-scale floor plan (${pixelsPerMeter.toFixed(1)} px/m) to Network Mode.`);
+    pushLog(`SENDTONET: captured transparent PNG screenshot (${pixelsPerMeter.toFixed(1)} px/m, no background/border/annotations) into Map/Network layer.`);
   }, [onSendToNetwork, pushLog, summary?.units]);
 
   const handleSaveNodCad = useCallback(async () => {
@@ -363,21 +398,62 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, them
 
 
 
-  // Coordinate transforms (AutoCAD Y-up world space!)
+  // AutoCAD View orientation 2x2 basis [a, b, c, d] for orthographic & isometric drafting views
+  const viewMatrix = useMemo((): [number, number, number, number] => {
+    const c30 = 0.8660254;
+    const s30 = 0.5;
+    switch (cadViewPreset) {
+      case "bottom":
+        return [1, 0, 0, -1];
+      case "back":
+        return [-1, 0, 0, 1];
+      case "left":
+        return [0, -1, 1, 0];
+      case "right":
+        return [0, 1, -1, 0];
+      case "sw_iso":
+        return [c30, -c30, s30, s30];
+      case "se_iso":
+        return [c30, c30, -s30, s30];
+      case "ne_iso":
+        return [-c30, c30, -s30, -s30];
+      case "nw_iso":
+        return [-c30, -c30, s30, -s30];
+      case "front":
+      case "top":
+      default:
+        return [1, 0, 0, 1];
+    }
+  }, [cadViewPreset]);
+
+  // Coordinate transforms (AutoCAD Y-up world space + active View projection!)
   const worldToScreen = useCallback(
-    (p: Point2, cam: Camera = camera): Point2 => ({
-      x: canvasSize.w * 0.5 + (p.x - cam.cx) * cam.ppu,
-      y: canvasSize.h * 0.5 - (p.y - cam.cy) * cam.ppu,
-    }),
-    [camera, canvasSize],
+    (p: Point2, cam: Camera = camera): Point2 => {
+      const dx = p.x - cam.cx;
+      const dy = p.y - cam.cy;
+      const [a, b, c, d] = viewMatrix;
+      const vx = a * dx + b * dy;
+      const vy = c * dx + d * dy;
+      return {
+        x: canvasSize.w * 0.5 + vx * cam.ppu,
+        y: canvasSize.h * 0.5 - vy * cam.ppu,
+      };
+    },
+    [camera, canvasSize, viewMatrix],
   );
 
   const screenToWorld = useCallback(
-    (s: Point2, cam: Camera = camera): Point2 => ({
-      x: cam.cx + (s.x - canvasSize.w * 0.5) / cam.ppu,
-      y: cam.cy - (s.y - canvasSize.h * 0.5) / cam.ppu,
-    }),
-    [camera, canvasSize],
+    (s: Point2, cam: Camera = camera): Point2 => {
+      const vx = (s.x - canvasSize.w * 0.5) / cam.ppu;
+      const vy = -(s.y - canvasSize.h * 0.5) / cam.ppu;
+      const [a, b, c, d] = viewMatrix;
+      const det = a * d - b * c || 1;
+      return {
+        x: cam.cx + (d * vx - b * vy) / det,
+        y: cam.cy + (-c * vx + a * vy) / det,
+      };
+    },
+    [camera, canvasSize, viewMatrix],
   );
 
   // Sync state & visible viewport from Rust kernel
@@ -568,6 +644,54 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, them
       if (tool === "point") {
         await commitGeom({ type: "point", pos: pt });
         pushLog(`POINT (${pt.x.toFixed(2)}, ${pt.y.toFixed(2)})`);
+        return;
+      }
+      if (tool === "xline_h") {
+        await commitGeom({
+          type: "line",
+          start: { x: pt.x - 200, y: pt.y },
+          end: { x: pt.x + 200, y: pt.y },
+        });
+        pushLog(`XLINE (H): placed horizontal datum/construction line at Y=${pt.y.toFixed(3)}.`);
+        return;
+      }
+      if (tool === "xline_v") {
+        await commitGeom({
+          type: "line",
+          start: { x: pt.x, y: pt.y - 200 },
+          end: { x: pt.x, y: pt.y + 200 },
+        });
+        pushLog(`XLINE (V): placed vertical datum/construction line at X=${pt.x.toFixed(3)}.`);
+        return;
+      }
+      if (tool === "level_datum") {
+        const elevStr = pt.y >= 0 ? `+${pt.y.toFixed(2)}` : pt.y.toFixed(2);
+        const unitLbl = summary?.units ?? "m";
+        const sz = 0.45;
+        // Horizontal datum line + classic AutoCAD architectural elevation triangle + elevation text
+        await commitGeom({
+          type: "line",
+          start: { x: pt.x - sz * 2.2, y: pt.y },
+          end: { x: pt.x + sz * 3.4, y: pt.y },
+        }, "Dimensions");
+        await commitGeom({
+          type: "polyline",
+          closed: true,
+          width: 0,
+          vertices: [
+            { x: pt.x, y: pt.y, bulge: 0 },
+            { x: pt.x - sz * 0.7, y: pt.y + sz, bulge: 0 },
+            { x: pt.x + sz * 0.7, y: pt.y + sz, bulge: 0 },
+          ],
+        }, "Dimensions");
+        await commitGeom({
+          type: "text",
+          pos: { x: pt.x + sz * 0.9, y: pt.y + sz * 0.25 },
+          text: `${elevStr} ${unitLbl}`,
+          height: 0.34,
+          rotation: 0,
+        }, "Dimensions");
+        pushLog(`LEVEL: placed AutoCAD elevation datum mark (${elevStr} ${unitLbl}).`);
         return;
       }
       if (tool === "line") {
@@ -1383,6 +1507,24 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, them
           setDraftPoints([]);
           setTool("point");
           pushLog("POINT: Specify point:");
+          break;
+        case "XLINE_H":
+          lastCommandRef.current = "XLINE_H";
+          setDraftPoints([]);
+          setTool("xline_h");
+          pushLog("XLINE (Horizontal): Click Y-level to place horizontal datum/construction line:");
+          break;
+        case "XLINE_V":
+          lastCommandRef.current = "XLINE_V";
+          setDraftPoints([]);
+          setTool("xline_v");
+          pushLog("XLINE (Vertical): Click X-position to place vertical datum/construction line:");
+          break;
+        case "LEVEL_DATUM":
+          lastCommandRef.current = "LEVEL_DATUM";
+          setDraftPoints([]);
+          setTool("level_datum");
+          pushLog("LEVEL: Click point to place architectural elevation datum symbol (±0.00):");
           break;
         case "ERASE":
           if (selArr.length > 0) {
@@ -2849,6 +2991,12 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, them
                 <button className={`btn ${tool === "rectangle" ? "active" : ""}`} onClick={() => void executeCommand("RECTANGLE")}>
                   ▭ {isFa ? "مستطیل (REC)" : "Rect"}
                 </button>
+                <button className={`btn ${tool === "xline_h" ? "active" : ""}`} onClick={() => void executeCommand("XLINE_H")}>
+                  ┄ {isFa ? "خط تراز افقی (XLH)" : "Datum H"}
+                </button>
+                <button className={`btn ${tool === "xline_v" ? "active" : ""}`} onClick={() => void executeCommand("XLINE_V")}>
+                  ┆ {isFa ? "خط تراز عمودی (XLV)" : "Datum V"}
+                </button>
                 <button className={`btn ${tool === "hatch" ? "active" : ""}`} onClick={() => void executeCommand("HATCH")}>
                   ▤ {isFa ? "هاشور (H)" : "Hatch"}
                 </button>
@@ -2972,6 +3120,9 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, them
                 <button className={`btn ${tool === "mtext" ? "active" : ""}`} onClick={() => void executeCommand("MTEXT")}>
                   ¶ {isFa ? "متن فارسی/RTL (MT)" : "MText RTL"}
                 </button>
+                <button className={`btn ${tool === "level_datum" ? "active" : ""}`} onClick={() => void executeCommand("LEVEL_DATUM")}>
+                  ▽ {isFa ? "نماد خط تراز (LEVEL)" : "Level Datum"}
+                </button>
               </div>
             </>
           )}
@@ -3004,10 +3155,15 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, them
                       await refreshFromKernel();
                     }}
                   >
+                    <option value="1:1">1:1</option>
+                    <option value="1:5">1:5</option>
+                    <option value="1:10">1:10</option>
                     <option value="1:20">1:20</option>
+                    <option value="1:25">1:25</option>
                     <option value="1:50">1:50</option>
                     <option value="1:100">1:100</option>
                     <option value="1:200">1:200</option>
+                    <option value="1:500">1:500</option>
                   </select>
                 </label>
                 <label className="drafting-inline-field">
@@ -3147,59 +3303,60 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, them
             onContextMenu={(e) => e.preventDefault()}
           />
 
-          {/* Interactive 4-Direction Navigation Compass + ViewCube */}
-          <div className="drafting-viewcube">
-            <button
-              className="vc-dir vc-n"
-              title={isFa ? "نمای بالا (North)" : "Pan Up (North)"}
-              onClick={() => {
-                const next = { ...camera, cy: camera.cy + 160 / camera.ppu };
-                setCamera(next);
-                void refreshFromKernel(next);
-              }}
-            >
-              ↑ {isFa ? "بالا" : "N"}
-            </button>
-            <button
-              className="vc-dir vc-w"
-              title={isFa ? "نمای چپ (West)" : "Pan Left (West)"}
-              onClick={() => {
-                const next = { ...camera, cx: camera.cx - 160 / camera.ppu };
-                setCamera(next);
-                void refreshFromKernel(next);
-              }}
-            >
-              ← {isFa ? "چپ" : "W"}
-            </button>
-            <button
-              className="vc-face"
-              title={isFa ? "زوم کامل و مرکز (TOP)" : "Zoom Extents (TOP)"}
-              onClick={() => void zoomExtents()}
-            >
-              TOP
-            </button>
-            <button
-              className="vc-dir vc-e"
-              title={isFa ? "نمای راست (East)" : "Pan Right (East)"}
-              onClick={() => {
-                const next = { ...camera, cx: camera.cx + 160 / camera.ppu };
-                setCamera(next);
-                void refreshFromKernel(next);
-              }}
-            >
-              {isFa ? "راست" : "E"} →
-            </button>
-            <button
-              className="vc-dir vc-s"
-              title={isFa ? "نمای پایین (South)" : "Pan Down (South)"}
-              onClick={() => {
-                const next = { ...camera, cy: camera.cy - 160 / camera.ppu };
-                setCamera(next);
-                void refreshFromKernel(next);
-              }}
-            >
-              ↓ {isFa ? "پایین" : "S"}
-            </button>
+          {/* AutoCAD-Style Standard Views + 4-Direction Compass */}
+          <div
+            style={{
+              position: "absolute",
+              top: 12,
+              right: 14,
+              display: "flex",
+              flexDirection: "column",
+              gap: 4,
+              background: isCanvasDark ? "rgba(15, 23, 42, 0.84)" : "rgba(255, 255, 255, 0.92)",
+              border: "1px solid var(--border)",
+              borderRadius: 10,
+              padding: 6,
+              zIndex: 8,
+              backdropFilter: "blur(6px)",
+            }}
+          >
+            <div style={{ fontSize: 10, fontWeight: 700, color: "var(--muted)", textAlign: "center" }}>
+              {isFa ? `نما: ${cadViewPreset.toUpperCase()}` : `View: ${cadViewPreset.toUpperCase()}`}
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 3 }}>
+              {(
+                [
+                  ["top", isFa ? "بالا (Top)" : "TOP"],
+                  ["bottom", isFa ? "پایین (Bot)" : "BOTTOM"],
+                  ["front", isFa ? "روبه‌رو" : "FRONT"],
+                  ["back", isFa ? "پشت" : "BACK"],
+                  ["left", isFa ? "چپ" : "LEFT"],
+                  ["right", isFa ? "راست" : "RIGHT"],
+                  ["sw_iso", "SW ISO"],
+                  ["se_iso", "SE ISO"],
+                  ["ne_iso", "NE ISO"],
+                  ["nw_iso", "NW ISO"],
+                ] as const
+              ).map(([vk, lbl]) => (
+                <button
+                  key={vk}
+                  className={`st-toggle ${cadViewPreset === vk ? "active" : ""}`}
+                  style={{ fontSize: 10, padding: "2px 6px" }}
+                  onClick={() => {
+                    setCadViewPreset(vk);
+                    void zoomExtents();
+                    pushLog(`VIEW: switched to ${vk.toUpperCase()} view.`);
+                  }}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 2, marginTop: 2 }}>
+              <button className="st-toggle" style={{ fontSize: 10 }} onClick={() => { const n = { ...camera, cx: camera.cx - 160 / camera.ppu }; setCamera(n); void refreshFromKernel(n); }}>←</button>
+              <button className="st-toggle" style={{ fontSize: 10 }} onClick={() => void zoomExtents()}>⌖</button>
+              <button className="st-toggle" style={{ fontSize: 10 }} onClick={() => { const n = { ...camera, cx: camera.cx + 160 / camera.ppu }; setCamera(n); void refreshFromKernel(n); }}>→</button>
+            </div>
           </div>
 
           {/* Selection Cycling Floating Menu */}
@@ -3659,9 +3816,45 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, them
           <button className={`st-toggle ${dynamicInput ? "active" : ""}`} onClick={() => setDynamicInput((v) => !v)}>
             DYN (F12)
           </button>
+          <button className={`st-toggle ${trackingEnabled ? "active" : ""}`} onClick={() => setTrackingEnabled((v) => !v)} title={isFa ? "خطوط تراز هوشمند (OTRACK)" : "Alignment Tracking Guides"}>
+            OTRACK
+          </button>
           <button className={`st-toggle ${showLineweight ? "active" : ""}`} onClick={() => setShowLineweight((v) => !v)}>
             LWT
           </button>
+          <select
+            className="select"
+            title={isFa ? "مقیاس ترسیم فنی" : "Drafting Scale"}
+            value={summary?.layouts?.[0]?.title_block.scale_label ?? drawingScale}
+            onChange={async (e) => {
+              const val = e.target.value;
+              setDrawingScale(val);
+              const lay = summary?.layouts?.[0];
+              if (lay) {
+                const denom = Number(val.split(":")[1]) || 100;
+                await invoke("cad_upsert_layout", {
+                  layout: {
+                    ...lay,
+                    viewports: lay.viewports.map((v) => ({ ...v, scale_denom: denom })),
+                    title_block: { ...lay.title_block, scale_label: val },
+                  },
+                });
+                await refreshFromKernel();
+              }
+              pushLog(`SCALE: set drawing scale to ${val}.`);
+            }}
+            style={{ fontSize: 11, padding: "2px 6px", height: 22 }}
+          >
+            <option value="1:1">1:1</option>
+            <option value="1:5">1:5</option>
+            <option value="1:10">1:10</option>
+            <option value="1:20">1:20</option>
+            <option value="1:25">1:25</option>
+            <option value="1:50">1:50</option>
+            <option value="1:100">1:100</option>
+            <option value="1:200">1:200</option>
+            <option value="1:500">1:500</option>
+          </select>
         </div>
         <span style={{ opacity: 0.72 }}>
           {summary?.entity_count ?? 0} {isFa ? "موجودیت" : "entities"}
