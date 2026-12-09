@@ -526,7 +526,7 @@ pub fn export_clean_plan_svg(doc: &CadDocument) -> String {
         }
         let b = ent.geom.bbox();
         ext = Some(match ext {
-            Some(prev) => prev.union(b),
+            Some(prev) => prev.union(&b),
             None => b,
         });
         geom_ents.push(ent);
