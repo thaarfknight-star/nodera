@@ -2625,3 +2625,866 @@ body,
   border-color: var(--accent);
   color: var(--accent);
 }
+
+/* ============================================================================
+   Nodera Drafting Studio (v1.24.0 — Modern Docked CAD Workspace)
+   ============================================================================ */
+.cad-studio-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  overflow: hidden;
+  user-select: none;
+}
+
+.cad-studio-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 38px;
+  padding: 4px 10px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+
+.cad-top-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.cad-top-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--border);
+  margin: 0 3px;
+}
+
+.cad-icon-btn,
+.cad-top-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  font-family: "Exo 2", "Vazirmatn", sans-serif;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.cad-icon-btn {
+  width: 28px;
+  padding: 0;
+  font-size: 13px;
+}
+
+.cad-icon-btn:hover,
+.cad-top-btn:hover {
+  background: var(--panel-alt);
+  border-color: var(--border);
+}
+
+.cad-icon-btn.active,
+.cad-top-btn.active {
+  background: rgba(22, 139, 255, 0.16);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.cad-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.cad-top-select,
+.cad-status-select {
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--panel-alt);
+  color: var(--text);
+  font-family: "Exo 2", "Vazirmatn", sans-serif;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.cad-underlay-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px;
+  border-radius: 6px;
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+}
+
+.cad-bridge-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(0, 229, 229, 0.45);
+  background: linear-gradient(135deg, rgba(22, 139, 255, 0.2), rgba(0, 229, 229, 0.14));
+  color: var(--text);
+  font-family: "Exo 2", "Vazirmatn", sans-serif;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: filter 0.14s ease, border-color 0.14s ease;
+}
+
+.cad-bridge-btn:hover {
+  border-color: var(--cyan);
+  filter: brightness(1.1);
+}
+
+/* Studio Body */
+.cad-studio-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+}
+
+/* Left Collapsible Tool Sets Dock */
+.cad-toolsets-dock {
+  width: 196px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border-inline-end: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.cad-dock-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.cad-dock-badge {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 9.5px;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: rgba(22, 139, 255, 0.16);
+  color: var(--accent);
+  border: 1px solid rgba(22, 139, 255, 0.35);
+}
+
+.cad-toolsets-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cad-tool-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cad-section-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 4px 6px;
+  border: none;
+  border-radius: 5px;
+  background: var(--panel-alt);
+  color: var(--muted);
+  font-family: "Exo 2", "Vazirmatn", sans-serif;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+}
+
+.cad-section-toggle:hover {
+  color: var(--text);
+}
+
+.cad-tool-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.cad-tool-btn {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font-family: "Exo 2", "Vazirmatn", sans-serif;
+  font-size: 11px;
+  cursor: pointer;
+  text-align: start;
+  overflow: hidden;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.cad-tool-btn:hover {
+  background: var(--panel-alt);
+  border-color: rgba(22, 139, 255, 0.55);
+}
+
+.cad-tool-btn.active {
+  background: rgba(22, 139, 255, 0.18);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.cad-tool-ico {
+  font-size: 13px;
+  line-height: 1;
+  flex-shrink: 0;
+  width: 16px;
+  text-align: center;
+}
+
+.cad-tool-lbl {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Center Viewport Overlays */
+.cad-viewport-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.cad-viewport-hud {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  z-index: 8;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 99px;
+  background: rgba(11, 14, 22, 0.78);
+  border: 1px solid var(--border);
+  backdrop-filter: blur(8px);
+  font-size: 11px;
+  color: #e2e8f0;
+  pointer-events: auto;
+}
+
+.cad-studio-shell.canvas-light .cad-viewport-hud {
+  background: rgba(255, 255, 255, 0.88);
+  color: #0f172a;
+}
+
+.cad-hud-chip {
+  background: transparent;
+  border: none;
+  color: var(--accent);
+  font-weight: 700;
+  font-size: 11px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.cad-hud-sep {
+  width: 1px;
+  height: 11px;
+  background: var(--border);
+}
+
+.cad-hud-text {
+  opacity: 0.85;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.cad-hud-active-tool {
+  color: var(--cyan);
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+/* Circular Compass ViewCube */
+.cad-compass-wrap {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 9;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.cad-compass-ring {
+  position: relative;
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  background: rgba(11, 14, 22, 0.78);
+  border: 1px solid var(--border);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+}
+
+.cad-studio-shell.canvas-light .cad-compass-ring {
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.12);
+}
+
+.cad-cdir {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.cad-cdir:hover {
+  color: var(--accent);
+  background: rgba(22, 139, 255, 0.16);
+}
+
+.cdir-n { top: 2px; left: 50%; transform: translateX(-50%); color: #ef4444; }
+.cdir-s { bottom: 2px; left: 50%; transform: translateX(-50%); }
+.cdir-e { right: 2px; top: 50%; transform: translateY(-50%); }
+.cdir-w { left: 2px; top: 50%; transform: translateY(-50%); }
+
+.cad-compass-core {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid rgba(22, 139, 255, 0.5);
+  background: rgba(22, 139, 255, 0.15);
+  color: var(--text);
+  font-size: 9px;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.14s ease, background 0.14s ease;
+}
+
+.cad-compass-core:hover {
+  background: rgba(22, 139, 255, 0.28);
+  transform: translate(-50%, -50%) scale(1.06);
+}
+
+.cad-view-popover {
+  width: 176px;
+  padding: 8px;
+  border-radius: 10px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
+}
+
+.cad-view-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+
+.cad-view-popover-head button {
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.cad-view-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 4px;
+}
+
+.cad-view-btn {
+  padding: 4px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--panel-alt);
+  color: var(--text);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.cad-view-btn:hover,
+.cad-view-btn.active {
+  border-color: var(--accent);
+  background: rgba(22, 139, 255, 0.18);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* Bottom-Left UCS Triad */
+.cad-ucs-triad {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  z-index: 6;
+  pointer-events: none;
+  opacity: 0.85;
+  color: #cbd5e1;
+}
+
+.cad-studio-shell.canvas-light .cad-ucs-triad {
+  color: #475569;
+}
+
+/* Floating Translucent Command Bar */
+.cad-float-cli {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(640px, calc(100% - 120px));
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 10px;
+  border-radius: 12px;
+  background: rgba(11, 14, 22, 0.86);
+  border: 1px solid var(--border);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+}
+
+.cad-studio-shell.canvas-light .cad-float-cli {
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+}
+
+.cad-cli-autocomplete {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 4px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.36);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cad-ac-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 9px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.cad-ac-item:hover,
+.cad-ac-item.selected {
+  background: rgba(22, 139, 255, 0.18);
+  color: var(--accent);
+}
+
+.cad-ac-hint {
+  font-size: 10px;
+  opacity: 0.6;
+}
+
+.cad-float-log {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.cad-float-log-lines {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cad-float-log-line {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cad-log-toggle {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 11px;
+  padding: 0 4px;
+}
+
+.cad-log-toggle:hover {
+  color: var(--text);
+}
+
+.cad-cli-keywords {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.cad-kw-pill {
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--panel-alt);
+  color: var(--text);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cad-kw-pill:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.cad-kw-pill.accent {
+  border-color: rgba(34, 197, 94, 0.5);
+  color: var(--success);
+}
+
+.cad-kw-pill.danger {
+  border-color: rgba(239, 68, 68, 0.45);
+  color: var(--danger);
+}
+
+.cad-kw-info {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: var(--cyan);
+  padding: 0 4px;
+}
+
+.cad-float-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cad-float-prompt {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(22, 139, 255, 0.16);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.cad-float-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Vazirmatn", monospace;
+  font-size: 12px;
+}
+
+/* Right Collapsible Dual-Stack Inspector Dock */
+.cad-inspector-dock {
+  width: 264px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border-inline-start: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.cad-inspector-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 6px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel-alt);
+}
+
+.cad-insp-tab {
+  flex: 1;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-family: "Exo 2", "Vazirmatn", sans-serif;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.cad-insp-tab:hover {
+  color: var(--text);
+}
+
+.cad-insp-tab.active {
+  background: var(--panel);
+  border-color: var(--border);
+  color: var(--accent);
+}
+
+.cad-insp-close {
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.cad-insp-close:hover {
+  color: var(--text);
+  background: var(--panel);
+}
+
+.cad-dual-stack {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.cad-stack-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.cad-layers-pane {
+  flex: 1.15;
+  border-bottom: 1px solid var(--border);
+}
+
+.cad-props-pane {
+  flex: 0.85;
+}
+
+.cad-pane-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+  background: rgba(148, 163, 184, 0.04);
+}
+
+.cad-pane-action {
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--panel-alt);
+  color: var(--text);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.cad-pane-action:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.cad-sel-badge {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: rgba(22, 139, 255, 0.16);
+  color: var(--accent);
+}
+
+.cad-props-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 10px;
+}
+
+.cad-props-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.cad-prop-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: var(--panel-alt);
+  font-size: 11.5px;
+}
+
+.cad-prop-k {
+  color: var(--muted);
+}
+
+.cad-prop-v {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Vazirmatn", monospace;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.cad-dwg-banner {
+  background: var(--panel-alt);
+  border-top: 1px solid var(--accent);
+  color: var(--text);
+  padding: 7px 14px;
+  font-size: 11.5px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+/* Unified Bottom Status Bar */
+.cad-bottombar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 32px;
+  padding: 3px 10px;
+  background: var(--panel);
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  flex-shrink: 0;
+  overflow-x: auto;
+}
+
+.cad-space-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.cad-space-tab {
+  height: 23px;
+  padding: 0 9px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  font-family: "Exo 2", sans-serif;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cad-space-tab.active {
+  background: rgba(22, 139, 255, 0.16);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.cad-coords {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Vazirmatn", monospace;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.cad-coords-sep {
+  margin: 0 7px;
+  opacity: 0.45;
+}
+
+.cad-status-toggles {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 1080px) {
+  .cad-toolsets-dock {
+    width: 168px;
+  }
+  .cad-inspector-dock {
+    width: 228px;
+  }
+  .cad-float-cli {
+    width: min(520px, calc(100% - 88px));
+  }
+}
