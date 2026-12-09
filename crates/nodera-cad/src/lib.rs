@@ -11,7 +11,7 @@ pub mod snap;
 
 pub use blocks::{builtin_blocks, define_block, insert_block};
 pub use commands::parse_coordinate_input;
-pub use dxf_io::{export_dxf_2013, export_svg, import_dxf_2013};
+pub use dxf_io::{export_clean_plan_svg, export_dxf_2013, export_svg, import_dxf_2013};
 pub use geom::{arc_from_three_points, BBox, Point2};
 pub use model::{
     BlockDef, CadDocument, CadEntity, CadLayer, CadLayout, CadStateSummary, ColorRef, DimKind,

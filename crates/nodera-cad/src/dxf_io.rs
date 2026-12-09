@@ -508,6 +508,63 @@ pub fn export_svg(doc: &CadDocument, layout_name: Option<&str>) -> String {
     out
 }
 
+/// Export a clean transparent vector SVG of geometric drawing entities only:
+/// NO background fill, NO border frame, NO title block, and NO annotations (Dimensions/Text/MText).
+/// Used for transparent PNG screenshot export into Map/Network layers and 2D plan import into 3D.
+pub fn export_clean_plan_svg(doc: &CadDocument) -> String {
+    let mut ext: Option<crate::geom::BBox> = None;
+    let mut geom_ents = Vec::new();
+    for ent in doc.entities.values() {
+        if !doc.is_layer_visible(&ent.layer) {
+            continue;
+        }
+        if matches!(
+            ent.geom,
+            EntityGeom::Dimension { .. } | EntityGeom::Text { .. } | EntityGeom::MText { .. }
+        ) {
+            continue;
+        }
+        let b = ent.geom.bbox();
+        ext = Some(match ext {
+            Some(prev) => prev.union(b),
+            None => b,
+        });
+        geom_ents.push(ent);
+    }
+
+    let ext = ext.unwrap_or(crate::geom::BBox {
+        min_x: -10.0,
+        min_y: -10.0,
+        max_x: 10.0,
+        max_y: 10.0,
+    });
+    let pad = ((ext.max_x - ext.min_x).max(ext.max_y - ext.min_y) * 0.04).max(0.25);
+    let min_x = ext.min_x - pad;
+    let max_x = ext.max_x + pad;
+    let min_y = ext.min_y - pad;
+    let max_y = ext.max_y + pad;
+    let w = (max_x - min_x).max(0.5);
+    let h = (max_y - min_y).max(0.5);
+
+    let mut out = String::with_capacity(8192);
+    let _ = writeln!(
+        out,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{min_x:.4} {:.4} {w:.4} {h:.4}\" width=\"1600\" height=\"{:.0}\">",
+        -max_y,
+        (1600.0 * h / w).clamp(240.0, 2400.0)
+    );
+
+    let sw_base = (w * 0.0024).max(0.015);
+    for ent in geom_ents {
+        let stroke = "#111827";
+        let sw = sw_base * (ent.lineweight_mm.unwrap_or(0.25) / 0.25).clamp(0.6, 3.0);
+        render_svg_geom(&mut out, doc, &ent.geom, stroke, sw);
+    }
+
+    let _ = writeln!(out, "</svg>");
+    out
+}
+
 fn render_svg_geom(out: &mut String, doc: &CadDocument, geom: &EntityGeom, stroke: &str, sw: f64) {
     match geom {
         EntityGeom::Line { start, end } => {

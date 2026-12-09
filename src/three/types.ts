@@ -90,6 +90,22 @@ export interface CableRun3D {
   length_m: number;
 }
 
+export interface ImportedPlan2D {
+  textureKey: string;
+  name: string;
+  widthM: number;
+  depthM: number;
+  opacity: number;
+  visible: boolean;
+}
+
+export interface NodeTextureMeta {
+  key: string;
+  name: string;
+  dataUrl: string;
+  scale: number;
+}
+
 export function isCameraNode(n: SceneNode): boolean {
   return (
     n.kind.kind === "equipment" &&
@@ -152,6 +168,43 @@ export interface OrbitCamera {
   ortho: boolean;
 }
 
+export type StandardViewName =
+  | "top"
+  | "bottom"
+  | "front"
+  | "back"
+  | "left"
+  | "right"
+  | "sw_iso"
+  | "se_iso"
+  | "ne_iso"
+  | "nw_iso";
+
+export function presetOrbitForView(view: StandardViewName): { yaw: number; pitch: number; ortho: boolean } {
+  switch (view) {
+    case "top":
+      return { yaw: 0, pitch: 1.54, ortho: true };
+    case "bottom":
+      return { yaw: 0, pitch: -1.54, ortho: true };
+    case "front":
+      return { yaw: 0, pitch: 0.005, ortho: true };
+    case "back":
+      return { yaw: Math.PI, pitch: 0.005, ortho: true };
+    case "left":
+      return { yaw: -Math.PI * 0.5, pitch: 0.005, ortho: true };
+    case "right":
+      return { yaw: Math.PI * 0.5, pitch: 0.005, ortho: true };
+    case "sw_iso":
+      return { yaw: -Math.PI * 0.25, pitch: 0.55, ortho: false };
+    case "se_iso":
+      return { yaw: Math.PI * 0.25, pitch: 0.55, ortho: false };
+    case "ne_iso":
+      return { yaw: Math.PI * 0.75, pitch: 0.55, ortho: false };
+    case "nw_iso":
+      return { yaw: -Math.PI * 0.75, pitch: 0.55, ortho: false };
+  }
+}
+
 export function cameraPosition(cam: OrbitCamera): Vec3 {
   const cp = Math.cos(cam.pitch);
   return {
@@ -183,6 +236,83 @@ export function mat4Mul(a: Float32Array, b: Float32Array): Float32Array {
     }
   }
   return o;
+}
+
+export function mat4Invert(m: Float32Array): Float32Array | null {
+  const inv = new Float32Array(16);
+  const a00 = m[0], a01 = m[1], a02 = m[2], a03 = m[3];
+  const a10 = m[4], a11 = m[5], a12 = m[6], a13 = m[7];
+  const a20 = m[8], a21 = m[9], a22 = m[10], a23 = m[11];
+  const a30 = m[12], a31 = m[13], a32 = m[14], a33 = m[15];
+
+  const b00 = a00 * a11 - a01 * a10;
+  const b01 = a00 * a12 - a02 * a10;
+  const b02 = a00 * a13 - a03 * a10;
+  const b03 = a01 * a12 - a02 * a11;
+  const b04 = a01 * a13 - a03 * a11;
+  const b05 = a02 * a13 - a03 * a12;
+  const b06 = a20 * a31 - a21 * a30;
+  const b07 = a20 * a32 - a22 * a30;
+  const b08 = a20 * a33 - a23 * a30;
+  const b09 = a21 * a32 - a22 * a31;
+  const b10 = a21 * a33 - a23 * a31;
+  const b11 = a22 * a33 - a23 * a32;
+
+  let det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
+  if (Math.abs(det) < 1e-10) return null;
+  det = 1.0 / det;
+
+  inv[0] = (a11 * b11 - a12 * b10 + a13 * b09) * det;
+  inv[1] = (a02 * b10 - a01 * b11 - a03 * b09) * det;
+  inv[2] = (a31 * b05 - a32 * b04 + a33 * b03) * det;
+  inv[3] = (a22 * b04 - a21 * b05 - a23 * b03) * det;
+  inv[4] = (a12 * b08 - a10 * b11 - a13 * b07) * det;
+  inv[5] = (a00 * b11 - a02 * b08 + a03 * b07) * det;
+  inv[6] = (a32 * b02 - a30 * b05 - a33 * b01) * det;
+  inv[7] = (a20 * b05 - a22 * b02 + a23 * b01) * det;
+  inv[8] = (a10 * b10 - a11 * b08 + a13 * b06) * det;
+  inv[9] = (a01 * b08 - a00 * b10 - a03 * b06) * det;
+  inv[10] = (a30 * b04 - a31 * b02 + a33 * b00) * det;
+  inv[11] = (a21 * b02 - a20 * b04 - a23 * b00) * det;
+  inv[12] = (a11 * b07 - a10 * b09 - a12 * b06) * det;
+  inv[13] = (a00 * b09 - a01 * b07 + a02 * b06) * det;
+  inv[14] = (a31 * b01 - a30 * b03 - a32 * b00) * det;
+  inv[15] = (a20 * b03 - a21 * b01 + a22 * b00) * det;
+  return inv;
+}
+
+export function transformPointMat4(m: Float32Array, p: Vec3): Vec3 {
+  const x = m[0] * p.x + m[4] * p.y + m[8] * p.z + m[12];
+  const y = m[1] * p.x + m[5] * p.y + m[9] * p.z + m[13];
+  const z = m[2] * p.x + m[6] * p.y + m[10] * p.z + m[14];
+  const w = m[3] * p.x + m[7] * p.y + m[11] * p.z + m[15];
+  if (Math.abs(w) > 1e-8) {
+    return { x: x / w, y: y / w, z: z / w };
+  }
+  return { x, y, z };
+}
+
+export function unprojectScreenRay(
+  sx: number,
+  sy: number,
+  w: number,
+  h: number,
+  vp: Float32Array,
+): { origin: Vec3; dir: Vec3 } | null {
+  const invVp = mat4Invert(vp);
+  if (!invVp) return null;
+  const ndcX = (sx / Math.max(1, w)) * 2 - 1;
+  const ndcY = 1 - (sy / Math.max(1, h)) * 2;
+  const nearP = transformPointMat4(invVp, { x: ndcX, y: ndcY, z: -1 });
+  const farP = transformPointMat4(invVp, { x: ndcX, y: ndcY, z: 1 });
+  const dx = farP.x - nearP.x;
+  const dy = farP.y - nearP.y;
+  const dz = farP.z - nearP.z;
+  const len = Math.hypot(dx, dy, dz) || 1;
+  return {
+    origin: nearP,
+    dir: { x: dx / len, y: dy / len, z: dz / len },
+  };
 }
 
 export function mat4Perspective(fovRad: number, aspect: number, near: number, far: number): Float32Array {

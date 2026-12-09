@@ -417,6 +417,60 @@ impl Scene3D {
         Ok(after)
     }
 
+    pub fn update_kind(&mut self, id: u64, kind: NodeKind) -> Result<SceneNode, String> {
+        let before = self
+            .nodes
+            .get(&id)
+            .cloned()
+            .ok_or_else(|| format!("Node {id} not found."))?;
+        if before.locked {
+            return Err("Node is locked.".into());
+        }
+        let mut after = before.clone();
+        after.kind = kind;
+        self.nodes.insert(id, after.clone());
+        self.undo_stack.push(Undo3DOp::Modify {
+            before,
+            after: after.clone(),
+        });
+        self.redo_stack.clear();
+        Ok(after)
+    }
+
+    pub fn remove_wall_opening(
+        &mut self,
+        wall_id: u64,
+        opening_idx: usize,
+    ) -> Result<SceneNode, String> {
+        let before = self
+            .nodes
+            .get(&wall_id)
+            .cloned()
+            .ok_or_else(|| format!("Wall {wall_id} not found."))?;
+        let mut after = before.clone();
+        if let NodeKind::Building {
+            spec: BuildingSpec::Wall {
+                ref mut openings, ..
+            },
+        } = after.kind
+        {
+            if opening_idx < openings.len() {
+                openings.remove(opening_idx);
+            } else {
+                return Err("Opening index out of range.".into());
+            }
+        } else {
+            return Err("Selected object is not a Wall.".into());
+        }
+        self.nodes.insert(wall_id, after.clone());
+        self.undo_stack.push(Undo3DOp::Modify {
+            before,
+            after: after.clone(),
+        });
+        self.redo_stack.clear();
+        Ok(after)
+    }
+
     pub fn update_material(&mut self, id: u64, material: PbrMaterial) -> Result<SceneNode, String> {
         let before = self
             .nodes
