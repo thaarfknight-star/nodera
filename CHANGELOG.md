@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.23.1] — Updated Setup & Updater Brand Logo
+### English
+- Replaced the outdated neon logo (`crates/nodera-setup/ui/assets/logo.png`) in Nodera Setup & Updater UI with the current Nodera brand icon and synced `nodera-setup` manifest version.
+
+### فارسی
+- جایگزینی لوگوی قدیمی در پنجره نصاب (Setup) و آپدیتر (Updater) Nodera با لوگوی جدید و رسمی برنامه.
+
 ## [1.8.2] — New Minimalist Network-N Brand Icon
 ### English
 - Replaced Nodera's icon pack (`.ico`, `512/1024` PNG, app titlebar, Backstage, and unified Setup UI) with the new ultra-minimalist continuous Network-N emblem.
