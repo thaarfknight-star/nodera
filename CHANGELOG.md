@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.24.0] - 2026-12-09
+
+### Drafting Studio UI/UX Overhaul (ترسیم فنی مدرن با الهام از CADCraft)
+- **Slim Studio Top Bar & Left Collapsible Tool Sets Dock**: Replaced the bulky multi-row ribbon with a compact quick-action bar and a collapsible left accordion dock (`Draw`, `Modify`, `Annotate`) giving 1-click access to all 38+ CAD tools while maximizing drawing canvas area.
+- **Right Dual-Stack Inspector Dock**: Unified **Layers** (top) and live **Properties** (bottom) side-by-side simultaneously, with instant tabs for **Blocks/Hatch** and **DimStyle**.
+- **Floating Translucent Command Bar**: Docked cleanly at the bottom-center of the viewport with live **Command AutoComplete** (`Tab` / `↑` / `↓`), clickable active-command **`[Keywords]` pills** (`Undo`, `Close`, `Finish`, `Cancel`), collapsible history, and Ortho/Polar-aware **Direct Distance Entry**.
+- **Modern Viewport HUD**: Added top-left viewport summary pill (`View | Scale | Space | Active Tool`), sleek top-right **Circular Compass ViewCube** with expandable 10-view selector, bottom-left **UCS X/Y Axis Triad**, and unified bottom status bar with **`Model | Layout1`** space tabs.
+- **Bug Fix**: Fixed `HATCH` boundary completion in `finishPolyline` so closed hatch regions commit as true hatch entities instead of polylines.
+
 ## [1.23.1] — Updated Setup & Updater Brand Logo
 ### English
 - Replaced the outdated neon logo (`crates/nodera-setup/ui/assets/logo.png`) in Nodera Setup & Updater UI with the current Nodera brand icon and synced `nodera-setup` manifest version.

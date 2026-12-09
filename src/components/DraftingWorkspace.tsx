@@ -199,10 +199,18 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, them
   const [entities, setEntities] = useState<CadEntity[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
 
-  const [ribbonTab, setRibbonTab] = useState<"home" | "annotate" | "layout" | "view">("home");
+  const [leftDockOpen, setLeftDockOpen] = useState<boolean>(true);
+  const [toolGroupsOpen, setToolGroupsOpen] = useState<{ draw: boolean; modify: boolean; annotate: boolean }>({
+    draw: true,
+    modify: true,
+    annotate: true,
+  });
   const [sidePanel, setSidePanel] = useState<"layers" | "properties" | "dimstyle" | "blocks" | "none">(
     "layers",
   );
+  const [viewMenuOpen, setViewMenuOpen] = useState<boolean>(false);
+  const [cliExpanded, setCliExpanded] = useState<boolean>(false);
+  const [acIndex, setAcIndex] = useState<number>(0);
   const [tool, setTool] = useState<DraftingTool>("select");
   const lastCommandRef = useRef<string>("LINE");
 
@@ -1352,10 +1360,10 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, them
     ],
   );
 
-  // Finish Polyline on Enter/Right-Click
+  // Finish Polyline or Hatch on Enter/Right-Click
   const finishPolyline = useCallback(
     async (closed = false) => {
-      if ((tool === "polyline" && draftPoints.length >= 2) || (tool === "hatch" && draftPoints.length >= 3)) {
+      if (tool === "polyline" && draftPoints.length >= 2) {
         await commitGeom({
           type: "polyline",
           closed,
@@ -1400,9 +1408,20 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, them
       cliHistoryIdxRef.current = -1;
 
       const base = draftPoints.length > 0 ? draftPoints[draftPoints.length - 1] : null;
-      const curAngle = base
+      let curAngle = base
         ? Math.atan2(cursorWorld.y - base.y, cursorWorld.x - base.x)
         : 0;
+      if (base) {
+        if (ortho) {
+          curAngle = Math.round(curAngle / (Math.PI / 2)) * (Math.PI / 2);
+        } else if (polar) {
+          const step = Math.PI / 12; // 15 deg polar snap
+          const snapped = Math.round(curAngle / step) * step;
+          if (Math.abs(curAngle - snapped) < (5 * Math.PI) / 180) {
+            curAngle = snapped;
+          }
+        }
+      }
 
       // Numeric parameter entry for active Modify commands (Offset/Fillet/Chamfer/Scale/Rotate/Divide/Measure/Lengthen)
       const numVal = Number(trimmed);
@@ -1451,11 +1470,21 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, them
         }
       }
 
-      // Check coordinate input when drawing or dragging a grip
+      // Check coordinate input & active-tool keywords when drawing or dragging a grip
       if (tool !== "select" || activeGrip) {
-        if (tool === "polyline" && trimmed.toUpperCase() === "C" && draftPoints.length >= 3) {
+        const upKw = trimmed.toUpperCase();
+        if (tool === "polyline" && (upKw === "C" || upKw === "CLOSE") && draftPoints.length >= 3) {
           await finishPolyline(true);
           pushLog("POLYLINE closed.");
+          return;
+        }
+        if ((tool === "polyline" || tool === "hatch") && (upKw === "FINISH" || upKw === "DONE")) {
+          await finishPolyline(false);
+          return;
+        }
+        if ((tool === "polyline" || tool === "hatch" || tool === "line") && upKw === "U" && draftPoints.length > 0) {
+          setDraftPoints((prev) => prev.slice(0, -1));
+          pushLog("Undo last vertex.");
           return;
         }
         const parsed = parseCadCoordinate(trimmed, base, curAngle);
@@ -2907,20 +2936,35 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, them
     await refreshFromKernel();
   };
 
+  const cliSuggestions = useMemo(() => {
+    const q = cliText.trim().toUpperCase();
+    if (!q || /[@,0-9.-]/.test(q[0])) return [];
+    const exactPrefix = ALL_COMMAND_NAMES.filter((c) => c.startsWith(q));
+    const aliasHit = AUTOCAD_ALIASES[q];
+    const merged = aliasHit && !exactPrefix.includes(aliasHit) ? [aliasHit, ...exactPrefix] : exactPrefix;
+    return merged.slice(0, 6);
+  }, [cliText]);
+
   const onCliKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Enter") {
       e.preventDefault();
       const cmd = cliText;
       setCliText("");
+      setAcIndex(0);
       void executeCommand(cmd);
     } else if (e.key === "Tab") {
       e.preventDefault();
-      const q = cliText.trim().toUpperCase();
-      if (!q) return;
-      const match = ALL_COMMAND_NAMES.find((c) => c.startsWith(q));
-      if (match) setCliText(match);
+      if (cliSuggestions.length > 0) {
+        const chosen = cliSuggestions[Math.min(acIndex, cliSuggestions.length - 1)];
+        setCliText(chosen);
+        setAcIndex(0);
+      }
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
+      if (cliSuggestions.length > 0) {
+        setAcIndex((prev) => (prev - 1 + cliSuggestions.length) % cliSuggestions.length);
+        return;
+      }
       const hist = cliHistoryRef.current;
       if (hist.length === 0) return;
       const nextIdx =
@@ -2931,6 +2975,10 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, them
       setCliText(hist[nextIdx]);
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
+      if (cliSuggestions.length > 0) {
+        setAcIndex((prev) => (prev + 1) % cliSuggestions.length);
+        return;
+      }
       const hist = cliHistoryRef.current;
       if (cliHistoryIdxRef.current < 0) return;
       const nextIdx = cliHistoryIdxRef.current + 1;
@@ -2941,358 +2989,323 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, them
         cliHistoryIdxRef.current = nextIdx;
         setCliText(hist[nextIdx]);
       }
+    } else if (e.key === "Escape") {
+      if (cliText) {
+        setCliText("");
+      } else {
+        cancelTool();
+      }
     }
   };
 
   const dimStyle = summary?.dim_style ?? DEFAULT_DIM_STYLE;
+  const activeScaleLabel = summary?.layouts?.[0]?.title_block.scale_label ?? drawingScale;
+
+  const handleScaleChange = async (val: string) => {
+    setDrawingScale(val);
+    const lay = summary?.layouts?.[0];
+    if (lay) {
+      const denom = Number(val.split(":")[1]) || 100;
+      await invoke("cad_upsert_layout", {
+        layout: {
+          ...lay,
+          viewports: lay.viewports.map((v) => ({ ...v, scale_denom: denom })),
+          title_block: { ...lay.title_block, scale_label: val },
+        },
+      });
+      await refreshFromKernel();
+    }
+    pushLog(`SCALE: set drawing scale to ${val}.`);
+  };
+
+  const drawTools: Array<{ id: DraftingTool; cmd: string; icon: string; fa: string; en: string; keyHint: string }> = [
+    { id: "select", cmd: "__SELECT__", icon: "↖", fa: "انتخاب", en: "Select", keyHint: "Esc" },
+    { id: "line", cmd: "LINE", icon: "╱", fa: "خط", en: "Line", keyHint: "L" },
+    { id: "polyline", cmd: "POLYLINE", icon: "⌇", fa: "چندخطی", en: "Pline", keyHint: "PL" },
+    { id: "circle", cmd: "CIRCLE", icon: "◯", fa: "دایره", en: "Circle", keyHint: "C" },
+    { id: "arc", cmd: "ARC", icon: "⌒", fa: "کمان", en: "Arc", keyHint: "A" },
+    { id: "rectangle", cmd: "RECTANGLE", icon: "▭", fa: "مستطیل", en: "Rect", keyHint: "REC" },
+    { id: "xline_h", cmd: "XLINE_H", icon: "┄", fa: "تراز افقی", en: "Datum H", keyHint: "XLH" },
+    { id: "xline_v", cmd: "XLINE_V", icon: "┆", fa: "تراز عمودی", en: "Datum V", keyHint: "XLV" },
+    { id: "hatch", cmd: "HATCH", icon: "▤", fa: "هاشور", en: "Hatch", keyHint: "H" },
+    { id: "insert_block", cmd: "__BLOCKS__", icon: "⬡", fa: "بلوک‌ها", en: "Blocks", keyHint: "I" },
+  ];
+
+  const modifyTools: Array<{ id?: DraftingTool; cmd: string; icon: string; fa: string; en: string; keyHint: string }> = [
+    { id: "move", cmd: "MOVE", icon: "✥", fa: "انتقال", en: "Move", keyHint: "M" },
+    { id: "copy", cmd: "COPY", icon: "❐", fa: "کپی", en: "Copy", keyHint: "CO" },
+    { id: "rotate", cmd: "ROTATE", icon: "↻", fa: "چرخش", en: "Rotate", keyHint: "RO" },
+    { id: "scale", cmd: "SCALE", icon: "⤢", fa: "مقیاس", en: "Scale", keyHint: "SC" },
+    { id: "mirror", cmd: "MIRROR", icon: "⇋", fa: "آینه", en: "Mirror", keyHint: "MI" },
+    { id: "offset", cmd: "OFFSET", icon: "∥", fa: "آفست", en: "Offset", keyHint: "O" },
+    { id: "trim", cmd: "TRIM", icon: "✂", fa: "برش", en: "Trim", keyHint: "TR" },
+    { id: "extend", cmd: "EXTEND", icon: "↦", fa: "امتداد", en: "Extend", keyHint: "EX" },
+    { id: "fillet", cmd: "FILLET", icon: "╭", fa: "فیلت", en: "Fillet", keyHint: "F" },
+    { id: "chamfer", cmd: "CHAMFER", icon: "⟋", fa: "پخ", en: "Chamfer", keyHint: "CHA" },
+    { id: "stretch", cmd: "STRETCH", icon: "⇔", fa: "کشش", en: "Stretch", keyHint: "S" },
+    { cmd: "JOIN", icon: "⛓", fa: "اتصال", en: "Join", keyHint: "J" },
+    { cmd: "EXPLODE", icon: "✸", fa: "تجزیه", en: "Explode", keyHint: "X" },
+    { id: "match_props", cmd: "MATCHPROP", icon: "🖌", fa: "تطبیق", en: "Match", keyHint: "MA" },
+    { id: "erase", cmd: "ERASE", icon: "⌫", fa: "حذف", en: "Erase", keyHint: "E" },
+  ];
+
+  const annotateTools: Array<{ id?: DraftingTool; cmd: string; icon: string; fa: string; en: string; keyHint: string }> = [
+    { id: "dim_linear", cmd: "DIMLINEAR", icon: "↔", fa: "خطی", en: "Linear", keyHint: "DLI" },
+    { id: "dim_aligned", cmd: "DIMALIGNED", icon: "⤢", fa: "هم‌راستا", en: "Aligned", keyHint: "DAL" },
+    { id: "dim_angular", cmd: "DIMANGULAR", icon: "∠", fa: "زاویه", en: "Angular", keyHint: "DAN" },
+    { id: "dim_radius", cmd: "DIMRADIUS", icon: "R", fa: "شعاع", en: "Radius", keyHint: "DRA" },
+    { id: "dim_diameter", cmd: "DIMDIAMETER", icon: "Ø", fa: "قطر", en: "Diameter", keyHint: "DDI" },
+    { id: "dim_arclength", cmd: "DIMARC", icon: "⌒", fa: "کمان", en: "Arc Len", keyHint: "DAR" },
+    { id: "dim_ordinate", cmd: "DIMORDINATE", icon: "⌖", fa: "مختصات", en: "Ordinate", keyHint: "DOR" },
+    { id: "dim_continue", cmd: "DIMCONTINUE", icon: "↦", fa: "ادامه", en: "Continue", keyHint: "DCO" },
+    { id: "dim_baseline", cmd: "DIMBASELINE", icon: "⫢", fa: "مبنا", en: "Baseline", keyHint: "DBA" },
+    { cmd: "QDIM", icon: "⚡", fa: "سریع", en: "Quick Dim", keyHint: "QDIM" },
+    { id: "text", cmd: "TEXT", icon: "T", fa: "متن", en: "Text", keyHint: "T" },
+    { id: "mtext", cmd: "MTEXT", icon: "¶", fa: "متن RTL", en: "MText", keyHint: "MT" },
+    { id: "level_datum", cmd: "LEVEL_DATUM", icon: "▽", fa: "نماد تراز", en: "Level", keyHint: "LEVEL" },
+  ];
+
+  const inspectorTab: "inspector" | "blocks" | "dimstyle" =
+    sidePanel === "blocks" ? "blocks" : sidePanel === "dimstyle" ? "dimstyle" : "inspector";
 
   return (
-    <div className="drafting-shell">
-      {/* AutoCAD-style Categorized Ribbon */}
-      <div className="drafting-ribbon">
-        <div className="drafting-ribbon-tabs">
-          {(
-            [
-              ["home", isFa ? "خانه (Home)" : "Home"],
-              ["annotate", isFa ? "حاشیه‌نویسی (Annotate)" : "Annotate"],
-              ["layout", isFa ? "چیدمان (Layout)" : "Layout"],
-              ["view", isFa ? "نما (View)" : "View"],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              className={`drafting-tab ${ribbonTab === id ? "active" : ""}`}
-              onClick={() => setRibbonTab(id)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        <div className="drafting-ribbon-bar">
-          {ribbonTab === "home" && (
-            <>
-              <div className="drafting-group">
-                <button className={`btn ${tool === "select" ? "active" : ""}`} onClick={cancelTool}>
-                  ↖ {isFa ? "انتخاب" : "Select"}
-                </button>
-                <button className={`btn ${tool === "line" ? "active" : ""}`} onClick={() => void executeCommand("LINE")}>
-                  ╱ {isFa ? "خط (L)" : "Line"}
-                </button>
-                <button className={`btn ${tool === "polyline" ? "active" : ""}`} onClick={() => void executeCommand("POLYLINE")}>
-                  ⌇ {isFa ? "چندخطی (PL)" : "Pline"}
-                </button>
-                <button className={`btn ${tool === "circle" ? "active" : ""}`} onClick={() => void executeCommand("CIRCLE")}>
-                  ◯ {isFa ? "دایره (C)" : "Circle"}
-                </button>
-                <button className={`btn ${tool === "arc" ? "active" : ""}`} onClick={() => void executeCommand("ARC")}>
-                  ⌒ {isFa ? "کمان (A)" : "Arc"}
-                </button>
-                <button className={`btn ${tool === "rectangle" ? "active" : ""}`} onClick={() => void executeCommand("RECTANGLE")}>
-                  ▭ {isFa ? "مستطیل (REC)" : "Rect"}
-                </button>
-                <button className={`btn ${tool === "xline_h" ? "active" : ""}`} onClick={() => void executeCommand("XLINE_H")}>
-                  ┄ {isFa ? "خط تراز افقی (XLH)" : "Datum H"}
-                </button>
-                <button className={`btn ${tool === "xline_v" ? "active" : ""}`} onClick={() => void executeCommand("XLINE_V")}>
-                  ┆ {isFa ? "خط تراز عمودی (XLV)" : "Datum V"}
-                </button>
-                <button className={`btn ${tool === "hatch" ? "active" : ""}`} onClick={() => void executeCommand("HATCH")}>
-                  ▤ {isFa ? "هاشور (H)" : "Hatch"}
-                </button>
-                <button className={`btn ${sidePanel === "blocks" ? "active" : ""}`} onClick={() => setSidePanel((p) => (p === "blocks" ? "none" : "blocks"))}>
-                  ⬡ {isFa ? "بلوک‌ها (I)" : "Blocks"}
-                </button>
-              </div>
-
-              <div className="drafting-group">
-                <button className={`btn ${tool === "move" ? "active" : ""}`} onClick={() => void executeCommand("MOVE")}>
-                  ✥ {isFa ? "انتقال (M)" : "Move"}
-                </button>
-                <button className={`btn ${tool === "copy" ? "active" : ""}`} onClick={() => void executeCommand("COPY")}>
-                  ❐ {isFa ? "کپی (CO)" : "Copy"}
-                </button>
-                <button className={`btn ${tool === "rotate" ? "active" : ""}`} onClick={() => void executeCommand("ROTATE")}>
-                  ↻ {isFa ? "چرخش (RO)" : "Rotate"}
-                </button>
-                <button className={`btn ${tool === "scale" ? "active" : ""}`} onClick={() => void executeCommand("SCALE")}>
-                  ⤢ {isFa ? "مقیاس (SC)" : "Scale"}
-                </button>
-                <button className={`btn ${tool === "mirror" ? "active" : ""}`} onClick={() => void executeCommand("MIRROR")}>
-                  ⇋ {isFa ? "آینه (MI)" : "Mirror"}
-                </button>
-                <button className={`btn ${tool === "offset" ? "active" : ""}`} onClick={() => void executeCommand("OFFSET")}>
-                  ∥ {isFa ? "آفست (O)" : "Offset"}
-                </button>
-                <button className={`btn ${tool === "trim" ? "active" : ""}`} onClick={() => void executeCommand("TRIM")}>
-                  ✂ {isFa ? "برش (TR)" : "Trim"}
-                </button>
-                <button className={`btn ${tool === "extend" ? "active" : ""}`} onClick={() => void executeCommand("EXTEND")}>
-                  ↦ {isFa ? "امتداد (EX)" : "Extend"}
-                </button>
-                <button className={`btn ${tool === "fillet" ? "active" : ""}`} onClick={() => void executeCommand("FILLET")}>
-                  ╭ {isFa ? "فیلت (F)" : "Fillet"}
-                </button>
-                <button className={`btn ${tool === "chamfer" ? "active" : ""}`} onClick={() => void executeCommand("CHAMFER")}>
-                  ⟋ {isFa ? "پخ (CHA)" : "Chamfer"}
-                </button>
-                <button className={`btn ${tool === "stretch" ? "active" : ""}`} onClick={() => void executeCommand("STRETCH")}>
-                  ⇔ {isFa ? "کشش (S)" : "Stretch"}
-                </button>
-                <button className="btn" onClick={() => void executeCommand("JOIN")}>
-                  ⛓ {isFa ? "اتصال (J)" : "Join"}
-                </button>
-                <button className="btn" onClick={() => void executeCommand("EXPLODE")}>
-                  ✸ {isFa ? "تجزیه (X)" : "Explode"}
-                </button>
-                <button className={`btn ${tool === "match_props" ? "active" : ""}`} onClick={() => void executeCommand("MATCHPROP")}>
-                  🖌 {isFa ? "تطبیق (MA)" : "Match"}
-                </button>
-                <button className={`btn ${tool === "erase" ? "active" : ""}`} onClick={() => void executeCommand("ERASE")}>
-                  ⌫ {isFa ? "حذف (E)" : "Erase"}
-                </button>
-              </div>
-
-              <div className="drafting-group">
-                <button className="btn" onClick={() => void executeCommand("UNDO")} disabled={!summary?.can_undo}>
-                  ↶
-                </button>
-                <button className="btn" onClick={() => void executeCommand("REDO")} disabled={!summary?.can_redo}>
-                  ↷
-                </button>
-                {onSendToNetwork && (
-                  <button
-                    className="btn net-bridge"
-                    title={isFa ? "ثبت نقشه ترسیم فنی به‌عنوان یک لایه مقیاس‌دار در حالت‌های نقشه و شبکه" : "Register this CAD floor plan as a real-scale layer in Diagram & Network"}
-                    onClick={() => void handleSendToNetwork()}
-                  >
-                    📌 {isFa ? "ثبت در لایه نقشه/شبکه" : "Add to Diagram/Network Layer"}
-                  </button>
-                )}
-              </div>
-            </>
-          )}
-
-          {ribbonTab === "annotate" && (
-            <>
-              <div className="drafting-group">
-                <button className={`btn ${tool === "dim_linear" ? "active" : ""}`} onClick={() => void executeCommand("DIMLINEAR")}>
-                  ↔ {isFa ? "خطی (DLI)" : "Linear"}
-                </button>
-                <button className={`btn ${tool === "dim_aligned" ? "active" : ""}`} onClick={() => void executeCommand("DIMALIGNED")}>
-                  ⤢ {isFa ? "هم‌راستا (DAL)" : "Aligned"}
-                </button>
-                <button className={`btn ${tool === "dim_angular" ? "active" : ""}`} onClick={() => void executeCommand("DIMANGULAR")}>
-                  ∠ {isFa ? "زاویه (DAN)" : "Angular"}
-                </button>
-                <button className={`btn ${tool === "dim_radius" ? "active" : ""}`} onClick={() => void executeCommand("DIMRADIUS")}>
-                  R {isFa ? "شعاع (DRA)" : "Radius"}
-                </button>
-                <button className={`btn ${tool === "dim_diameter" ? "active" : ""}`} onClick={() => void executeCommand("DIMDIAMETER")}>
-                  Ø {isFa ? "قطر (DDI)" : "Diameter"}
-                </button>
-                <button className={`btn ${tool === "dim_arclength" ? "active" : ""}`} onClick={() => void executeCommand("DIMARC")}>
-                  ⌒ {isFa ? "طول کمان (DAR)" : "Arc Len"}
-                </button>
-                <button className={`btn ${tool === "dim_ordinate" ? "active" : ""}`} onClick={() => void executeCommand("DIMORDINATE")}>
-                  ⌖ {isFa ? "مختصات (DOR)" : "Ordinate"}
-                </button>
-              </div>
-              <div className="drafting-group">
-                <button className={`btn ${tool === "dim_continue" ? "active" : ""}`} onClick={() => void executeCommand("DIMCONTINUE")}>
-                  ↦ {isFa ? "ادامه (DCO)" : "Continue"}
-                </button>
-                <button className={`btn ${tool === "dim_baseline" ? "active" : ""}`} onClick={() => void executeCommand("DIMBASELINE")}>
-                  ⫢ {isFa ? "مبنا (DBA)" : "Baseline"}
-                </button>
-                <button className="btn" onClick={() => void executeCommand("QDIM")}>
-                  ⚡ {isFa ? "سریع (QDIM)" : "Quick Dim"}
-                </button>
-                <button
-                  className={`btn ${sidePanel === "dimstyle" ? "active" : ""}`}
-                  onClick={() => setSidePanel((p) => (p === "dimstyle" ? "none" : "dimstyle"))}
-                >
-                  ⚙ {isFa ? "سبک اندازه (D)" : "DimStyle"}
-                </button>
-                <button className={`btn ${tool === "text" ? "active" : ""}`} onClick={() => void executeCommand("TEXT")}>
-                  T {isFa ? "متن (T)" : "Text"}
-                </button>
-                <button className={`btn ${tool === "mtext" ? "active" : ""}`} onClick={() => void executeCommand("MTEXT")}>
-                  ¶ {isFa ? "متن فارسی/RTL (MT)" : "MText RTL"}
-                </button>
-                <button className={`btn ${tool === "level_datum" ? "active" : ""}`} onClick={() => void executeCommand("LEVEL_DATUM")}>
-                  ▽ {isFa ? "نماد خط تراز (LEVEL)" : "Level Datum"}
-                </button>
-              </div>
-            </>
-          )}
-
-          {ribbonTab === "layout" && (
-            <>
-              <div className="drafting-group">
-                <button className={`btn ${spaceMode === "model" ? "active" : ""}`} onClick={() => setSpaceMode("model")}>
-                  Model Space
-                </button>
-                <button className={`btn ${spaceMode === "layout1" ? "active" : ""}`} onClick={() => setSpaceMode("layout1")}>
-                  Layout1 (Paper)
-                </button>
-                <label className="drafting-inline-field">
-                  <span>{isFa ? "مقیاس:" : "Scale:"}</span>
-                  <select
-                    className="select"
-                    value={summary?.layouts?.[0]?.title_block.scale_label ?? "1:100"}
-                    onChange={async (e) => {
-                      const lay = summary?.layouts?.[0];
-                      if (!lay) return;
-                      const denom = Number(e.target.value.split(":")[1]) || 100;
-                      await invoke("cad_upsert_layout", {
-                        layout: {
-                          ...lay,
-                          viewports: lay.viewports.map((v) => ({ ...v, scale_denom: denom })),
-                          title_block: { ...lay.title_block, scale_label: e.target.value },
-                        },
-                      });
-                      await refreshFromKernel();
-                    }}
-                  >
-                    <option value="1:1">1:1</option>
-                    <option value="1:5">1:5</option>
-                    <option value="1:10">1:10</option>
-                    <option value="1:20">1:20</option>
-                    <option value="1:25">1:25</option>
-                    <option value="1:50">1:50</option>
-                    <option value="1:100">1:100</option>
-                    <option value="1:200">1:200</option>
-                    <option value="1:500">1:500</option>
-                  </select>
-                </label>
-                <label className="drafting-inline-field">
-                  <select
-                    className="select"
-                    value={summary?.layouts?.[0]?.paper ?? "A3"}
-                    onChange={async (e) => {
-                      const lay = summary?.layouts?.[0];
-                      if (!lay) return;
-                      await invoke("cad_upsert_layout", {
-                        layout: { ...lay, paper: e.target.value as PaperSize },
-                      });
-                      await refreshFromKernel();
-                    }}
-                  >
-                    <option value="A4">A4</option>
-                    <option value="A3">A3</option>
-                    <option value="A2">A2</option>
-                    <option value="A1">A1</option>
-                  </select>
-                </label>
-              </div>
-              <div className="drafting-group">
-                <button className="btn" onClick={() => void handleExportDxf()}>
-                  ⬇ {isFa ? "خروجی DXF 2013" : "Export DXF"}
-                </button>
-                <button className="btn" onClick={() => dxfInputRef.current?.click()}>
-                  ⬆ {isFa ? "ورود DXF" : "Import DXF"}
-                </button>
-                <button className="btn" onClick={() => void handleExportSvg()}>
-                  ⬇ SVG
-                </button>
-                <button className="btn" onClick={() => void handlePrintPdf()}>
-                  🖨 {isFa ? "چاپ / PDF برداری" : "Plot / PDF"}
-                </button>
-                <button className="btn" onClick={() => void handleSaveNodCad()}>
-                  💾 .nodcad
-                </button>
-                <button className="btn" onClick={() => nodcadInputRef.current?.click()}>
-                  📂 .nodcad
-                </button>
-                <button className="btn" onClick={() => underlayInputRef.current?.click()}>
-                  🖼 {isFa ? "زیرلایه تصویر" : "Image Underlay"}
-                </button>
-                {underlay && (
-                  <>
-                    <button
-                      className={`btn ${tool === "calibrate_underlay" ? "active" : ""}`}
-                      onClick={() => void executeCommand("CALIBRATE")}
-                    >
-                      📏 {isFa ? "کالیبره مقیاس" : "Calibrate Scale"}
-                    </button>
-                    <input
-                      type="range"
-                      min="0.1"
-                      max="1"
-                      step="0.05"
-                      value={underlay.opacity}
-                      title={isFa ? "شفافیت زیرلایه" : "Underlay Opacity"}
-                      onChange={(e) => setUnderlay((u) => (u ? { ...u, opacity: Number(e.target.value) } : null))}
-                      style={{ width: 64 }}
-                    />
-                    <button className="btn" onClick={() => setUnderlay(null)}>✕</button>
-                  </>
-                )}
-                <button className="btn" onClick={() => setShowDwgGuide((v) => !v)}>
-                  ℹ {isFa ? "راهنمای DWG" : "DWG Guide"}
-                </button>
-              </div>
-            </>
-          )}
-
-          {ribbonTab === "view" && (
-            <div className="drafting-group">
-              <button className="btn" onClick={() => void zoomExtents()}>
-                ⊞ {isFa ? "زوم کامل (ZE)" : "Zoom Extents"}
-              </button>
-              <button className={`btn ${tool === "zoom_window" ? "active" : ""}`} onClick={() => void executeCommand("ZOOM_WINDOW")}>
-                ⬚ {isFa ? "زوم پنجره‌ای (ZW)" : "Zoom Window"}
-              </button>
-              <button className="btn" onClick={() => void zoomPrevious()}>
-                ↩ {isFa ? "زوم قبلی (ZP)" : "Zoom Prev"}
-              </button>
-              <button className={`btn ${tool === "pan" ? "active" : ""}`} onClick={() => void executeCommand("PAN")}>
-                ✋ {isFa ? "جابجایی (P)" : "Pan"}
-              </button>
-              <button className="btn" onClick={() => setCrosshairFull((v) => !v)}>
-                ✛ {crosshairFull ? "Crosshair 100%" : "Crosshair Small"}
-              </button>
-              <button className="btn" onClick={() => setDarkCanvasOverride((v) => !(v ?? (themeMode === "dark")))}>
-                {isCanvasDark ? (isFa ? "☀ بوم روشن" : "☀ Light Canvas") : (isFa ? "🌙 بوم تیره" : "🌙 Dark Canvas")}
-              </button>
-              <label className="drafting-inline-field">
-                <span>{isFa ? "واحد:" : "Units:"}</span>
-                <select
-                  className="select"
-                  value={summary?.units ?? "m"}
-                  onChange={async (e) => {
-                    await invoke("cad_set_units", { units: e.target.value });
-                    await refreshFromKernel();
-                  }}
-                >
-                  <option value="mm">mm</option>
-                  <option value="cm">cm</option>
-                  <option value="m">m</option>
-                  <option value="inch">inch</option>
-                  <option value="ft">ft</option>
-                </select>
-              </label>
+    <div className={`cad-studio-shell ${isCanvasDark ? "canvas-dark" : "canvas-light"}`}>
+      {/* Slim Quick-Action Top Bar */}
+      <header className="cad-studio-topbar">
+        <div className="cad-top-group">
+          <button
+            className={`cad-icon-btn ${leftDockOpen ? "active" : ""}`}
+            title={isFa ? "نمایش / مخفی‌کردن ابزارهای ترسیم" : "Toggle Tool Sets Dock"}
+            onClick={() => setLeftDockOpen((v) => !v)}
+          >
+            ☰
+          </button>
+          <span className="cad-top-sep" />
+          <button className="cad-top-btn" onClick={() => void handleSaveNodCad()} title={isFa ? "ذخیره فایل .nodcad" : "Save .nodcad"}>
+            💾 <span>.nodcad</span>
+          </button>
+          <button className="cad-top-btn" onClick={() => nodcadInputRef.current?.click()} title={isFa ? "بازکردن فایل .nodcad" : "Open .nodcad"}>
+            📂
+          </button>
+          <button className="cad-top-btn" onClick={() => dxfInputRef.current?.click()} title={isFa ? "ورود DXF" : "Import DXF"}>
+            ⬆ <span>DXF</span>
+          </button>
+          <button className="cad-top-btn" onClick={() => void handleExportDxf()} title={isFa ? "خروجی DXF 2013" : "Export DXF 2013"}>
+            ⬇ <span>DXF</span>
+          </button>
+          <button className="cad-top-btn" onClick={() => void handleExportSvg()} title="Export SVG">
+            <span>SVG</span>
+          </button>
+          <button className="cad-top-btn" onClick={() => void handlePrintPdf()} title={isFa ? "چاپ / PDF برداری" : "Plot / PDF"}>
+            🖨 <span>PDF</span>
+          </button>
+          <button className="cad-top-btn" onClick={() => underlayInputRef.current?.click()} title={isFa ? "زیرلایه تصویر" : "Image Underlay"}>
+            🖼 <span>{isFa ? "زیرلایه" : "Underlay"}</span>
+          </button>
+          {underlay && (
+            <div className="cad-underlay-inline">
               <button
-                className={`btn ${sidePanel === "layers" ? "active" : ""}`}
-                onClick={() => setSidePanel((p) => (p === "layers" ? "none" : "layers"))}
+                className={`cad-top-btn ${tool === "calibrate_underlay" ? "active" : ""}`}
+                onClick={() => void executeCommand("CALIBRATE")}
+                title={isFa ? "کالیبره مقیاس زیرلایه" : "Calibrate Underlay Scale"}
               >
-                ⛁ {isFa ? "لایه‌ها" : "Layers"}
+                📏
               </button>
-              <button
-                className={`btn ${sidePanel === "properties" ? "active" : ""}`}
-                onClick={() => setSidePanel((p) => (p === "properties" ? "none" : "properties"))}
-              >
-                ≡ {isFa ? "ویژگی‌ها" : "Properties"}
+              <input
+                type="range"
+                min="0.1"
+                max="1"
+                step="0.05"
+                value={underlay.opacity}
+                title={isFa ? "شفافیت زیرلایه" : "Underlay Opacity"}
+                onChange={(e) => setUnderlay((u) => (u ? { ...u, opacity: Number(e.target.value) } : null))}
+                style={{ width: 54 }}
+              />
+              <button className="cad-icon-btn" onClick={() => setUnderlay(null)} title={isFa ? "حذف زیرلایه" : "Remove Underlay"}>
+                ✕
               </button>
             </div>
           )}
+          <button className={`cad-icon-btn ${showDwgGuide ? "active" : ""}`} onClick={() => setShowDwgGuide((v) => !v)} title={isFa ? "راهنمای DWG" : "DWG Guide"}>
+            ℹ
+          </button>
         </div>
-      </div>
 
-      {/* Main Viewport + Right Docked Panel */}
-      <div className="drafting-body">
-        <div className="drafting-canvas-wrap">
+        <div className="cad-top-group">
+          <button className="cad-icon-btn" onClick={() => void executeCommand("UNDO")} disabled={!summary?.can_undo} title={isFa ? "واگرد (Ctrl+Z)" : "Undo (Ctrl+Z)"}>
+            ↶
+          </button>
+          <button className="cad-icon-btn" onClick={() => void executeCommand("REDO")} disabled={!summary?.can_redo} title={isFa ? "انجام مجدد (Ctrl+Y)" : "Redo (Ctrl+Y)"}>
+            ↷
+          </button>
+          <span className="cad-top-sep" />
+          <button className="cad-icon-btn" onClick={() => void zoomExtents()} title={isFa ? "زوم کامل (ZE)" : "Zoom Extents (ZE)"}>
+            ⊞
+          </button>
+          <button className={`cad-icon-btn ${tool === "zoom_window" ? "active" : ""}`} onClick={() => void executeCommand("ZOOM_WINDOW")} title={isFa ? "زوم پنجره‌ای (ZW)" : "Zoom Window (ZW)"}>
+            ⬚
+          </button>
+          <button className="cad-icon-btn" onClick={() => void zoomPrevious()} title={isFa ? "زوم قبلی (ZP)" : "Zoom Previous (ZP)"}>
+            ↩
+          </button>
+          <button className={`cad-icon-btn ${tool === "pan" ? "active" : ""}`} onClick={() => void executeCommand("PAN")} title={isFa ? "جابجایی (P)" : "Pan (P)"}>
+            ✋
+          </button>
+          <button className={`cad-icon-btn ${crosshairFull ? "active" : ""}`} onClick={() => setCrosshairFull((v) => !v)} title={crosshairFull ? "Crosshair 100%" : "Crosshair Small"}>
+            ✛
+          </button>
+          <select
+            className="cad-top-select"
+            title={isFa ? "واحد ترسیم" : "Drawing Units"}
+            value={summary?.units ?? "m"}
+            onChange={async (e) => {
+              await invoke("cad_set_units", { units: e.target.value });
+              await refreshFromKernel();
+            }}
+          >
+            <option value="mm">mm</option>
+            <option value="cm">cm</option>
+            <option value="m">m</option>
+            <option value="inch">in</option>
+            <option value="ft">ft</option>
+          </select>
+        </div>
+
+        <div className="cad-top-group">
+          {onSendToNetwork && (
+            <button
+              className="cad-bridge-btn"
+              title={isFa ? "ثبت نقشه ترسیم فنی به‌عنوان یک لایه مقیاس‌دار در حالت‌های نقشه و شبکه" : "Register this CAD floor plan as a real-scale layer in Diagram & Network"}
+              onClick={() => void handleSendToNetwork()}
+            >
+              📌 {isFa ? "ثبت در لایه نقشه/شبکه" : "Add to Layer"}
+            </button>
+          )}
+          <button
+            className="cad-icon-btn"
+            onClick={() => setDarkCanvasOverride((v) => !(v ?? (themeMode === "dark")))}
+            title={isCanvasDark ? (isFa ? "بوم روشن" : "Light Canvas") : (isFa ? "بوم تیره" : "Dark Canvas")}
+          >
+            {isCanvasDark ? "☀" : "🌙"}
+          </button>
+          <button
+            className={`cad-icon-btn ${sidePanel !== "none" ? "active" : ""}`}
+            title={isFa ? "نمایش / مخفی‌کردن پنل لایه‌ها و ویژگی‌ها" : "Toggle Inspector Dock"}
+            onClick={() => setSidePanel((p) => (p === "none" ? "layers" : "none"))}
+          >
+            ◨
+          </button>
+        </div>
+      </header>
+
+      {/* Main Studio Body: Left Tool Sets + Center Canvas + Right Dual-Stack Inspector */}
+      <div className="cad-studio-body">
+        {/* Left Collapsible Tool Sets Dock */}
+        {leftDockOpen && (
+          <aside className="cad-toolsets-dock">
+            <div className="cad-dock-title">
+              <span>{isFa ? "ابزارهای ترسیم" : "Tool Sets"}</span>
+              <span className="cad-dock-badge">{tool.toUpperCase()}</span>
+            </div>
+
+            <div className="cad-toolsets-scroll">
+              {/* Draw Group */}
+              <section className="cad-tool-section">
+                <button
+                  className="cad-section-toggle"
+                  onClick={() => setToolGroupsOpen((g) => ({ ...g, draw: !g.draw }))}
+                >
+                  <span>{isFa ? "ترسیم (Draw)" : "Draw"}</span>
+                  <span>{toolGroupsOpen.draw ? "▾" : "▸"}</span>
+                </button>
+                {toolGroupsOpen.draw && (
+                  <div className="cad-tool-grid">
+                    {drawTools.map((t) => {
+                      const isActive =
+                        t.cmd === "__BLOCKS__"
+                          ? sidePanel === "blocks" || tool === "insert_block"
+                          : tool === t.id;
+                      return (
+                        <button
+                          key={t.cmd}
+                          className={`cad-tool-btn ${isActive ? "active" : ""}`}
+                          title={`${isFa ? t.fa : t.en} (${t.keyHint})`}
+                          onClick={() => {
+                            if (t.cmd === "__SELECT__") {
+                              cancelTool();
+                            } else if (t.cmd === "__BLOCKS__") {
+                              setSidePanel((p) => (p === "blocks" ? "layers" : "blocks"));
+                            } else {
+                              void executeCommand(t.cmd);
+                            }
+                          }}
+                        >
+                          <span className="cad-tool-ico">{t.icon}</span>
+                          <span className="cad-tool-lbl">{isFa ? t.fa : t.en}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+
+              {/* Modify Group */}
+              <section className="cad-tool-section">
+                <button
+                  className="cad-section-toggle"
+                  onClick={() => setToolGroupsOpen((g) => ({ ...g, modify: !g.modify }))}
+                >
+                  <span>{isFa ? "ویرایش (Modify)" : "Modify"}</span>
+                  <span>{toolGroupsOpen.modify ? "▾" : "▸"}</span>
+                </button>
+                {toolGroupsOpen.modify && (
+                  <div className="cad-tool-grid">
+                    {modifyTools.map((t) => (
+                      <button
+                        key={t.cmd}
+                        className={`cad-tool-btn ${t.id && tool === t.id ? "active" : ""}`}
+                        title={`${isFa ? t.fa : t.en} (${t.keyHint})`}
+                        onClick={() => void executeCommand(t.cmd)}
+                      >
+                        <span className="cad-tool-ico">{t.icon}</span>
+                        <span className="cad-tool-lbl">{isFa ? t.fa : t.en}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              {/* Annotate Group */}
+              <section className="cad-tool-section">
+                <button
+                  className="cad-section-toggle"
+                  onClick={() => setToolGroupsOpen((g) => ({ ...g, annotate: !g.annotate }))}
+                >
+                  <span>{isFa ? "حاشیه‌نویسی (Annotate)" : "Annotate"}</span>
+                  <span>{toolGroupsOpen.annotate ? "▾" : "▸"}</span>
+                </button>
+                {toolGroupsOpen.annotate && (
+                  <div className="cad-tool-grid">
+                    {annotateTools.map((t) => (
+                      <button
+                        key={t.cmd}
+                        className={`cad-tool-btn ${t.id && tool === t.id ? "active" : ""}`}
+                        title={`${isFa ? t.fa : t.en} (${t.keyHint})`}
+                        onClick={() => void executeCommand(t.cmd)}
+                      >
+                        <span className="cad-tool-ico">{t.icon}</span>
+                        <span className="cad-tool-lbl">{isFa ? t.fa : t.en}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </div>
+          </aside>
+        )}
+
+        {/* Center CAD Viewport + Overlays + Floating Command Bar */}
+        <div className="drafting-canvas-wrap cad-viewport-wrap">
           <canvas
             ref={canvasRef}
             className="drafting-canvas"
@@ -3303,59 +3316,217 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, them
             onContextMenu={(e) => e.preventDefault()}
           />
 
-          {/* AutoCAD-Style Standard Views + 4-Direction Compass */}
-          <div
-            style={{
-              position: "absolute",
-              top: 12,
-              right: 14,
-              display: "flex",
-              flexDirection: "column",
-              gap: 4,
-              background: isCanvasDark ? "rgba(15, 23, 42, 0.84)" : "rgba(255, 255, 255, 0.92)",
-              border: "1px solid var(--border)",
-              borderRadius: 10,
-              padding: 6,
-              zIndex: 8,
-              backdropFilter: "blur(6px)",
-            }}
-          >
-            <div style={{ fontSize: 10, fontWeight: 700, color: "var(--muted)", textAlign: "center" }}>
-              {isFa ? `نما: ${cadViewPreset.toUpperCase()}` : `View: ${cadViewPreset.toUpperCase()}`}
+          {/* Top-Left Subtle Viewport HUD Pill */}
+          <div className="cad-viewport-hud">
+            <button
+              className="cad-hud-chip"
+              onClick={() => setViewMenuOpen((v) => !v)}
+              title={isFa ? "انتخاب نمای استاندارد" : "Switch Standard View"}
+            >
+              {cadViewPreset.toUpperCase()} ▾
+            </button>
+            <span className="cad-hud-sep" />
+            <span className="cad-hud-text">{activeScaleLabel}</span>
+            <span className="cad-hud-sep" />
+            <span className="cad-hud-text">{spaceMode === "model" ? "Model" : "Layout1"}</span>
+            {tool !== "select" && (
+              <>
+                <span className="cad-hud-sep" />
+                <span className="cad-hud-active-tool">{tool.toUpperCase()}</span>
+              </>
+            )}
+          </div>
+
+          {/* Top-Right Circular Compass ViewCube + Expandable 10-View Popover */}
+          <div className="cad-compass-wrap">
+            <div className="cad-compass-ring">
+              <button
+                className="cad-cdir cdir-n"
+                title={isFa ? "حرکت به شمال" : "Pan North"}
+                onClick={() => { const n = { ...camera, cy: camera.cy + 160 / camera.ppu }; setCamera(n); void refreshFromKernel(n); }}
+              >
+                N
+              </button>
+              <button
+                className="cad-cdir cdir-e"
+                title={isFa ? "حرکت به شرق" : "Pan East"}
+                onClick={() => { const n = { ...camera, cx: camera.cx + 160 / camera.ppu }; setCamera(n); void refreshFromKernel(n); }}
+              >
+                E
+              </button>
+              <button
+                className="cad-cdir cdir-s"
+                title={isFa ? "حرکت به جنوب" : "Pan South"}
+                onClick={() => { const n = { ...camera, cy: camera.cy - 160 / camera.ppu }; setCamera(n); void refreshFromKernel(n); }}
+              >
+                S
+              </button>
+              <button
+                className="cad-cdir cdir-w"
+                title={isFa ? "حرکت به غرب" : "Pan West"}
+                onClick={() => { const n = { ...camera, cx: camera.cx - 160 / camera.ppu }; setCamera(n); void refreshFromKernel(n); }}
+              >
+                W
+              </button>
+              <button
+                className="cad-compass-core"
+                title={isFa ? "انتخاب نما (کلیک برای بازکردن ۱۰ نما)" : "Click to choose from 10 standard views"}
+                onClick={() => setViewMenuOpen((v) => !v)}
+              >
+                <span>{cadViewPreset === "top" ? "TOP" : cadViewPreset.replace("_iso", "").toUpperCase()}</span>
+              </button>
             </div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 3 }}>
-              {(
-                [
-                  ["top", isFa ? "بالا (Top)" : "TOP"],
-                  ["bottom", isFa ? "پایین (Bot)" : "BOTTOM"],
-                  ["front", isFa ? "روبه‌رو" : "FRONT"],
-                  ["back", isFa ? "پشت" : "BACK"],
-                  ["left", isFa ? "چپ" : "LEFT"],
-                  ["right", isFa ? "راست" : "RIGHT"],
-                  ["sw_iso", "SW ISO"],
-                  ["se_iso", "SE ISO"],
-                  ["ne_iso", "NE ISO"],
-                  ["nw_iso", "NW ISO"],
-                ] as const
-              ).map(([vk, lbl]) => (
-                <button
-                  key={vk}
-                  className={`st-toggle ${cadViewPreset === vk ? "active" : ""}`}
-                  style={{ fontSize: 10, padding: "2px 6px" }}
-                  onClick={() => {
-                    setCadViewPreset(vk);
-                    void zoomExtents();
-                    pushLog(`VIEW: switched to ${vk.toUpperCase()} view.`);
-                  }}
-                >
-                  {lbl}
+
+            {viewMenuOpen && (
+              <div className="cad-view-popover">
+                <div className="cad-view-popover-head">
+                  <span>{isFa ? "نماهای استاندارد" : "Standard Views"}</span>
+                  <button onClick={() => { void zoomExtents(); setViewMenuOpen(false); }} title={isFa ? "زوم کامل" : "Zoom Fit"}>
+                    ⌖ Fit
+                  </button>
+                </div>
+                <div className="cad-view-grid">
+                  {(
+                    [
+                      ["top", isFa ? "بالا (Top)" : "TOP"],
+                      ["bottom", isFa ? "پایین (Bot)" : "BOTTOM"],
+                      ["front", isFa ? "روبه‌رو" : "FRONT"],
+                      ["back", isFa ? "پشت" : "BACK"],
+                      ["left", isFa ? "چپ" : "LEFT"],
+                      ["right", isFa ? "راست" : "RIGHT"],
+                      ["sw_iso", "SW ISO"],
+                      ["se_iso", "SE ISO"],
+                      ["ne_iso", "NE ISO"],
+                      ["nw_iso", "NW ISO"],
+                    ] as const
+                  ).map(([vk, lbl]) => (
+                    <button
+                      key={vk}
+                      className={`cad-view-btn ${cadViewPreset === vk ? "active" : ""}`}
+                      onClick={() => {
+                        setCadViewPreset(vk);
+                        setViewMenuOpen(false);
+                        void zoomExtents();
+                        pushLog(`VIEW: switched to ${vk.toUpperCase()} view.`);
+                      }}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Bottom-Left Subtle UCS X/Y Axis Triad */}
+          <div className="cad-ucs-triad" aria-hidden="true">
+            <svg width="44" height="44" viewBox="0 0 44 44">
+              <line x1="10" y1="34" x2="10" y2="8" stroke="#22c55e" strokeWidth="1.6" />
+              <polygon points="10,5 7,11 13,11" fill="#22c55e" />
+              <text x="14" y="12" fill="#22c55e" fontSize="9" fontWeight="700" fontFamily="monospace">Y</text>
+              <line x1="10" y1="34" x2="36" y2="34" stroke="#ef4444" strokeWidth="1.6" />
+              <polygon points="39,34 33,31 33,37" fill="#ef4444" />
+              <text x="32" y="29" fill="#ef4444" fontSize="9" fontWeight="700" fontFamily="monospace">X</text>
+              <rect x="7.5" y="31.5" width="5" height="5" fill="none" stroke="currentColor" strokeWidth="1.2" opacity="0.7" />
+            </svg>
+          </div>
+
+          {/* Floating Translucent Command Bar (CADCraft-inspired) */}
+          <div className="cad-float-cli">
+            {/* Live Command AutoComplete Popup */}
+            {cliSuggestions.length > 0 && (
+              <div className="cad-cli-autocomplete">
+                {cliSuggestions.map((cmdName, i) => (
+                  <button
+                    key={cmdName}
+                    className={`cad-ac-item ${i === acIndex ? "selected" : ""}`}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      setCliText("");
+                      setAcIndex(0);
+                      void executeCommand(cmdName);
+                    }}
+                  >
+                    <span className="cad-ac-name">{cmdName}</span>
+                    <span className="cad-ac-hint">Enter / Tab</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Collapsible Log Line(s) */}
+            <div className={`cad-float-log ${cliExpanded ? "expanded" : ""}`}>
+              <div className="cad-float-log-lines">
+                {(cliExpanded ? cliLog.slice(-5) : cliLog.slice(-1)).map((line, i) => (
+                  <div key={i} className="cad-float-log-line">{line}</div>
+                ))}
+              </div>
+              <button
+                className="cad-log-toggle"
+                onClick={() => setCliExpanded((v) => !v)}
+                title={cliExpanded ? (isFa ? "بستن تاریخچه" : "Collapse History") : (isFa ? "نمایش تاریخچه" : "Expand History")}
+              >
+                {cliExpanded ? "▾" : "▴"}
+              </button>
+            </div>
+
+            {/* Active Command Keyword Pills */}
+            {tool !== "select" && (
+              <div className="cad-cli-keywords">
+                {(tool === "polyline" || tool === "hatch") && draftPoints.length > 0 && (
+                  <button className="cad-kw-pill" onClick={() => void executeCommand("U")}>
+                    [{isFa ? "واگرد نقطه (U)" : "Undo (U)"}]
+                  </button>
+                )}
+                {tool === "polyline" && draftPoints.length >= 3 && (
+                  <button className="cad-kw-pill" onClick={() => void executeCommand("CLOSE")}>
+                    [{isFa ? "بستن (C)" : "Close (C)"}]
+                  </button>
+                )}
+                {((tool === "polyline" && draftPoints.length >= 2) || (tool === "hatch" && draftPoints.length >= 3)) && (
+                  <button className="cad-kw-pill accent" onClick={() => void finishPolyline(false)}>
+                    [{isFa ? "اتمام (Enter)" : "Finish (Enter)"}]
+                  </button>
+                )}
+                {tool === "offset" && (
+                  <span className="cad-kw-info">d = {offsetDist}</span>
+                )}
+                {tool === "fillet" && (
+                  <span className="cad-kw-info">R = {filletRadius}</span>
+                )}
+                {tool === "chamfer" && (
+                  <span className="cad-kw-info">D = {chamferDist}</span>
+                )}
+                <button className="cad-kw-pill danger" onClick={cancelTool}>
+                  [{isFa ? "لغو (Esc)" : "Cancel (Esc)"}]
                 </button>
-              ))}
-            </div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 2, marginTop: 2 }}>
-              <button className="st-toggle" style={{ fontSize: 10 }} onClick={() => { const n = { ...camera, cx: camera.cx - 160 / camera.ppu }; setCamera(n); void refreshFromKernel(n); }}>←</button>
-              <button className="st-toggle" style={{ fontSize: 10 }} onClick={() => void zoomExtents()}>⌖</button>
-              <button className="st-toggle" style={{ fontSize: 10 }} onClick={() => { const n = { ...camera, cx: camera.cx + 160 / camera.ppu }; setCamera(n); void refreshFromKernel(n); }}>→</button>
+              </div>
+            )}
+
+            {/* Main Command Input Row */}
+            <div className="cad-float-input-row">
+              <span className="cad-float-prompt">
+                {activeGrip
+                  ? "GRIP"
+                  : tool === "select"
+                    ? "CMD"
+                    : tool.toUpperCase()}
+              </span>
+              <input
+                ref={cliInputRef}
+                className="cad-float-input"
+                value={cliText}
+                onChange={(e) => {
+                  setCliText(e.target.value);
+                  setAcIndex(0);
+                }}
+                onKeyDown={onCliKeyDown}
+                placeholder={
+                  isFa
+                    ? "دستور (L, PL, C, M, O, TR, F, DIM) یا عدد/مختصات (5 | 10,5 | @4<45)..."
+                    : "Command (L, PL, C, M, O, TR, F, DIM) or distance/coords (5 | 10,5 | @4<45)..."
+                }
+              />
             </div>
           </div>
 
@@ -3417,131 +3588,183 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, them
           )}
         </div>
 
-        {/* Docked Layer Manager / Properties / DimStyle Panel */}
+        {/* Right Collapsible Dual-Stack Inspector Dock (Layers + Properties simultaneously) */}
         {sidePanel !== "none" && (
-          <aside className="drafting-panel">
-            <div className="drafting-panel-header">
-              <span>
-                {sidePanel === "layers"
-                  ? isFa
-                    ? "مدیریت لایه‌ها (LA)"
-                    : "Layer Manager"
-                  : sidePanel === "dimstyle"
-                    ? isFa
-                      ? "سبک اندازه‌گذاری (DIMSTYLE)"
-                      : "Dimension Style"
-                    : sidePanel === "blocks"
-                      ? isFa
-                        ? "کتابخانه بلوک‌ها (INSERT)"
-                        : "Block Palette"
-                      : isFa
-                        ? "ویژگی‌ها (Properties)"
-                        : "Properties"}
-              </span>
-              <div style={{ display: "flex", gap: 4 }}>
-                {sidePanel === "layers" && (
-                  <button className="btn" style={{ padding: "2px 7px", fontSize: 11 }} onClick={() => void addNewLayer()}>
-                    +
-                  </button>
-                )}
-                <button onClick={() => setSidePanel("none")}>✕</button>
-              </div>
+          <aside className="cad-inspector-dock">
+            <div className="cad-inspector-tabs">
+              <button
+                className={`cad-insp-tab ${inspectorTab === "inspector" ? "active" : ""}`}
+                onClick={() => setSidePanel("layers")}
+              >
+                {isFa ? "لایه‌ها و ویژگی‌ها" : "Inspector"}
+              </button>
+              <button
+                className={`cad-insp-tab ${inspectorTab === "blocks" ? "active" : ""}`}
+                onClick={() => setSidePanel("blocks")}
+              >
+                {isFa ? "بلوک‌ها" : "Blocks"}
+              </button>
+              <button
+                className={`cad-insp-tab ${inspectorTab === "dimstyle" ? "active" : ""}`}
+                onClick={() => setSidePanel("dimstyle")}
+              >
+                {isFa ? "اندازه" : "DimStyle"}
+              </button>
+              <button className="cad-insp-close" onClick={() => setSidePanel("none")} title={isFa ? "بستن پنل" : "Close Dock"}>
+                ✕
+              </button>
             </div>
 
-            {sidePanel === "layers" && (
-              <div className="drafting-layer-list">
-                {(summary?.layers ?? []).map((l) => (
-                  <div
-                    key={l.name}
-                    className={`drafting-layer-row ${summary?.current_layer === l.name ? "current" : ""}`}
-                    onClick={async () => {
-                      await invoke("cad_set_current_layer", { name: l.name });
-                      await refreshFromKernel();
-                    }}
-                  >
-                    <input
-                      type="color"
-                      value={rgbToHex(l.color)}
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={(e) => void changeLayerColor(l, e.target.value)}
-                      style={{ width: 18, height: 18, border: "none", background: "transparent", cursor: "pointer" }}
-                    />
-                    <span className="drafting-layer-name">{l.name}</span>
-                    <button
-                      className={`mini-flag ${l.on ? "on" : ""}`}
-                      title="On/Off"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void toggleLayerFlag(l, "on");
-                      }}
-                    >
-                      {l.on ? "👁" : "—"}
+            {inspectorTab === "inspector" && (
+              <div className="cad-dual-stack">
+                {/* Top Half: Layers */}
+                <div className="cad-stack-pane cad-layers-pane">
+                  <div className="cad-pane-header">
+                    <span>{isFa ? "لایه‌ها (Layers)" : "Layers"}</span>
+                    <button className="cad-pane-action" onClick={() => void addNewLayer()} title={isFa ? "افزودن لایه جدید" : "Add Layer"}>
+                      + {isFa ? "جدید" : "New"}
                     </button>
-                    <button
-                      className={`mini-flag ${l.frozen ? "warn" : ""}`}
-                      title="Freeze"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void toggleLayerFlag(l, "frozen");
-                      }}
-                    >
-                      ❄
-                    </button>
-                    <button
-                      className={`mini-flag ${l.locked ? "warn" : ""}`}
-                      title="Lock"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void toggleLayerFlag(l, "locked");
-                      }}
-                    >
-                      🔒
-                    </button>
-                    {l.name !== "0" && (
-                      <button
-                        className="mini-flag warn"
-                        title={isFa ? "حذف لایه" : "Delete Layer"}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void deleteLayer(l.name);
+                  </div>
+                  <div className="drafting-layer-list">
+                    {(summary?.layers ?? []).map((l) => (
+                      <div
+                        key={l.name}
+                        className={`drafting-layer-row ${summary?.current_layer === l.name ? "current" : ""}`}
+                        onClick={async () => {
+                          await invoke("cad_set_current_layer", { name: l.name });
+                          await refreshFromKernel();
                         }}
                       >
-                        ✕
-                      </button>
+                        <input
+                          type="color"
+                          value={rgbToHex(l.color)}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => void changeLayerColor(l, e.target.value)}
+                          style={{ width: 16, height: 16, border: "none", background: "transparent", cursor: "pointer", padding: 0 }}
+                        />
+                        <span className="drafting-layer-name">{l.name}</span>
+                        <button
+                          className={`mini-flag ${l.on ? "on" : ""}`}
+                          title="On/Off"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void toggleLayerFlag(l, "on");
+                          }}
+                        >
+                          {l.on ? "👁" : "—"}
+                        </button>
+                        <button
+                          className={`mini-flag ${l.frozen ? "warn" : ""}`}
+                          title="Freeze"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void toggleLayerFlag(l, "frozen");
+                          }}
+                        >
+                          ❄
+                        </button>
+                        <button
+                          className={`mini-flag ${l.locked ? "warn" : ""}`}
+                          title="Lock"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void toggleLayerFlag(l, "locked");
+                          }}
+                        >
+                          🔒
+                        </button>
+                        {l.name !== "0" && (
+                          <button
+                            className="mini-flag warn"
+                            title={isFa ? "حذف لایه" : "Delete Layer"}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void deleteLayer(l.name);
+                            }}
+                          >
+                            ✕
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Bottom Half: Live Properties Inspector */}
+                <div className="cad-stack-pane cad-props-pane">
+                  <div className="cad-pane-header">
+                    <span>{isFa ? "ویژگی‌ها (Properties)" : "Properties"}</span>
+                    {selectedIds.size > 0 && (
+                      <span className="cad-sel-badge">{selectedIds.size}</span>
                     )}
                   </div>
-                ))}
-              </div>
-            )}
-
-            {sidePanel === "properties" && (
-              <div style={{ padding: 12, display: "flex", flexDirection: "column", gap: 8 }}>
-                {selectedEntity ? (
-                  <>
-                    <div><strong>ID:</strong> #{selectedEntity.id}</div>
-                    <div><strong>{isFa ? "نوع:" : "Type:"}</strong> {selectedEntity.geom.type.toUpperCase()}</div>
-                    <div><strong>{isFa ? "لایه:" : "Layer:"}</strong> {selectedEntity.layer}</div>
-                    <div>
-                      <strong>{isFa ? "طول / محیط:" : "Length:"}</strong>{" "}
-                      {entityLength(selectedEntity)?.toFixed(3) ?? "—"} {summary?.units ?? "m"}
-                    </div>
-                    <div><strong>Linetype Scale:</strong> {selectedEntity.ltscale}</div>
-                  </>
-                ) : (
-                  <div style={{ opacity: 0.7 }}>
-                    {selectedIds.size > 1
-                      ? `${selectedIds.size} ${isFa ? "موجودیت انتخاب شده" : "entities selected"}`
-                      : isFa
-                        ? "هیچ موجودیتی انتخاب نشده است."
-                        : "No selection."}
+                  <div className="cad-props-body">
+                    {selectedEntity ? (
+                      <div className="cad-props-grid">
+                        <div className="cad-prop-row">
+                          <span className="cad-prop-k">ID</span>
+                          <span className="cad-prop-v">#{selectedEntity.id}</span>
+                        </div>
+                        <div className="cad-prop-row">
+                          <span className="cad-prop-k">{isFa ? "نوع" : "Type"}</span>
+                          <span className="cad-prop-v">{selectedEntity.geom.type.toUpperCase()}</span>
+                        </div>
+                        <div className="cad-prop-row">
+                          <span className="cad-prop-k">{isFa ? "لایه" : "Layer"}</span>
+                          <span className="cad-prop-v">{selectedEntity.layer}</span>
+                        </div>
+                        <div className="cad-prop-row">
+                          <span className="cad-prop-k">{isFa ? "طول / محیط" : "Length"}</span>
+                          <span className="cad-prop-v">
+                            {entityLength(selectedEntity)?.toFixed(3) ?? "—"} {summary?.units ?? "m"}
+                          </span>
+                        </div>
+                        {selectedEntity.geom.type === "circle" && (
+                          <div className="cad-prop-row">
+                            <span className="cad-prop-k">{isFa ? "شعاع" : "Radius"}</span>
+                            <span className="cad-prop-v">
+                              {selectedEntity.geom.radius.toFixed(3)} {summary?.units ?? "m"}
+                            </span>
+                          </div>
+                        )}
+                        <div className="cad-prop-row">
+                          <span className="cad-prop-k">LT Scale</span>
+                          <span className="cad-prop-v">{selectedEntity.ltscale}</span>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="cad-props-grid">
+                        <div className="cad-prop-row">
+                          <span className="cad-prop-k">{isFa ? "وضعیت" : "Selection"}</span>
+                          <span className="cad-prop-v">
+                            {selectedIds.size > 1
+                              ? `${selectedIds.size} ${isFa ? "موجودیت" : "objects"}`
+                              : isFa
+                                ? "انتخاب نشده"
+                                : "None"}
+                          </span>
+                        </div>
+                        <div className="cad-prop-row">
+                          <span className="cad-prop-k">{isFa ? "لایه فعال" : "Active Layer"}</span>
+                          <span className="cad-prop-v">{summary?.current_layer ?? "0"}</span>
+                        </div>
+                        <div className="cad-prop-row">
+                          <span className="cad-prop-k">{isFa ? "مقیاس" : "Scale"}</span>
+                          <span className="cad-prop-v">{activeScaleLabel}</span>
+                        </div>
+                        <div className="cad-prop-row">
+                          <span className="cad-prop-k">{isFa ? "کل موجودیت‌ها" : "Entities"}</span>
+                          <span className="cad-prop-v">{summary?.entity_count ?? 0}</span>
+                        </div>
+                      </div>
+                    )}
                   </div>
-                )}
+                </div>
               </div>
             )}
 
-
-            {sidePanel === "blocks" && (
-              <div style={{ padding: 10, display: "flex", flexDirection: "column", gap: 8, overflowY: "auto" }}>
+            {inspectorTab === "blocks" && (
+              <div style={{ padding: 10, display: "flex", flexDirection: "column", gap: 8, overflowY: "auto", flex: 1 }}>
                 <div style={{ display: "flex", gap: 6 }}>
                   <label className="drafting-inline-field">
                     <span>Scale:</span>
@@ -3584,7 +3807,7 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, them
                     </button>
                   ))}
                 </div>
-                <div style={{ borderTop: "1px solid #2a3345", paddingTop: 8 }}>
+                <div style={{ borderTop: "1px solid var(--border)", paddingTop: 8 }}>
                   <div style={{ fontSize: 11, opacity: 0.8, marginBottom: 4 }}>
                     {isFa ? "الگوی هاشور (Hatch Pattern):" : "Hatch Pattern:"}
                   </div>
@@ -3605,8 +3828,8 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, them
               </div>
             )}
 
-            {sidePanel === "dimstyle" && (
-              <div style={{ padding: 12, display: "flex", flexDirection: "column", gap: 10 }}>
+            {inspectorTab === "dimstyle" && (
+              <div style={{ padding: 12, display: "flex", flexDirection: "column", gap: 10, overflowY: "auto", flex: 1 }}>
                 <label className="drafting-inline-field" style={{ justifyContent: "space-between" }}>
                   <span>{isFa ? "اندازه فلش:" : "Arrow Size:"}</span>
                   <input
@@ -3684,15 +3907,14 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, them
         )}
       </div>
 
-
       {showDwgGuide && (
-        <div style={{ background: "var(--panel-alt)", borderTop: "1px solid var(--accent)", color: "var(--text)", padding: "8px 14px", fontSize: 12, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+        <div className="cad-dwg-banner">
           <span>
             {isFa
               ? "فرمت DWG بسته و اختصاصی است. در حالت ترسیم فنی، از DXF 2013 استفاده کنید؛ برای تبدیل رایگان DWG به DXF از ODA File Converter یا LibreCAD استفاده کنید."
               : "DWG is a proprietary format. Drafting Mode uses open DXF 2013 (AC1027); convert DWG to DXF with free ODA File Converter or LibreCAD."}
           </span>
-          <button className="btn" onClick={() => setShowDwgGuide(false)}>✕</button>
+          <button className="cad-icon-btn" onClick={() => setShowDwgGuide(false)}>✕</button>
         </div>
       )}
 
@@ -3736,7 +3958,6 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, them
           e.target.value = "";
         }}
       />
-
       <input
         ref={underlayInputRef}
         type="file"
@@ -3762,88 +3983,79 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, them
         }}
       />
 
-      {/* AutoCAD Command Line */}
-      <div className="drafting-cli">
-        <div className="drafting-cli-log">
-          {cliLog.slice(-3).map((line, i) => (
-            <div key={i}>{line}</div>
-          ))}
+      {/* Unified Bottom Status Bar with Model / Layout1 Tabs */}
+      <footer className="cad-bottombar">
+        <div className="cad-space-tabs">
+          <button
+            className={`cad-space-tab ${spaceMode === "model" ? "active" : ""}`}
+            onClick={() => setSpaceMode("model")}
+          >
+            Model
+          </button>
+          <button
+            className={`cad-space-tab ${spaceMode === "layout1" ? "active" : ""}`}
+            onClick={() => setSpaceMode("layout1")}
+          >
+            Layout1
+          </button>
+          {spaceMode === "layout1" && (
+            <select
+              className="cad-status-select"
+              title={isFa ? "اندازه کاغذ" : "Paper Size"}
+              value={summary?.layouts?.[0]?.paper ?? "A3"}
+              onChange={async (e) => {
+                const lay = summary?.layouts?.[0];
+                if (!lay) return;
+                await invoke("cad_upsert_layout", {
+                  layout: { ...lay, paper: e.target.value as PaperSize },
+                });
+                await refreshFromKernel();
+              }}
+            >
+              <option value="A4">A4</option>
+              <option value="A3">A3</option>
+              <option value="A2">A2</option>
+              <option value="A1">A1</option>
+            </select>
+          )}
         </div>
-        <div className="drafting-cli-row">
-          <span className="drafting-cli-prompt">
-            {activeGrip
-              ? "GRIP >"
-              : tool === "select"
-                ? "Command:"
-                : `${tool.toUpperCase()} >`}
-          </span>
-          <input
-            ref={cliInputRef}
-            className="drafting-cli-input"
-            value={cliText}
-            onChange={(e) => setCliText(e.target.value)}
-            onKeyDown={onCliKeyDown}
-            placeholder={
-              isFa
-                ? "دستور (L, M, CO, RO, O, TR, F, DIM) یا مختصات (10,5 | @5,0 | @4<45)..."
-                : "Type command (L, M, CO, RO, O, TR, F, DIM) or coords (10,5 | @5,0 | @4<45)..."
-            }
-          />
-        </div>
-      </div>
 
-      {/* AutoCAD Status Bar */}
-      <div className="drafting-statusbar">
-        <span className="drafting-coords">
-          X: {cursorWorld.x.toFixed(3)} &nbsp; Y: {cursorWorld.y.toFixed(3)} ({summary?.units ?? "m"})
+        <span className="cad-coords">
+          X {cursorWorld.x.toFixed(3)} &nbsp; Y {cursorWorld.y.toFixed(3)} ({summary?.units ?? "m"})
+          <span className="cad-coords-sep">•</span>
+          {summary?.entity_count ?? 0} {isFa ? "موجودیت" : "entities"}
         </span>
-        <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-          <button className={`st-toggle ${showGrid ? "active" : ""}`} onClick={() => setShowGrid((v) => !v)}>
-            GRID (F7)
+
+        <div className="cad-status-toggles">
+          <button className={`st-toggle ${showGrid ? "active" : ""}`} onClick={() => setShowGrid((v) => !v)} title="F7">
+            GRID
           </button>
-          <button className={`st-toggle ${gridSnap ? "active" : ""}`} onClick={() => setGridSnap((v) => !v)}>
-            SNAP (F9)
+          <button className={`st-toggle ${gridSnap ? "active" : ""}`} onClick={() => setGridSnap((v) => !v)} title="F9">
+            SNAP
           </button>
-          <button className={`st-toggle ${ortho ? "active" : ""}`} onClick={() => setOrtho((v) => !v)}>
-            ORTHO (F8)
+          <button className={`st-toggle ${ortho ? "active" : ""}`} onClick={() => setOrtho((v) => !v)} title="F8">
+            ORTHO
           </button>
-          <button className={`st-toggle ${polar ? "active" : ""}`} onClick={() => setPolar((v) => !v)}>
-            POLAR (F10)
+          <button className={`st-toggle ${polar ? "active" : ""}`} onClick={() => setPolar((v) => !v)} title="F10">
+            POLAR
           </button>
-          <button className={`st-toggle ${osnapEnabled ? "active" : ""}`} onClick={() => setOsnapEnabled((v) => !v)}>
-            OSNAP (F3)
+          <button className={`st-toggle ${osnapEnabled ? "active" : ""}`} onClick={() => setOsnapEnabled((v) => !v)} title="F3">
+            OSNAP
           </button>
-          <button className={`st-toggle ${dynamicInput ? "active" : ""}`} onClick={() => setDynamicInput((v) => !v)}>
-            DYN (F12)
+          <button className={`st-toggle ${dynamicInput ? "active" : ""}`} onClick={() => setDynamicInput((v) => !v)} title="F12">
+            DYN
           </button>
           <button className={`st-toggle ${trackingEnabled ? "active" : ""}`} onClick={() => setTrackingEnabled((v) => !v)} title={isFa ? "خطوط تراز هوشمند (OTRACK)" : "Alignment Tracking Guides"}>
             OTRACK
           </button>
-          <button className={`st-toggle ${showLineweight ? "active" : ""}`} onClick={() => setShowLineweight((v) => !v)}>
+          <button className={`st-toggle ${showLineweight ? "active" : ""}`} onClick={() => setShowLineweight((v) => !v)} title="Lineweight">
             LWT
           </button>
           <select
-            className="select"
+            className="cad-status-select"
             title={isFa ? "مقیاس ترسیم فنی" : "Drafting Scale"}
-            value={summary?.layouts?.[0]?.title_block.scale_label ?? drawingScale}
-            onChange={async (e) => {
-              const val = e.target.value;
-              setDrawingScale(val);
-              const lay = summary?.layouts?.[0];
-              if (lay) {
-                const denom = Number(val.split(":")[1]) || 100;
-                await invoke("cad_upsert_layout", {
-                  layout: {
-                    ...lay,
-                    viewports: lay.viewports.map((v) => ({ ...v, scale_denom: denom })),
-                    title_block: { ...lay.title_block, scale_label: val },
-                  },
-                });
-                await refreshFromKernel();
-              }
-              pushLog(`SCALE: set drawing scale to ${val}.`);
-            }}
-            style={{ fontSize: 11, padding: "2px 6px", height: 22 }}
+            value={activeScaleLabel}
+            onChange={(e) => void handleScaleChange(e.target.value)}
           >
             <option value="1:1">1:1</option>
             <option value="1:5">1:5</option>
@@ -3856,10 +4068,7 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, them
             <option value="1:500">1:500</option>
           </select>
         </div>
-        <span style={{ opacity: 0.72 }}>
-          {summary?.entity_count ?? 0} {isFa ? "موجودیت" : "entities"}
-        </span>
-      </div>
+      </footer>
     </div>
   );
 };
