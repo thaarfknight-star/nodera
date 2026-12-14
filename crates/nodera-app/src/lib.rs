@@ -381,13 +381,13 @@ async fn open_nodera_dialog(
     let picked =
         tauri::async_runtime::spawn_blocking(move || -> Result<Option<PickedFile>, String> {
             let Some(path) = rfd::FileDialog::new()
-            .add_filter("Nodera Files", &["nodera", "nodera3d", "noderaview"])
-            .add_filter("Nodera 3D Scene", &["nodera3d"])
-            .add_filter("Nodera Diagram & Viewer", &["nodera", "noderaview"])
-            .pick_file()
-        else {
-            return Ok(None);
-        };
+                .add_filter("Nodera Files", &["nodera", "nodera3d", "noderaview"])
+                .add_filter("Nodera 3D Scene", &["nodera3d"])
+                .add_filter("Nodera Diagram & Viewer", &["nodera", "noderaview"])
+                .pick_file()
+            else {
+                return Ok(None);
+            };
             let path_str = path.display().to_string();
             if is_nodera3d_path(&path) {
                 let raw = std::fs::read_to_string(&path)
