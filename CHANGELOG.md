@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.25.0] - 2026-12-14
+
+### Native `.nodera3d` 3D Scene Save & Open (with Embedded 2D Floor Plan)
+- **Save & Open `.nodera3d` Scenes**: Added `n3d_export_scene_json` and `n3d_import_scene_json` in `nodera-3d` / `nodera-app` plus **Open `.nodera3d`** and **Save `.nodera3d`** toolbar actions in Nodera3D Studio.
+- **Embedded 2D Floor Plan Underlay & Auto-Framing**: `.nodera3d` files preserve all 3D buildings, wall cutouts, equipment, CCTV FOV metadata, 3D cable runs, lights, and an optional embedded 2D floor plan texture (`plan_2d`), automatically framing the orbit camera on load.
+
 ## [1.24.0] - 2026-12-09
 
 ### Drafting Studio UI/UX Overhaul (ترسیم فنی مدرن با الهام از CADCraft)

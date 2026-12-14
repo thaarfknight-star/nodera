@@ -17,7 +17,9 @@ pub use equipment::{generate_equipment_mesh, EquipmentKind};
 pub use export::{export_gltf, export_obj, export_stl};
 pub use math::{Aabb, Ray, Vec3};
 pub use mesh::{generate_primitive_mesh, MeshData, PrimitiveSpec};
-pub use scene::{Light3D, NodeKind, PbrMaterial, Scene3D, SceneNode, SceneSnapshot};
+pub use scene::{
+    Light3D, NodeKind, PbrMaterial, SavedPlan2D, SavedScene3D, Scene3D, SceneNode, SceneSnapshot,
+};
 
 #[cfg(test)]
 mod tests {
@@ -207,5 +209,31 @@ mod tests {
         assert!(stl.starts_with("solid Nodera3D") && stl.contains("facet normal"));
         let gltf = export_gltf(&scene);
         assert!(gltf.contains(r#""version":"2.0""#) && gltf.contains("pbrMetallicRoughness"));
+    }
+
+    #[test]
+    fn saved_scene_3d_json_round_trip() {
+        let mut scene = Scene3D::new();
+        let presets = PbrMaterial::presets();
+        let cam = scene.add_equipment(
+            "CAM-01".into(),
+            EquipmentKind::CameraBullet,
+            Vec3::new(3.0, 3.2, -4.0),
+            Vec3::new(0.0, 45.0, 0.0),
+            presets[3].clone(),
+        );
+        let plan = SavedPlan2D {
+            name: "Test Plan".into(),
+            width_m: 40.0,
+            depth_m: 56.6,
+            opacity: 0.9,
+            visible: true,
+            data_url: "data:image/png;base64,AA==".into(),
+        };
+        let saved = scene.to_saved_scene("Azadi 3D".into(), Some(plan));
+        let mut restored = Scene3D::new();
+        let restored_plan = restored.load_saved_scene(saved).expect("load");
+        assert!(restored.nodes.contains_key(&cam.id));
+        assert_eq!(restored_plan.unwrap().name, "Test Plan");
     }
 }
