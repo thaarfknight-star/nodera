@@ -120,6 +120,8 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
   // Custom Textures per node + Imported 2D Floor Plan from Drafting
   const [nodeTextures, setNodeTextures] = useState<Record<number, NodeTextureMeta>>({});
   const [importedPlan2d, setImportedPlan2d] = useState<ImportedPlan2D | null>(null);
+  const plan2dDataUrlRef = useRef<string | null>(null);
+  const scene3dInputRef = useRef<HTMLInputElement | null>(null);
 
   // Parametric Creation Configurator State (for configurable Wall, Stairs, Column, Floor, Primitives)
   const [builderType, setBuilderType] = useState<BuilderItemType | null>(null);
@@ -548,6 +550,7 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
       const texH = Math.max(320, Math.min(2048, Math.round((texW * depthM) / widthM)));
       const pngDataUrl = await rasterizeSvgToPngDataUrl(cleanSvg, texW, texH, isDark);
 
+      plan2dDataUrlRef.current = pngDataUrl;
       const texKey = `drafting-plan-2d-${Date.now()}`;
       rendererRef.current?.uploadTexture(texKey, pngDataUrl, true, () => {
         setRenderTick((t) => t + 1);
@@ -698,6 +701,90 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
       setStatusMsg(isFa ? `مدل سه‌بعدی با فرمت ${fmt.toUpperCase()} ذخیره شد.` : `Exported 3D scene as ${fmt.toUpperCase()}.`);
     },
     [downloadFile, isFa],
+  );
+
+  const saveScene3dFile = useCallback(async () => {
+    try {
+      const plan2d =
+        importedPlan2d && plan2dDataUrlRef.current
+          ? {
+              name: importedPlan2d.name,
+              width_m: importedPlan2d.widthM,
+              depth_m: importedPlan2d.depthM,
+              opacity: importedPlan2d.opacity,
+              visible: importedPlan2d.visible,
+              data_url: plan2dDataUrlRef.current,
+            }
+          : null;
+      const json = await invoke<string>("n3d_export_scene_json", {
+        title: importedPlan2d?.name || "Nodera 3D Scene",
+        plan2d,
+      });
+      downloadFile("nodera-scene.nodera3d", json, "application/json;charset=utf-8");
+      setStatusMsg(isFa ? "صحنه سه‌بعدی با فرمت .nodera3d ذخیره شد." : "Saved 3D scene (.nodera3d).");
+    } catch (err) {
+      setStatusMsg(isFa ? `خطا در ذخیره صحنه سه‌بعدی: ${String(err)}` : `Save failed: ${String(err)}`);
+    }
+  }, [downloadFile, importedPlan2d, isFa]);
+
+  const handleOpenScene3dSelected = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = "";
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const restoredPlan = await invoke<{
+          name: string;
+          width_m: number;
+          depth_m: number;
+          opacity: number;
+          visible: boolean;
+          data_url: string;
+        } | null>("n3d_import_scene_json", { json: text });
+        meshKeysRef.current.clear();
+        setSelectedId(null);
+        setCoverage(null);
+        setCameraViewId(null);
+        setWalkthrough(null);
+        if (restoredPlan && restoredPlan.data_url) {
+          plan2dDataUrlRef.current = restoredPlan.data_url;
+          const texKey = `imported-plan-2d-${Date.now()}`;
+          rendererRef.current?.uploadTexture(texKey, restoredPlan.data_url, true, () => {
+            setRenderTick((t) => t + 1);
+          });
+          setImportedPlan2d({
+            textureKey: texKey,
+            name: restoredPlan.name,
+            widthM: restoredPlan.width_m,
+            depthM: restoredPlan.depth_m,
+            opacity: restoredPlan.opacity,
+            visible: restoredPlan.visible,
+          });
+          const maxDim = Math.max(restoredPlan.width_m, restoredPlan.depth_m, 14);
+          setCamera((c) => ({
+            ...c,
+            target: { x: 0, y: 1.5, z: 0 },
+            distance: Math.min(95, maxDim * 0.95),
+            pitch: 0.72,
+            yaw: 0.52,
+            ortho: false,
+          }));
+        } else {
+          plan2dDataUrlRef.current = null;
+          setImportedPlan2d(null);
+        }
+        await refreshScene();
+        setStatusMsg(
+          isFa ? `صحنه سه‌بعدی «${file.name}» با موفقیت باز شد.` : `Loaded 3D scene "${file.name}".`,
+        );
+      } catch (err) {
+        setStatusMsg(
+          isFa ? `خطا در باز کردن فایل سه‌بعدی: ${String(err)}` : `Failed opening 3D scene: ${String(err)}`,
+        );
+      }
+    },
+    [isFa, refreshScene],
   );
 
   const runCoverageAnalysis = useCallback(async () => {
@@ -995,6 +1082,13 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
         style={{ display: "none" }}
         onChange={handleTextureFileSelected}
       />
+      <input
+        ref={scene3dInputRef}
+        type="file"
+        accept=".nodera3d,.json,application/json"
+        style={{ display: "none" }}
+        onChange={(e) => void handleOpenScene3dSelected(e)}
+      />
 
       {/* Top Nodera3D Toolbar (Unified Nodera Theme) */}
       <div className="drafting-ribbon">
@@ -1035,6 +1129,12 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
               </button>
               <button className="btn net-bridge" onClick={() => void import2DPlanFromDrafting()}>
                 📐 {isFa ? "وارد کردن پلان ۲بعدی از ترسیم فنی" : "Import 2D Plan"}
+              </button>
+              <button className="btn" onClick={() => scene3dInputRef.current?.click()}>
+                📂 {isFa ? "باز کردن .nodera3d" : "Open .nodera3d"}
+              </button>
+              <button className="btn" onClick={() => void saveScene3dFile()}>
+                💾 {isFa ? "ذخیره .nodera3d" : "Save .nodera3d"}
               </button>
               {importedPlan2d && (
                 <>
@@ -1148,6 +1248,12 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
               </button>
               <button className={`btn ${turntable ? "active" : ""}`} onClick={() => setTurntable((v) => !v)}>
                 🔄 Turntable 360°
+              </button>
+              <button className="btn" onClick={() => scene3dInputRef.current?.click()}>
+                📂 {isFa ? "باز کردن .nodera3d" : "Open .nodera3d"}
+              </button>
+              <button className="btn" onClick={() => void saveScene3dFile()}>
+                💾 {isFa ? "ذخیره .nodera3d" : "Save .nodera3d"}
               </button>
               <button className="btn" onClick={() => void export3dFormat("gltf")}>
                 ⬇ glTF 2.0

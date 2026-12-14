@@ -1346,6 +1346,28 @@ fn n3d_export_gltf(state: tauri::State<'_, AppState>) -> String {
     nodera_3d::export_gltf(&scene)
 }
 
+#[tauri::command]
+fn n3d_export_scene_json(
+    state: tauri::State<'_, AppState>,
+    title: Option<String>,
+    plan_2d: Option<nodera_3d::SavedPlan2D>,
+) -> Result<String, String> {
+    let scene = state.scene3d.lock().unwrap();
+    let saved = scene.to_saved_scene(title.unwrap_or_else(|| "Nodera 3D Scene".into()), plan_2d);
+    serde_json::to_string_pretty(&saved).map_err(|e| format!("Failed serializing 3D scene: {e}"))
+}
+
+#[tauri::command]
+fn n3d_import_scene_json(
+    state: tauri::State<'_, AppState>,
+    json: String,
+) -> Result<Option<nodera_3d::SavedPlan2D>, String> {
+    let saved: nodera_3d::SavedScene3D =
+        serde_json::from_str(&json).map_err(|e| format!("Invalid .nodera3d scene file: {e}"))?;
+    let mut scene = state.scene3d.lock().unwrap();
+    scene.load_saved_scene(saved)
+}
+
 pub fn run() {
     let initial_file = extract_launch_nodera_arg();
     let app_state = AppState {
@@ -1472,6 +1494,8 @@ pub fn run() {
             n3d_export_obj,
             n3d_export_stl,
             n3d_export_gltf,
+            n3d_export_scene_json,
+            n3d_import_scene_json,
             import_vsdx_dialog,
             export_vsdx_dialog,
             export_diagram_dialog,

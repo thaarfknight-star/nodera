@@ -139,6 +139,30 @@ pub struct Light3D {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedPlan2D {
+    pub name: String,
+    pub width_m: f32,
+    pub depth_m: f32,
+    pub opacity: f32,
+    pub visible: bool,
+    pub data_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedScene3D {
+    pub format_version: u32,
+    #[serde(default)]
+    pub title: String,
+    pub nodes: Vec<SceneNode>,
+    #[serde(default)]
+    pub cables: Vec<CableRun3D>,
+    #[serde(default)]
+    pub lights: Vec<Light3D>,
+    #[serde(default)]
+    pub plan_2d: Option<SavedPlan2D>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SceneSnapshot {
     pub nodes: Vec<SceneNode>,
     pub cables: Vec<CableRun3D>,
@@ -646,5 +670,44 @@ impl Scene3D {
         let inv = self.apply_inverse(op);
         self.undo_stack.push(inv);
         true
+    }
+
+    pub fn to_saved_scene(&self, title: String, plan_2d: Option<SavedPlan2D>) -> SavedScene3D {
+        let mut nodes: Vec<SceneNode> = self.nodes.values().cloned().collect();
+        nodes.sort_by_key(|n| n.id);
+        SavedScene3D {
+            format_version: 1,
+            title,
+            nodes,
+            cables: self.cables.clone(),
+            lights: self.lights.clone(),
+            plan_2d,
+        }
+    }
+
+    pub fn load_saved_scene(&mut self, saved: SavedScene3D) -> Result<Option<SavedPlan2D>, String> {
+        if saved.format_version == 0 || saved.format_version > 1 {
+            return Err(format!(
+                "Unsupported .nodera3d format version {}",
+                saved.format_version
+            ));
+        }
+        self.nodes.clear();
+        let mut max_id = 0u64;
+        for node in saved.nodes {
+            max_id = max_id.max(node.id);
+            self.nodes.insert(node.id, node);
+        }
+        for cable in &saved.cables {
+            max_id = max_id.max(cable.id);
+        }
+        self.cables = saved.cables;
+        if !saved.lights.is_empty() {
+            self.lights = saved.lights;
+        }
+        self.next_id = max_id.saturating_add(1);
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+        Ok(saved.plan_2d)
     }
 }
