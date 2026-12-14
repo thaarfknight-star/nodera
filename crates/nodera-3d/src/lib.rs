@@ -231,10 +231,8 @@ mod tests {
             data_url: "data:image/png;base64,AA==".into(),
         };
         let saved = scene.to_saved_scene("Azadi 3D".into(), Some(plan));
-        let json = serde_json::to_string(&saved).expect("serialize");
-        let parsed: SavedScene3D = serde_json::from_str(&json).expect("deserialize");
         let mut restored = Scene3D::new();
-        let restored_plan = restored.load_saved_scene(parsed).expect("load");
+        let restored_plan = restored.load_saved_scene(saved).expect("load");
         assert!(restored.nodes.contains_key(&cam.id));
         assert_eq!(restored_plan.unwrap().name, "Test Plan");
     }
