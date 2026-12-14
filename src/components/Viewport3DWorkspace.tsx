@@ -9,8 +9,10 @@ import {
   type CoverageReport,
   type DisplayMode3D,
   type EquipmentKind,
+  type ExternalScene3D,
   type GizmoMode3D,
   type ImportedPlan2D,
+  type SavedPlan2D,
   type MeshData,
   type NodeKind,
   type NodeTextureMeta,
@@ -28,6 +30,8 @@ import { NoderaWebGL2Renderer } from "../three/webglRenderer";
 interface Viewport3DWorkspaceProps {
   lang: "fa" | "en";
   themeMode: "dark" | "light";
+  externalScene?: ExternalScene3D | null;
+  onSceneOpened?: (path: string) => void;
 }
 
 type BuilderItemType =
@@ -90,7 +94,7 @@ async function rasterizeSvgToPngDataUrl(svg: string, widthPx: number, heightPx: 
   }
 }
 
-export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, themeMode }) => {
+export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, themeMode, externalScene = null, onSceneOpened }) => {
   const isFa = lang === "fa";
   const isDark = themeMode === "dark";
 
@@ -703,9 +707,61 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
     [downloadFile, isFa],
   );
 
+  const appliedExternalNonceRef = useRef<number>(0);
+
+  const applyRestoredScene3d = useCallback(
+    async (restoredPlan: SavedPlan2D | null, displayName: string) => {
+      meshKeysRef.current.clear();
+      setSelectedId(null);
+      setCoverage(null);
+      setCameraViewId(null);
+      setWalkthrough(null);
+      if (restoredPlan && restoredPlan.data_url) {
+        plan2dDataUrlRef.current = restoredPlan.data_url;
+        const texKey = `imported-plan-2d-${Date.now()}`;
+        rendererRef.current?.uploadTexture(texKey, restoredPlan.data_url, true, () => {
+          setRenderTick((t) => t + 1);
+        });
+        setImportedPlan2d({
+          textureKey: texKey,
+          name: restoredPlan.name,
+          widthM: restoredPlan.width_m,
+          depthM: restoredPlan.depth_m,
+          opacity: restoredPlan.opacity,
+          visible: restoredPlan.visible,
+        });
+        const maxDim = Math.max(restoredPlan.width_m, restoredPlan.depth_m, 14);
+        setCamera((c) => ({
+          ...c,
+          target: { x: 0, y: 1.5, z: 0 },
+          distance: Math.min(95, maxDim * 0.95),
+          pitch: 0.72,
+          yaw: 0.52,
+          ortho: false,
+        }));
+      } else {
+        plan2dDataUrlRef.current = null;
+        setImportedPlan2d(null);
+      }
+      await refreshScene();
+      setStatusMsg(
+        isFa ? `صحنه سه‌بعدی «${displayName}» با موفقیت باز شد.` : `Loaded 3D scene "${displayName}".`,
+      );
+    },
+    [isFa, refreshScene],
+  );
+
+  useEffect(() => {
+    if (!externalScene || externalScene.nonce === appliedExternalNonceRef.current) return;
+    appliedExternalNonceRef.current = externalScene.nonce;
+    const displayName =
+      externalScene.path?.split(/[\\/]/).pop() || externalScene.title || "Nodera 3D Scene";
+    void applyRestoredScene3d(externalScene.plan_2d, displayName);
+  }, [externalScene, applyRestoredScene3d]);
+
   const saveScene3dFile = useCallback(async () => {
     try {
-      const plan2d =
+      const plan2d: SavedPlan2D | null =
         importedPlan2d && plan2dDataUrlRef.current
           ? {
               name: importedPlan2d.name,
@@ -716,16 +772,44 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
               data_url: plan2dDataUrlRef.current,
             }
           : null;
-      const json = await invoke<string>("n3d_export_scene_json", {
-        title: importedPlan2d?.name || "Nodera 3D Scene",
-        plan2d,
-      });
+      const title = importedPlan2d?.name || "Nodera 3D Scene";
+      try {
+        const savedPath = await invoke<string | null>("save_nodera3d_dialog", { title, plan2d });
+        if (savedPath) {
+          onSceneOpened?.(savedPath);
+          setStatusMsg(
+            isFa ? `صحنه سه‌بعدی ذخیره شد: ${savedPath}` : `Saved 3D scene: ${savedPath}`,
+          );
+        }
+        return;
+      } catch {
+        // Fallback for non-Tauri browser preview
+      }
+      const json = await invoke<string>("n3d_export_scene_json", { title, plan2d });
       downloadFile("nodera-scene.nodera3d", json, "application/json;charset=utf-8");
       setStatusMsg(isFa ? "صحنه سه‌بعدی با فرمت .nodera3d ذخیره شد." : "Saved 3D scene (.nodera3d).");
     } catch (err) {
       setStatusMsg(isFa ? `خطا در ذخیره صحنه سه‌بعدی: ${String(err)}` : `Save failed: ${String(err)}`);
     }
-  }, [downloadFile, importedPlan2d, isFa]);
+  }, [downloadFile, importedPlan2d, isFa, onSceneOpened]);
+
+  const openScene3dFile = useCallback(async () => {
+    try {
+      const res = await invoke<{
+        path: string;
+        title: string;
+        plan_2d: SavedPlan2D | null;
+      } | null>("open_nodera3d_dialog");
+      if (res) {
+        onSceneOpened?.(res.path);
+        const name = res.path.split(/[\\/]/).pop() || res.title || "Nodera 3D Scene";
+        await applyRestoredScene3d(res.plan_2d, name);
+      }
+    } catch {
+      // Fallback to HTML file input in non-Tauri browser preview
+      scene3dInputRef.current?.click();
+    }
+  }, [applyRestoredScene3d, onSceneOpened]);
 
   const handleOpenScene3dSelected = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -734,57 +818,15 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
       if (!file) return;
       try {
         const text = await file.text();
-        const restoredPlan = await invoke<{
-          name: string;
-          width_m: number;
-          depth_m: number;
-          opacity: number;
-          visible: boolean;
-          data_url: string;
-        } | null>("n3d_import_scene_json", { json: text });
-        meshKeysRef.current.clear();
-        setSelectedId(null);
-        setCoverage(null);
-        setCameraViewId(null);
-        setWalkthrough(null);
-        if (restoredPlan && restoredPlan.data_url) {
-          plan2dDataUrlRef.current = restoredPlan.data_url;
-          const texKey = `imported-plan-2d-${Date.now()}`;
-          rendererRef.current?.uploadTexture(texKey, restoredPlan.data_url, true, () => {
-            setRenderTick((t) => t + 1);
-          });
-          setImportedPlan2d({
-            textureKey: texKey,
-            name: restoredPlan.name,
-            widthM: restoredPlan.width_m,
-            depthM: restoredPlan.depth_m,
-            opacity: restoredPlan.opacity,
-            visible: restoredPlan.visible,
-          });
-          const maxDim = Math.max(restoredPlan.width_m, restoredPlan.depth_m, 14);
-          setCamera((c) => ({
-            ...c,
-            target: { x: 0, y: 1.5, z: 0 },
-            distance: Math.min(95, maxDim * 0.95),
-            pitch: 0.72,
-            yaw: 0.52,
-            ortho: false,
-          }));
-        } else {
-          plan2dDataUrlRef.current = null;
-          setImportedPlan2d(null);
-        }
-        await refreshScene();
-        setStatusMsg(
-          isFa ? `صحنه سه‌بعدی «${file.name}» با موفقیت باز شد.` : `Loaded 3D scene "${file.name}".`,
-        );
+        const restoredPlan = await invoke<SavedPlan2D | null>("n3d_import_scene_json", { json: text });
+        await applyRestoredScene3d(restoredPlan, file.name);
       } catch (err) {
         setStatusMsg(
           isFa ? `خطا در باز کردن فایل سه‌بعدی: ${String(err)}` : `Failed opening 3D scene: ${String(err)}`,
         );
       }
     },
-    [isFa, refreshScene],
+    [applyRestoredScene3d, isFa],
   );
 
   const runCoverageAnalysis = useCallback(async () => {
@@ -1130,7 +1172,7 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
               <button className="btn net-bridge" onClick={() => void import2DPlanFromDrafting()}>
                 📐 {isFa ? "وارد کردن پلان ۲بعدی از ترسیم فنی" : "Import 2D Plan"}
               </button>
-              <button className="btn" onClick={() => scene3dInputRef.current?.click()}>
+              <button className="btn" onClick={() => void openScene3dFile()}>
                 📂 {isFa ? "باز کردن .nodera3d" : "Open .nodera3d"}
               </button>
               <button className="btn" onClick={() => void saveScene3dFile()}>
@@ -1249,7 +1291,7 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
               <button className={`btn ${turntable ? "active" : ""}`} onClick={() => setTurntable((v) => !v)}>
                 🔄 Turntable 360°
               </button>
-              <button className="btn" onClick={() => scene3dInputRef.current?.click()}>
+              <button className="btn" onClick={() => void openScene3dFile()}>
                 📂 {isFa ? "باز کردن .nodera3d" : "Open .nodera3d"}
               </button>
               <button className="btn" onClick={() => void saveScene3dFile()}>

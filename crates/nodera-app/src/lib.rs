@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::fs::OpenOptions;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use nodera_core::{
@@ -110,15 +110,55 @@ fn show_native_error_dialog(title: &str, message: &str) {
     eprintln!("{title}: {message}");
 }
 
+fn is_nodera3d_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("nodera3d"))
+        .unwrap_or(false)
+}
+
+fn is_supported_nodera_launch_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| {
+            e.eq_ignore_ascii_case("nodera")
+                || e.eq_ignore_ascii_case("noderaview")
+                || e.eq_ignore_ascii_case("nodera3d")
+        })
+        .unwrap_or(false)
+}
+
 fn extract_launch_nodera_arg() -> Option<String> {
-    std::env::args().skip(1).find(|arg| {
-        !arg.starts_with('-')
-            && PathBuf::from(arg)
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(|e| e.eq_ignore_ascii_case("nodera") || e.eq_ignore_ascii_case("noderaview"))
-                .unwrap_or(false)
-    })
+    std::env::args()
+        .skip(1)
+        .find(|arg| !arg.starts_with('-') && is_supported_nodera_launch_path(Path::new(arg)))
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct LoadedScene3DResult {
+    path: String,
+    title: String,
+    plan_2d: Option<nodera_3d::SavedPlan2D>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant)]
+enum OpenedProjectFile {
+    Diagram {
+        path: String,
+        doc: Document,
+    },
+    Scene3d {
+        path: String,
+        title: String,
+        plan_2d: Option<nodera_3d::SavedPlan2D>,
+    },
+}
+
+fn parse_nodera3d_json(raw: &str) -> Result<nodera_3d::SavedScene3D, String> {
+    let trimmed = raw.trim_start_matches('\u{feff}');
+    serde_json::from_str(trimmed).map_err(|e| format!("Invalid .nodera3d scene file: {e}"))
 }
 
 #[tauri::command]
@@ -330,19 +370,138 @@ async fn save_nodera_dialog(doc: Document) -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-async fn open_nodera_dialog() -> Result<Option<(String, Document)>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+async fn open_nodera_dialog(
+    state: tauri::State<'_, AppState>,
+) -> Result<Option<OpenedProjectFile>, String> {
+    enum PickedFile {
+        Diagram(String, Document),
+        Scene3d(String, nodera_3d::SavedScene3D),
+    }
+
+    let picked =
+        tauri::async_runtime::spawn_blocking(move || -> Result<Option<PickedFile>, String> {
+            let Some(path) = rfd::FileDialog::new()
+                .add_filter("Nodera Files", &["nodera", "nodera3d", "noderaview"])
+                .add_filter("Nodera 3D Scene", &["nodera3d"])
+                .add_filter("Nodera Diagram & Viewer", &["nodera", "noderaview"])
+                .pick_file()
+            else {
+                return Ok(None);
+            };
+            let path_str = path.display().to_string();
+            if is_nodera3d_path(&path) {
+                let raw = std::fs::read_to_string(&path)
+                    .map_err(|e| format!("Failed reading .nodera3d file: {e}"))?;
+                let saved = parse_nodera3d_json(&raw)?;
+                Ok(Some(PickedFile::Scene3d(path_str, saved)))
+            } else {
+                let doc = load_nodera(&path)?;
+                Ok(Some(PickedFile::Diagram(path_str, doc)))
+            }
+        })
+        .await
+        .map_err(|e| format!("task join error: {e}"))??;
+
+    match picked {
+        None => Ok(None),
+        Some(PickedFile::Diagram(path, doc)) => Ok(Some(OpenedProjectFile::Diagram { path, doc })),
+        Some(PickedFile::Scene3d(path, saved)) => {
+            let title = saved.title.clone();
+            let mut scene = state.scene3d.lock().unwrap();
+            let plan_2d = scene.load_saved_scene(saved)?;
+            Ok(Some(OpenedProjectFile::Scene3d {
+                path,
+                title,
+                plan_2d,
+            }))
+        }
+    }
+}
+
+#[tauri::command]
+async fn open_nodera3d_path(
+    state: tauri::State<'_, AppState>,
+    path: String,
+) -> Result<LoadedScene3DResult, String> {
+    let path_for_read = path.clone();
+    let saved = tauri::async_runtime::spawn_blocking(move || {
+        let raw = std::fs::read_to_string(&path_for_read)
+            .map_err(|e| format!("Failed reading .nodera3d file: {e}"))?;
+        parse_nodera3d_json(&raw)
+    })
+    .await
+    .map_err(|e| format!("task join error: {e}"))??;
+
+    let title = saved.title.clone();
+    let mut scene = state.scene3d.lock().unwrap();
+    let plan_2d = scene.load_saved_scene(saved)?;
+    Ok(LoadedScene3DResult {
+        path,
+        title,
+        plan_2d,
+    })
+}
+
+#[tauri::command]
+async fn open_nodera3d_dialog(
+    state: tauri::State<'_, AppState>,
+) -> Result<Option<LoadedScene3DResult>, String> {
+    let picked = tauri::async_runtime::spawn_blocking(move || {
         let Some(path) = rfd::FileDialog::new()
-            .add_filter(
-                "Nodera Diagram & Read-Only Viewer",
-                &["nodera", "noderaview"],
-            )
+            .add_filter("Nodera 3D Scene", &["nodera3d"])
+            .add_filter("JSON Scene", &["nodera3d", "json"])
             .pick_file()
         else {
             return Ok(None);
         };
-        let doc = load_nodera(&path)?;
-        Ok(Some((path.display().to_string(), doc)))
+        let raw = std::fs::read_to_string(&path)
+            .map_err(|e| format!("Failed reading .nodera3d file: {e}"))?;
+        let saved = parse_nodera3d_json(&raw)?;
+        Ok::<_, String>(Some((path.display().to_string(), saved)))
+    })
+    .await
+    .map_err(|e| format!("task join error: {e}"))??;
+
+    match picked {
+        None => Ok(None),
+        Some((path, saved)) => {
+            let title = saved.title.clone();
+            let mut scene = state.scene3d.lock().unwrap();
+            let plan_2d = scene.load_saved_scene(saved)?;
+            Ok(Some(LoadedScene3DResult {
+                path,
+                title,
+                plan_2d,
+            }))
+        }
+    }
+}
+
+#[tauri::command]
+async fn save_nodera3d_dialog(
+    state: tauri::State<'_, AppState>,
+    title: Option<String>,
+    plan_2d: Option<nodera_3d::SavedPlan2D>,
+) -> Result<Option<String>, String> {
+    let json = {
+        let scene = state.scene3d.lock().unwrap();
+        let saved =
+            scene.to_saved_scene(title.unwrap_or_else(|| "Nodera 3D Scene".into()), plan_2d);
+        serde_json::to_string_pretty(&saved)
+            .map_err(|e| format!("Failed serializing 3D scene: {e}"))?
+    };
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("Nodera 3D Scene", &["nodera3d"])
+            .set_file_name("nodera-scene.nodera3d")
+            .save_file()
+        else {
+            return Ok(None);
+        };
+        std::fs::write(&path, json.as_bytes())
+            .map_err(|e| format!("Failed writing .nodera3d file: {e}"))?;
+        Ok(Some(path.display().to_string()))
     })
     .await
     .map_err(|e| format!("task join error: {e}"))?
@@ -1362,8 +1521,7 @@ fn n3d_import_scene_json(
     state: tauri::State<'_, AppState>,
     json: String,
 ) -> Result<Option<nodera_3d::SavedPlan2D>, String> {
-    let saved: nodera_3d::SavedScene3D =
-        serde_json::from_str(&json).map_err(|e| format!("Invalid .nodera3d scene file: {e}"))?;
+    let saved = parse_nodera3d_json(&json)?;
     let mut scene = state.scene3d.lock().unwrap();
     scene.load_saved_scene(saved)
 }
@@ -1414,6 +1572,9 @@ pub fn run() {
             open_nodera_path,
             save_nodera_dialog,
             open_nodera_dialog,
+            open_nodera3d_path,
+            open_nodera3d_dialog,
+            save_nodera3d_dialog,
             is_nodera_readonly,
             export_noderaview_dialog,
             export_interactive_html_dialog,
@@ -1545,5 +1706,422 @@ mod tests {
             raw["bundle"]["createUpdaterArtifacts"].is_null(),
             "createUpdaterArtifacts must be removed"
         );
+    }
+
+    #[test]
+    fn launch_arg_accepts_nodera_noderaview_and_nodera3d() {
+        use super::{is_nodera3d_path, is_supported_nodera_launch_path};
+        use std::path::Path;
+
+        assert!(is_supported_nodera_launch_path(Path::new("site.nodera")));
+        assert!(is_supported_nodera_launch_path(Path::new("site.NODERA")));
+        assert!(is_supported_nodera_launch_path(Path::new(
+            "site.noderaview"
+        )));
+        assert!(is_supported_nodera_launch_path(Path::new(
+            "Azadi-Stadium-Basement-CCTV-3D.nodera3d"
+        )));
+        assert!(is_supported_nodera_launch_path(Path::new("SCENE.NODERA3D")));
+        assert!(!is_supported_nodera_launch_path(Path::new("readme.txt")));
+        assert!(!is_supported_nodera_launch_path(Path::new("no_ext")));
+
+        assert!(is_nodera3d_path(Path::new("map.nodera3d")));
+        assert!(is_nodera3d_path(Path::new("MAP.NODERA3D")));
+        assert!(!is_nodera3d_path(Path::new("map.nodera")));
+    }
+
+    #[test]
+    fn azadi_stadium_3d_nodera3d_schema_round_trip() {
+        use super::parse_nodera3d_json;
+
+        // Exact schema fixture matching Azadi-Stadium-Basement-CCTV-3D.nodera3d
+        // (all building variants, wall openings, primitive box, all 9 equipment kinds,
+        // 3D cables, lights, and embedded 2D floor plan PNG data URL, prefixed with UTF-8 BOM).
+        let fixture = "\u{feff}".to_string()
+            + r#"{
+  "format_version": 1,
+  "title": "Azadi Stadium Basement CCTV 3D (A-001)",
+  "nodes": [
+    {
+      "id": 1,
+      "name": "Basement Slab",
+      "parent_id": null,
+      "layer": "Architecture",
+      "visible": true,
+      "locked": true,
+      "position": { "x": 0.0, "y": -0.15, "z": 0.0 },
+      "rotation_deg": { "x": 0.0, "y": 0.0, "z": 0.0 },
+      "scale": { "x": 1.0, "y": 1.0, "z": 1.0 },
+      "kind": {
+        "kind": "building",
+        "spec": { "building": "floor_slab", "width": 40.0, "depth": 56.625, "thickness": 0.3 }
+      },
+      "material": {
+        "name": "Basement Slab",
+        "base_color": [0.32, 0.35, 0.4],
+        "roughness": 0.92,
+        "metallic": 0.02,
+        "emissive": [0.0, 0.0, 0.0],
+        "opacity": 1.0
+      },
+      "meta": { "label": "Slab", "ip": "", "model": "", "status": "Online", "fov_deg": 78.0, "range_m": 12.0, "tilt_deg": -18.0 }
+    },
+    {
+      "id": 2,
+      "name": "Azadi Turf Pitch",
+      "parent_id": null,
+      "layer": "Architecture",
+      "visible": true,
+      "locked": true,
+      "position": { "x": 0.0, "y": 0.04, "z": -2.2 },
+      "rotation_deg": { "x": 0.0, "y": 0.0, "z": 0.0 },
+      "scale": { "x": 1.0, "y": 1.0, "z": 1.0 },
+      "kind": {
+        "kind": "primitive",
+        "spec": { "shape": "box", "width": 5.6, "height": 0.06, "depth": 9.8 }
+      },
+      "material": {
+        "name": "Azadi Turf Pitch",
+        "base_color": [0.16, 0.52, 0.24],
+        "roughness": 0.9,
+        "metallic": 0.0,
+        "emissive": [0.02, 0.07, 0.03],
+        "opacity": 0.85
+      },
+      "meta": { "label": "Pitch", "ip": "", "model": "", "status": "Online", "fov_deg": 78.0, "range_m": 12.0, "tilt_deg": -18.0 }
+    },
+    {
+      "id": 3,
+      "name": "North Wall",
+      "parent_id": null,
+      "layer": "Architecture",
+      "visible": true,
+      "locked": true,
+      "position": { "x": 0.0, "y": 2.0, "z": -18.0 },
+      "rotation_deg": { "x": 0.0, "y": 0.0, "z": 0.0 },
+      "scale": { "x": 1.0, "y": 1.0, "z": 1.0 },
+      "kind": {
+        "kind": "building",
+        "spec": {
+          "building": "wall",
+          "length": 16.0,
+          "height": 4.0,
+          "thickness": 0.35,
+          "openings": [
+            { "offset_m": 4.0, "width_m": 1.6, "sill_m": 0.0, "height_m": 2.2, "kind": "door" },
+            { "offset_m": 10.0, "width_m": 2.0, "sill_m": 1.0, "height_m": 1.4, "kind": "window" }
+          ]
+        }
+      },
+      "material": {
+        "name": "Concrete Wall",
+        "base_color": [0.68, 0.70, 0.73],
+        "roughness": 0.88,
+        "metallic": 0.02,
+        "emissive": [0.0, 0.0, 0.0],
+        "opacity": 1.0
+      },
+      "meta": { "label": "Wall", "ip": "", "model": "", "status": "Online", "fov_deg": 78.0, "range_m": 12.0, "tilt_deg": -18.0 }
+    },
+    {
+      "id": 4,
+      "name": "Column C1",
+      "parent_id": null,
+      "layer": "Architecture",
+      "visible": true,
+      "locked": true,
+      "position": { "x": -6.0, "y": 2.0, "z": 0.0 },
+      "rotation_deg": { "x": 0.0, "y": 0.0, "z": 0.0 },
+      "scale": { "x": 1.0, "y": 1.0, "z": 1.0 },
+      "kind": {
+        "kind": "building",
+        "spec": { "building": "column", "width": 0.6, "depth": 0.6, "height": 4.0 }
+      },
+      "material": {
+        "name": "Concrete",
+        "base_color": [0.65, 0.67, 0.70],
+        "roughness": 0.88,
+        "metallic": 0.02,
+        "emissive": [0.0, 0.0, 0.0],
+        "opacity": 1.0
+      },
+      "meta": { "label": "C1", "ip": "", "model": "", "status": "Online", "fov_deg": 78.0, "range_m": 12.0, "tilt_deg": -18.0 }
+    },
+    {
+      "id": 5,
+      "name": "North Stairwell",
+      "parent_id": null,
+      "layer": "Architecture",
+      "visible": true,
+      "locked": true,
+      "position": { "x": 8.0, "y": 0.0, "z": -10.0 },
+      "rotation_deg": { "x": 0.0, "y": 90.0, "z": 0.0 },
+      "scale": { "x": 1.0, "y": 1.0, "z": 1.0 },
+      "kind": {
+        "kind": "building",
+        "spec": { "building": "stairs", "width": 1.8, "total_height": 3.2, "total_run": 4.5, "steps": 14 }
+      },
+      "material": {
+        "name": "Concrete",
+        "base_color": [0.65, 0.67, 0.70],
+        "roughness": 0.88,
+        "metallic": 0.02,
+        "emissive": [0.0, 0.0, 0.0],
+        "opacity": 1.0
+      },
+      "meta": { "label": "Stairs", "ip": "", "model": "", "status": "Online", "fov_deg": 78.0, "range_m": 12.0, "tilt_deg": -18.0 }
+    },
+    {
+      "id": 61,
+      "name": "CORE-SW-FIBER",
+      "parent_id": null,
+      "layer": "Core & Network",
+      "visible": true,
+      "locked": false,
+      "position": { "x": -0.625, "y": 1.0, "z": 14.338 },
+      "rotation_deg": { "x": 0.0, "y": 0.0, "z": 0.0 },
+      "scale": { "x": 1.0, "y": 1.0, "z": 1.0 },
+      "kind": { "kind": "equipment", "equip": "rack19_u42" },
+      "material": {
+        "name": "Rack Black",
+        "base_color": [0.14, 0.17, 0.22],
+        "roughness": 0.42,
+        "metallic": 0.68,
+        "emissive": [0.0, 0.0, 0.0],
+        "opacity": 1.0
+      },
+      "meta": { "label": "CORE-SW-FIBER", "ip": "10.50.10.1", "model": "Core Fiber Switch 42U Rack", "status": "Online", "fov_deg": 85.0, "range_m": 20.0, "tilt_deg": -16.0 }
+    },
+    {
+      "id": 62,
+      "name": "SW-POE-01",
+      "parent_id": null,
+      "layer": "Core & Network",
+      "visible": true,
+      "locked": false,
+      "position": { "x": 1.0, "y": 2.0, "z": 14.0 },
+      "rotation_deg": { "x": 0.0, "y": 0.0, "z": 0.0 },
+      "scale": { "x": 1.0, "y": 1.0, "z": 1.0 },
+      "kind": { "kind": "equipment", "equip": "switch24" },
+      "material": {
+        "name": "Metal",
+        "base_color": [0.76, 0.79, 0.84],
+        "roughness": 0.28,
+        "metallic": 0.88,
+        "emissive": [0.0, 0.0, 0.0],
+        "opacity": 1.0
+      },
+      "meta": { "label": "SW-POE-01", "ip": "10.50.10.2", "model": "24P PoE+", "status": "Online", "fov_deg": 78.0, "range_m": 12.0, "tilt_deg": -18.0 }
+    },
+    {
+      "id": 63,
+      "name": "UPS-MAIN",
+      "parent_id": null,
+      "layer": "Core & Network",
+      "visible": true,
+      "locked": false,
+      "position": { "x": 2.0, "y": 0.5, "z": 14.0 },
+      "rotation_deg": { "x": 0.0, "y": 0.0, "z": 0.0 },
+      "scale": { "x": 1.0, "y": 1.0, "z": 1.0 },
+      "kind": { "kind": "equipment", "equip": "ups_tower" },
+      "material": {
+        "name": "Rack Black",
+        "base_color": [0.15, 0.18, 0.23],
+        "roughness": 0.45,
+        "metallic": 0.65,
+        "emissive": [0.0, 0.0, 0.0],
+        "opacity": 1.0
+      },
+      "meta": { "label": "UPS-MAIN", "ip": "10.50.10.3", "model": "Online 10kVA", "status": "Online", "fov_deg": 78.0, "range_m": 12.0, "tilt_deg": -18.0 }
+    },
+    {
+      "id": 64,
+      "name": "NVR-01",
+      "parent_id": null,
+      "layer": "Core & Network",
+      "visible": true,
+      "locked": false,
+      "position": { "x": 3.0, "y": 1.2, "z": 14.0 },
+      "rotation_deg": { "x": 0.0, "y": 0.0, "z": 0.0 },
+      "scale": { "x": 1.0, "y": 1.0, "z": 1.0 },
+      "kind": { "kind": "equipment", "equip": "nvr_box" },
+      "material": {
+        "name": "Rack Black",
+        "base_color": [0.15, 0.18, 0.23],
+        "roughness": 0.45,
+        "metallic": 0.65,
+        "emissive": [0.0, 0.0, 0.0],
+        "opacity": 1.0
+      },
+      "meta": { "label": "NVR-01", "ip": "10.50.10.4", "model": "64CH NVR", "status": "Online", "fov_deg": 78.0, "range_m": 12.0, "tilt_deg": -18.0 }
+    },
+    {
+      "id": 65,
+      "name": "SOC-MONITOR",
+      "parent_id": null,
+      "layer": "Core & Network",
+      "visible": true,
+      "locked": false,
+      "position": { "x": 4.0, "y": 1.1, "z": 14.0 },
+      "rotation_deg": { "x": 0.0, "y": 180.0, "z": 0.0 },
+      "scale": { "x": 1.0, "y": 1.0, "z": 1.0 },
+      "kind": { "kind": "equipment", "equip": "desk_monitor" },
+      "material": {
+        "name": "Rack Black",
+        "base_color": [0.15, 0.18, 0.23],
+        "roughness": 0.45,
+        "metallic": 0.65,
+        "emissive": [0.0, 0.0, 0.0],
+        "opacity": 1.0
+      },
+      "meta": { "label": "SOC-MONITOR", "ip": "10.50.10.5", "model": "Video Wall", "status": "Online", "fov_deg": 78.0, "range_m": 12.0, "tilt_deg": -18.0 }
+    },
+    {
+      "id": 66,
+      "name": "CAM-BULLET-01",
+      "parent_id": null,
+      "layer": "CCTV Cameras",
+      "visible": true,
+      "locked": false,
+      "position": { "x": -10.0, "y": 3.4, "z": -8.0 },
+      "rotation_deg": { "x": 0.0, "y": 45.0, "z": 0.0 },
+      "scale": { "x": 1.0, "y": 1.0, "z": 1.0 },
+      "kind": { "kind": "equipment", "equip": "camera_bullet" },
+      "material": {
+        "name": "Camera White",
+        "base_color": [0.92, 0.94, 0.96],
+        "roughness": 0.35,
+        "metallic": 0.2,
+        "emissive": [0.0, 0.0, 0.0],
+        "opacity": 1.0
+      },
+      "meta": { "label": "CAM-BULLET-01", "ip": "10.50.20.1", "model": "4MP IR Bullet", "status": "Online", "fov_deg": 82.0, "range_m": 18.0, "tilt_deg": -18.0 }
+    },
+    {
+      "id": 67,
+      "name": "CAM-DOME-01",
+      "parent_id": null,
+      "layer": "CCTV Cameras",
+      "visible": true,
+      "locked": false,
+      "position": { "x": 0.0, "y": 3.6, "z": 0.0 },
+      "rotation_deg": { "x": 0.0, "y": 0.0, "z": 0.0 },
+      "scale": { "x": 1.0, "y": 1.0, "z": 1.0 },
+      "kind": { "kind": "equipment", "equip": "camera_dome" },
+      "material": {
+        "name": "Camera White",
+        "base_color": [0.92, 0.94, 0.96],
+        "roughness": 0.35,
+        "metallic": 0.2,
+        "emissive": [0.0, 0.0, 0.0],
+        "opacity": 1.0
+      },
+      "meta": { "label": "CAM-DOME-01", "ip": "10.50.20.2", "model": "4MP Vandal Dome", "status": "Online", "fov_deg": 95.0, "range_m": 14.0, "tilt_deg": -22.0 }
+    },
+    {
+      "id": 68,
+      "name": "CAM-PTZ-01",
+      "parent_id": null,
+      "layer": "CCTV Cameras",
+      "visible": true,
+      "locked": false,
+      "position": { "x": 0.312, "y": 2.25, "z": -17.962 },
+      "rotation_deg": { "x": 0.0, "y": 180.0, "z": 0.0 },
+      "scale": { "x": 1.0, "y": 1.0, "z": 1.0 },
+      "kind": { "kind": "equipment", "equip": "camera_ptz" },
+      "material": {
+        "name": "Camera White",
+        "base_color": [0.92, 0.94, 0.96],
+        "roughness": 0.35,
+        "metallic": 0.2,
+        "emissive": [0.0, 0.0, 0.0],
+        "opacity": 1.0
+      },
+      "meta": { "label": "CAM-PTZ-01", "ip": "10.50.20.3", "model": "25x PTZ", "status": "Online", "fov_deg": 65.0, "range_m": 30.0, "tilt_deg": -15.0 }
+    },
+    {
+      "id": 69,
+      "name": "CAM-FISHEYE-01",
+      "parent_id": null,
+      "layer": "CCTV Cameras",
+      "visible": true,
+      "locked": false,
+      "position": { "x": 5.0, "y": 3.5, "z": 4.0 },
+      "rotation_deg": { "x": 0.0, "y": 0.0, "z": 0.0 },
+      "scale": { "x": 1.0, "y": 1.0, "z": 1.0 },
+      "kind": { "kind": "equipment", "equip": "camera_fisheye" },
+      "material": {
+        "name": "Camera White",
+        "base_color": [0.92, 0.94, 0.96],
+        "roughness": 0.35,
+        "metallic": 0.2,
+        "emissive": [0.0, 0.0, 0.0],
+        "opacity": 1.0
+      },
+      "meta": { "label": "CAM-FISHEYE-01", "ip": "10.50.20.4", "model": "12MP 360 Fisheye", "status": "Online", "fov_deg": 360.0, "range_m": 12.0, "tilt_deg": -90.0 }
+    }
+  ],
+  "cables": [
+    {
+      "id": 92,
+      "from_id": 61,
+      "to_id": 68,
+      "cable_type": "FiberSM",
+      "points": [
+        { "x": -0.625, "y": 1.0, "z": 14.338 },
+        { "x": -0.625, "y": 3.9, "z": 14.338 },
+        { "x": 0.312, "y": 3.9, "z": -17.962 },
+        { "x": 0.312, "y": 2.25, "z": -17.962 }
+      ],
+      "length_m": 37.79
+    }
+  ],
+  "lights": [
+    { "name": "Stadium Sun Key", "direction": { "x": -0.52, "y": -0.78, "z": -0.35 }, "color": [1.0, 0.98, 0.94], "intensity": 1.2 },
+    { "name": "Basement Fill", "direction": { "x": 0.45, "y": -0.6, "z": 0.5 }, "color": [0.78, 0.86, 1.0], "intensity": 0.45 }
+  ],
+  "plan_2d": {
+    "name": "Azadi-Stadium-Basement-A001.png",
+    "width_m": 40.0,
+    "depth_m": 56.625,
+    "opacity": 0.92,
+    "visible": true,
+    "data_url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+  }
+}"#;
+
+        let saved = parse_nodera3d_json(&fixture).expect("must parse Azadi .nodera3d fixture");
+        assert_eq!(saved.format_version, 1);
+        assert_eq!(saved.nodes.len(), 14);
+        assert_eq!(saved.cables.len(), 1);
+        assert_eq!(saved.lights.len(), 2);
+
+        let mut scene = nodera_3d::Scene3D::new();
+        let plan = scene
+            .load_saved_scene(saved)
+            .expect("must load Azadi .nodera3d into Scene3D")
+            .expect("must return embedded 2D plan");
+        assert_eq!(plan.name, "Azadi-Stadium-Basement-A001.png");
+        assert_eq!(scene.nodes.len(), 14);
+        assert_eq!(scene.cables.len(), 1);
+        assert_eq!(scene.lights.len(), 2);
+        for node in scene.nodes.values() {
+            let mesh = node
+                .mesh()
+                .expect("every non-group Azadi node must generate a 3D mesh");
+            assert!(
+                !mesh.indices.is_empty(),
+                "node {} mesh must be non-empty",
+                node.name
+            );
+        }
+
+        // Full serialize -> re-parse round-trip
+        let re_saved = scene.to_saved_scene("Azadi Round-Trip".into(), Some(plan));
+        let re_json = serde_json::to_string_pretty(&re_saved).expect("re-serialize");
+        let re_parsed = parse_nodera3d_json(&re_json).expect("re-parse");
+        assert_eq!(re_parsed.nodes.len(), 14);
+        assert_eq!(re_parsed.cables.len(), 1);
+        assert!(re_parsed.plan_2d.is_some());
     }
 }

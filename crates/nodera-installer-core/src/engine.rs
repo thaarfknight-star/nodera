@@ -17,6 +17,14 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileAssocSpec {
+    pub extension: String,
+    pub prog_id: String,
+    pub friendly_name: String,
+    pub mime_type: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppInstallSpec {
     pub app_name: String,
     pub exe_name: String,
@@ -28,6 +36,8 @@ pub struct AppInstallSpec {
     pub file_prog_id: Option<String>,
     pub file_friendly_name: Option<String>,
     pub file_mime_type: Option<String>,
+    #[serde(default)]
+    pub extra_file_associations: Vec<FileAssocSpec>,
     pub data_dir_name: String,
 }
 
@@ -198,6 +208,19 @@ where
             },
         )?;
     }
+    for assoc in &spec.extra_file_associations {
+        register_file_association(
+            reg,
+            &FileAssocConfig {
+                extension: assoc.extension.clone(),
+                prog_id: assoc.prog_id.clone(),
+                friendly_name: assoc.friendly_name.clone(),
+                mime_type: assoc.mime_type.clone(),
+                exe_path: app_exe.to_string_lossy().into_owned(),
+                icon_path: app_exe.to_string_lossy().into_owned(),
+            },
+        )?;
+    }
 
     notify_shell_associations_changed();
     on_progress(100, "Done");
@@ -232,6 +255,9 @@ where
     let _ = unregister_uninstall(reg, &spec.uninstall_key);
     if let (Some(ext), Some(prog_id)) = (&spec.file_extension, &spec.file_prog_id) {
         let _ = unregister_file_association(reg, ext, prog_id);
+    }
+    for assoc in &spec.extra_file_associations {
+        let _ = unregister_file_association(reg, &assoc.extension, &assoc.prog_id);
     }
 
     on_progress(70, "Removing application files...");

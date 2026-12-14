@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.25.1] - 2026-12-14
+
+### Universal `.nodera3d` File Open, Drag-and-Drop & Windows File Association
+- **Universal `File > Open` & Backstage Support**: Main Open dialog now lists `Nodera Files (*.nodera; *.nodera3d; *.noderaview)` and `Nodera 3D Scene (*.nodera3d)`, automatically switching to Nodera3D Studio, loading the 3D scene and embedded 2D floor plan, and auto-framing the camera.
+- **Drag-and-Drop, Recent Files & CLI Double-Click**: Added native window drag-and-drop, Recent Files `.nodera3d` routing, and command-line launch argument handling for `.nodera3d` files (plus UTF-8 BOM tolerance and native OS Open/Save dialogs in the 3D toolbar).
+- **Windows Installer File Associations**: Registered `.nodera3d` (`Nodera.Scene3D`) and `.noderaview` (`Nodera.ReadOnlyView`) alongside `.nodera` in `nodera-installer-core` for direct double-click opening in Windows Explorer.
+
 ## [1.25.0] - 2026-12-14
 
 ### Native `.nodera3d` 3D Scene Save & Open (with Embedded 2D Floor Plan)
