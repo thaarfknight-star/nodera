@@ -11,6 +11,7 @@ import { markVersionSeen, parseRemoteReleaseNotes, shouldShowWhatsNew } from "./
 import { CadEntitiesRenderer, renderSingleCadEntity } from "./components/CadEntitiesRenderer";
 import { DraftingWorkspace } from "./components/DraftingWorkspace";
 import { Viewport3DWorkspace } from "./components/Viewport3DWorkspace";
+import type { ExternalScene3D, SavedPlan2D } from "./three/types";
 import { FloorPlanImage } from "./components/FloorPlanImage";
 import { ZoomControls } from "./components/ZoomControls";
 import { clearCachedPdf, hasCachedPdf, renderPdfFloorPlanPage } from "./editor/pdfFloorPlan";
@@ -277,6 +278,8 @@ export default function App() {
 
   // Diagram | Network mode switch + separate camera per mode
   const [editorMode, setEditorMode] = useState<"diagram" | "network" | "cad" | "3d">("diagram");
+  const [loadedScene3d, setLoadedScene3d] = useState<ExternalScene3D | null>(null);
+  const scene3dNonceRef = useRef<number>(0);
   const savedCameraRef = useRef<{ diagram?: Camera; network?: Camera; cad?: Camera; "3d"?: Camera }>({});
   const [netReport, setNetReport] = useState<NetworkValidationReport | null>(null);
   const [netPanelTab, setNetPanelTab] = useState<"issues" | "ping" | "cameras" | null>(null);
@@ -722,6 +725,42 @@ export default function App() {
     }
   }, []);
 
+  const applyOpenedScene3d = useCallback(
+    (path: string | null, title: string, plan2d: SavedPlan2D | null) => {
+      scene3dNonceRef.current += 1;
+      setLoadedScene3d({
+        nonce: scene3dNonceRef.current,
+        path,
+        title,
+        plan_2d: plan2d,
+      });
+      if (path) {
+        setRecentFiles((prev) => saveRecentFile(path, prev));
+      }
+      setOpenMenu(null);
+      setShowFilePage(false);
+      setShowSettingsPage(false);
+      setEditorMode("3d");
+      const label = path || title || "Nodera 3D Scene";
+      setStatusMsg(
+        lang === "fa" ? `صحنه سه‌بعدی باز شد: ${label}` : `Opened 3D scene: ${label}`
+      );
+    },
+    [lang]
+  );
+
+  const openScene3dFromPath = useCallback(
+    async (path: string) => {
+      const res = await invoke<{
+        path: string;
+        title: string;
+        plan_2d: SavedPlan2D | null;
+      }>("open_nodera3d_path", { path });
+      applyOpenedScene3d(res.path, res.title, res.plan_2d);
+    },
+    [applyOpenedScene3d]
+  );
+
   const loadStencilsAndStartup = useCallback(async () => {
     setStencilsError(null);
     try {
@@ -741,19 +780,23 @@ export default function App() {
     try {
       const launchPath = await invoke<string | null>("get_launch_file");
       if (launchPath) {
-        const loaded = await invoke<DocumentModel>("open_nodera_path", { path: launchPath });
-        const isRo = await invoke<boolean>("is_nodera_readonly", { path: launchPath }).catch(() =>
-          launchPath.toLowerCase().endsWith(".noderaview")
-        );
-        setReadOnlyMode(isRo);
-        if (isRo) setTool("select");
-        replaceDocument(loaded, isRo ? null : launchPath);
-        setStatusMsg(lang === "fa" ? `باز شد: ${launchPath}` : `Opened: ${launchPath}`);
+        if (launchPath.toLowerCase().endsWith(".nodera3d")) {
+          await openScene3dFromPath(launchPath);
+        } else {
+          const loaded = await invoke<DocumentModel>("open_nodera_path", { path: launchPath });
+          const isRo = await invoke<boolean>("is_nodera_readonly", { path: launchPath }).catch(() =>
+            launchPath.toLowerCase().endsWith(".noderaview")
+          );
+          setReadOnlyMode(isRo);
+          if (isRo) setTool("select");
+          replaceDocument(loaded, isRo ? null : launchPath);
+          setStatusMsg(lang === "fa" ? `باز شد: ${launchPath}` : `Opened: ${launchPath}`);
+        }
       }
     } catch (err) {
       setErrorBanner(`Failed to open launch file: ${String(err)}`);
     }
-  }, [lang, replaceDocument]);
+  }, [lang, openScene3dFromPath, replaceDocument]);
 
   useEffect(() => {
     void loadStencilsAndStartup();
@@ -855,36 +898,49 @@ export default function App() {
     setOpenMenu(null);
     if (!confirmDiscardIfDirty()) return;
     try {
-      const res = await invoke<[string, DocumentModel] | null>("open_nodera_dialog");
-      if (res) {
-        const isRo = await invoke<boolean>("is_nodera_readonly", { path: res[0] }).catch(() =>
-          res[0].toLowerCase().endsWith(".noderaview")
-        );
-        setReadOnlyMode(isRo);
-        replaceDocument(res[1], isRo ? null : res[0]);
-        if (isRo) {
-          setTool("select");
-        }
-        setStatusMsg(
-          isRo
-            ? lang === "fa"
-              ? `حالت نمایش فقط‌خواندنی (Read-Only): ${res[0]}`
-              : `Read-Only Viewer Mode: ${res[0]}`
-            : lang === "fa"
-            ? `باز شد: ${res[0]}`
-            : `Opened: ${res[0]}`
-        );
+      type OpenedProjectFile =
+        | { kind: "diagram"; path: string; doc: DocumentModel }
+        | { kind: "scene3d"; path: string; title: string; plan_2d: SavedPlan2D | null };
+      const res = await invoke<OpenedProjectFile | null>("open_nodera_dialog");
+      if (!res) return;
+      if (res.kind === "scene3d") {
+        applyOpenedScene3d(res.path, res.title, res.plan_2d);
+        return;
       }
+      const isRo = await invoke<boolean>("is_nodera_readonly", { path: res.path }).catch(() =>
+        res.path.toLowerCase().endsWith(".noderaview")
+      );
+      setReadOnlyMode(isRo);
+      replaceDocument(res.doc, isRo ? null : res.path);
+      if (isRo) {
+        setTool("select");
+      }
+      if (editorMode === "3d") {
+        setEditorMode("diagram");
+      }
+      setStatusMsg(
+        isRo
+          ? lang === "fa"
+            ? `حالت نمایش فقط‌خواندنی (Read-Only): ${res.path}`
+            : `Read-Only Viewer Mode: ${res.path}`
+          : lang === "fa"
+          ? `باز شد: ${res.path}`
+          : `Opened: ${res.path}`
+      );
     } catch (err) {
       setErrorBanner(`Open failed: ${String(err)}`);
     }
-  }, [confirmDiscardIfDirty, lang, replaceDocument]);
+  }, [applyOpenedScene3d, confirmDiscardIfDirty, editorMode, lang, replaceDocument]);
 
   const handleOpenRecent = useCallback(
     async (path: string) => {
       setOpenMenu(null);
       if (!confirmDiscardIfDirty()) return;
       try {
+        if (path.toLowerCase().endsWith(".nodera3d")) {
+          await openScene3dFromPath(path);
+          return;
+        }
         const loaded = await invoke<DocumentModel>("open_nodera_path", { path });
         const isRo = await invoke<boolean>("is_nodera_readonly", { path }).catch(() =>
           path.toLowerCase().endsWith(".noderaview")
@@ -892,6 +948,9 @@ export default function App() {
         setReadOnlyMode(isRo);
         replaceDocument(loaded, isRo ? null : path);
         if (isRo) setTool("select");
+        if (editorMode === "3d") {
+          setEditorMode("diagram");
+        }
         setStatusMsg(
           isRo
             ? lang === "fa"
@@ -905,8 +964,71 @@ export default function App() {
         setErrorBanner(`Failed to open ${path}: ${String(err)}`);
       }
     },
-    [confirmDiscardIfDirty, lang, replaceDocument]
+    [confirmDiscardIfDirty, editorMode, lang, openScene3dFromPath, replaceDocument]
   );
+
+  // Drag-and-drop support for .nodera3d, .nodera, and .noderaview files (Tauri native + HTML5 fallback)
+  useEffect(() => {
+    let unlistenDragDrop: (() => void) | undefined;
+    try {
+      const win = getCurrentWindow();
+      win
+        .onDragDropEvent((event) => {
+          if (event.payload.type !== "drop") return;
+          const dropped = event.payload.paths.find((p) => {
+            const lower = p.toLowerCase();
+            return (
+              lower.endsWith(".nodera3d") ||
+              lower.endsWith(".nodera") ||
+              lower.endsWith(".noderaview")
+            );
+          });
+          if (!dropped) return;
+          if (dropped.toLowerCase().endsWith(".nodera3d")) {
+            void openScene3dFromPath(dropped).catch((err) =>
+              setErrorBanner(`Failed to open 3D scene: ${String(err)}`)
+            );
+          } else {
+            void handleOpenRecent(dropped);
+          }
+        })
+        .then((fn) => {
+          unlistenDragDrop = fn;
+        })
+        .catch(() => {});
+    } catch {
+      // non-Tauri browser preview
+    }
+
+    const onDragOver = (e: DragEvent) => {
+      if (e.dataTransfer?.types?.includes("Files")) {
+        e.preventDefault();
+      }
+    };
+    const onDrop = (e: DragEvent) => {
+      const files = e.dataTransfer?.files;
+      if (!files || files.length === 0) return;
+      const sceneFile = Array.from(files).find((f) => f.name.toLowerCase().endsWith(".nodera3d"));
+      if (!sceneFile) return;
+      e.preventDefault();
+      void sceneFile
+        .text()
+        .then(async (text) => {
+          const restoredPlan = await invoke<SavedPlan2D | null>("n3d_import_scene_json", {
+            json: text,
+          });
+          applyOpenedScene3d(null, sceneFile.name, restoredPlan);
+        })
+        .catch((err) => setErrorBanner(`Failed to open 3D scene: ${String(err)}`));
+    };
+    window.addEventListener("dragover", onDragOver);
+    window.addEventListener("drop", onDrop);
+    return () => {
+      unlistenDragDrop?.();
+      window.removeEventListener("dragover", onDragOver);
+      window.removeEventListener("drop", onDrop);
+    };
+  }, [applyOpenedScene3d, handleOpenRecent, openScene3dFromPath]);
 
   const handleRemoveRecent = useCallback((path: string) => {
     setRecentFiles((prev) => {
@@ -3670,7 +3792,12 @@ export default function App() {
           </section>
         </div>
       ) : editorMode === "3d" ? (
-        <Viewport3DWorkspace lang={lang} themeMode={themeMode} />
+        <Viewport3DWorkspace
+          lang={lang}
+          themeMode={themeMode}
+          externalScene={loadedScene3d}
+          onSceneOpened={(p) => setRecentFiles((prev) => saveRecentFile(p, prev))}
+        />
       ) : editorMode === "cad" ? (
         <DraftingWorkspace
           lang={lang}

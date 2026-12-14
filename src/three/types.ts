@@ -99,6 +99,22 @@ export interface ImportedPlan2D {
   visible: boolean;
 }
 
+export interface SavedPlan2D {
+  name: string;
+  width_m: number;
+  depth_m: number;
+  opacity: number;
+  visible: boolean;
+  data_url: string;
+}
+
+export interface ExternalScene3D {
+  nonce: number;
+  path: string | null;
+  title: string;
+  plan_2d: SavedPlan2D | null;
+}
+
 export interface NodeTextureMeta {
   key: string;
   name: string;

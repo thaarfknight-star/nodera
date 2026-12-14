@@ -105,6 +105,20 @@ pub fn nodera_spec() -> engine::AppInstallSpec {
         file_prog_id: Some("Nodera.Diagram".into()),
         file_friendly_name: Some("Nodera Diagram".into()),
         file_mime_type: Some("application/vnd.nodera.diagram".into()),
+        extra_file_associations: vec![
+            engine::FileAssocSpec {
+                extension: ".nodera3d".into(),
+                prog_id: "Nodera.Scene3D".into(),
+                friendly_name: "Nodera 3D Scene".into(),
+                mime_type: "application/vnd.nodera.scene3d".into(),
+            },
+            engine::FileAssocSpec {
+                extension: ".noderaview".into(),
+                prog_id: "Nodera.ReadOnlyView".into(),
+                friendly_name: "Nodera Read-Only Viewer".into(),
+                mime_type: "application/vnd.nodera.view".into(),
+            },
+        ],
         data_dir_name: "com.nodera.app".into(),
     }
 }
@@ -138,5 +152,19 @@ mod tests {
             detect_setup_mode(&cli, Some("1.6.0"), "1.6.0"),
             SetupMode::Installed
         );
+    }
+
+    #[test]
+    fn nodera_spec_registers_nodera3d_and_noderaview_associations() {
+        let spec = nodera_spec();
+        assert_eq!(spec.file_extension.as_deref(), Some(".nodera"));
+        assert!(spec
+            .extra_file_associations
+            .iter()
+            .any(|a| a.extension == ".nodera3d" && a.prog_id == "Nodera.Scene3D"));
+        assert!(spec
+            .extra_file_associations
+            .iter()
+            .any(|a| a.extension == ".noderaview" && a.prog_id == "Nodera.ReadOnlyView"));
     }
 }

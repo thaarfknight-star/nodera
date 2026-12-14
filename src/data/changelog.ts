@@ -20,6 +20,36 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.25.1",
+    date: "2026-12-14",
+    title: {
+      fa: "باز کردن یکپارچه فایل‌های سه‌بعدی (.nodera3d) از همه بخش‌ها و ثبت در ویندوز",
+      en: "Universal .nodera3d File Open, Drag-and-Drop & Windows File Association",
+    },
+    features: {
+      fa: [
+        "پشتیبانی مستقیم از فایل‌های .nodera3d در منوی File > Open و صفحه Backstage با سوییچ خودکار به محیط سه‌بعدی",
+        "باز کردن فایل‌های .nodera3d و .nodera با کشیدن و رها کردن (Drag & Drop) روی پنجره برنامه و از لیست فایل‌های اخیر",
+        "ثبت خودکار پسوندهای .nodera3d و .noderaview در نصب‌کننده ویندوز برای باز کردن با دابل‌کلیک",
+      ],
+      en: [
+        "Open .nodera3d scenes directly from File > Open and Backstage with automatic switch to Nodera3D Studio",
+        "Native drag-and-drop, Recent Files, and CLI/double-click launch support for .nodera3d scenes",
+        "Windows installer file associations for .nodera3d and .noderaview alongside .nodera",
+      ],
+    },
+    fixes: {
+      fa: [
+        "رفع نمایش داده نشدن فایل‌های .nodera3d در پنجره باز کردن اصلی برنامه و خطای باز کردن از مسیر خط فرمان",
+        "حفظ پلان ۲بعدی تعبیه‌شده و تنظیم خودکار دوربین هنگام سوییچ به حالت ۳بعدی پس از باز کردن فایل",
+      ],
+      en: [
+        "Fixed .nodera3d files missing from main File > Open dialog and ignored when launched via CLI/double-click",
+        "Preserved embedded 2D floor plan texture and auto-framed orbit camera when switching into 3D mode on load",
+      ],
+    },
+  },
+  {
     version: "1.23.0",
     date: "2026-12-09",
     title: {

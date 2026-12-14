@@ -526,7 +526,7 @@ export const FileBackstage: React.FC<FileBackstageProps> = ({
                           void onOpenRecent(rf).then(() => onClose());
                         }}
                       >
-                        <span className="bs-file-badge">.nodera</span>
+                        <span className="bs-file-badge">{rf.toLowerCase().endsWith(".nodera3d") ? ".nodera3d" : rf.toLowerCase().endsWith(".noderaview") ? ".noderaview" : ".nodera"}</span>
                         <div className="bs-file-meta">
                           <div className="bs-file-name">{name}</div>
                           <div className="bs-file-path" dir="ltr">{rf}</div>
@@ -605,7 +605,7 @@ export const FileBackstage: React.FC<FileBackstageProps> = ({
           <div className="backstage-pane">
             <div className="backstage-header">
               <h1>{isFa ? "باز کردن سند" : "Open"}</h1>
-              <p>{isFa ? "فایل .nodera یا نقشه Visio (.vsdx) را از سیستم خود باز کنید." : "Open a .nodera file or import a Microsoft Visio (.vsdx) diagram."}</p>
+              <p>{isFa ? "فایل .nodera، صحنه سه‌بعدی (.nodera3d) یا نقشه Visio (.vsdx) را از سیستم خود باز کنید." : "Open a .nodera diagram, .nodera3d 3D scene, or import a Microsoft Visio (.vsdx) diagram."}</p>
             </div>
 
             <div className="backstage-action-cards">
@@ -617,8 +617,8 @@ export const FileBackstage: React.FC<FileBackstageProps> = ({
               >
                 <span className="bs-ac-ico">📂</span>
                 <div>
-                  <div className="bs-ac-title">{isFa ? "مرور فایل‌های Nodera (.nodera)" : "Browse .nodera File"}</div>
-                  <div className="bs-ac-desc">{isFa ? "باز کردن سند ذخیره‌شده از روی کامپیوتر" : "Open a saved diagram from this PC"}</div>
+                  <div className="bs-ac-title">{isFa ? "مرور فایل‌های Nodera (.nodera / .nodera3d)" : "Browse .nodera / .nodera3d File"}</div>
+                  <div className="bs-ac-desc">{isFa ? "باز کردن سند ۲بعدی یا صحنه سه‌بعدی ذخیره‌شده از روی کامپیوتر" : "Open a saved 2D diagram or 3D scene from this PC"}</div>
                 </div>
               </button>
 
@@ -654,7 +654,7 @@ export const FileBackstage: React.FC<FileBackstageProps> = ({
                           void onOpenRecent(rf).then(() => onClose());
                         }}
                       >
-                        <span className="bs-file-badge">.nodera</span>
+                        <span className="bs-file-badge">{rf.toLowerCase().endsWith(".nodera3d") ? ".nodera3d" : rf.toLowerCase().endsWith(".noderaview") ? ".noderaview" : ".nodera"}</span>
                         <div className="bs-file-meta">
                           <div className="bs-file-name">{name}</div>
                           <div className="bs-file-path" dir="ltr">{rf}</div>
