@@ -814,14 +814,14 @@ mod cable_routing_tests {
             EquipmentKind::CameraBullet,
             Vec3::new(0.0, 2.8, 0.0),
             Vec3::new(0.0, 0.0, 0.0),
-            PbrMaterial::default(),
+            PbrMaterial::presets()[0].clone(),
         );
         let sw = scene.add_equipment(
             "Switch 1".into(),
             EquipmentKind::Switch24,
             Vec3::new(6.0, 1.5, 4.0),
             Vec3::new(0.0, 0.0, 0.0),
-            PbrMaterial::default(),
+            PbrMaterial::presets()[0].clone(),
         );
 
         // 1. Auto ceiling-tray route
