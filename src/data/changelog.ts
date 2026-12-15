@@ -20,6 +20,32 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.29.0",
+    date: "2026-12-15",
+    title: {
+      fa: "محاسبه خودکار متراژ واقعی کابل‌ها بر اساس مقیاس مدل (1:1 تا 1:500)",
+      en: "Scale-Aware Real-World 3D Cable Meterage & Persistent Model Scale",
+    },
+    features: {
+      fa: [
+        "محاسبه خودکار متراژ تمام کابل‌های سه‌بعدی (روی نقشه، لیست صحنه، پنل ویژگی‌ها و مجموع کل نوار وضعیت) بر اساس مقیاس انتخاب‌شده (مثلاً ۱:۵ برای ویرایش راحت استادیوم با متراژ واقعی)",
+        "ذخیره و بازیابی خودکار مقیاس مدل (model_scale) داخل فایل‌های .nodera3d و .nodera همراه با انتخابگر سریع مقیاس در نوار ابزار بالا",
+      ],
+      en: [
+        "Automatic real-world 3D cable length calculation across canvas badges, Scene Explorer, Inspector, and total meterage based on active Model Scale",
+        "Persisted model_scale inside .nodera3d and .nodera files plus quick Scale selector in the top 3D toolbar",
+      ],
+    },
+    fixes: {
+      fa: [
+        "تنظیم پیش‌فرض مقیاس مدل روی ۱:۱ واقعی با همگام‌سازی خودکار هنگام باز کردن پروژه‌های مقیاس‌شده",
+      ],
+      en: [
+        "Defaulted model scale to 1:1 with automatic sync when opening scaled 3D projects",
+      ],
+    },
+  },
+  {
     version: "1.28.0",
     date: "2026-12-15",
     title: {

@@ -1390,6 +1390,11 @@ fn cad_load_nodcad(state: tauri::State<'_, AppState>, json: String) -> Result<us
 }
 
 #[tauri::command]
+fn n3d_set_model_scale(state: tauri::State<'_, AppState>, scale: f32) -> f32 {
+    state.scene3d.lock().unwrap().set_model_scale(scale)
+}
+
+#[tauri::command]
 fn n3d_get_scene(state: tauri::State<'_, AppState>) -> nodera_3d::SceneSnapshot {
     state.scene3d.lock().unwrap().snapshot()
 }
@@ -1776,6 +1781,7 @@ pub fn run() {
             cad_save_nodcad,
             cad_load_nodcad,
             n3d_get_scene,
+            n3d_set_model_scale,
             n3d_add_primitive,
             n3d_delete_nodes,
             n3d_transform_node,

@@ -51,7 +51,19 @@ type BuilderItemType =
 type Unit3D = "m" | "cm" | "mm";
 
 const UNIT_FACTORS: Record<Unit3D, number> = { m: 1, cm: 100, mm: 1000 };
-const SCALE_OPTIONS = ["1:1", "1:5", "1:10", "1:20", "1:25", "1:50", "1:100", "1:200", "1:500"] as const;
+const SCALE_OPTIONS = ["1:1", "1:2", "1:5", "1:10", "1:20", "1:25", "1:50", "1:100", "1:200", "1:500"] as const;
+
+function parseScaleFactor(label: string): number {
+  const parts = label.split(":");
+  if (parts.length === 2) {
+    const num = Number(parts[0]);
+    const den = Number(parts[1]);
+    if (Number.isFinite(num) && Number.isFinite(den) && num > 0 && den > 0) {
+      return den / num;
+    }
+  }
+  return 1;
+}
 
 function rgbFloatToHex(rgb: [number, number, number]): string {
   return (
@@ -136,7 +148,8 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
   const [renderTick, setRenderTick] = useState(0);
 
   // Scale & Display Unit for 3D Mode
-  const [scaleLabel, setScaleLabel] = useState<string>("1:100");
+  const [scaleLabel, setScaleLabel] = useState<string>("1:1");
+  const scaleFactor = useMemo(() => parseScaleFactor(scaleLabel), [scaleLabel]);
   const [unit3d, setUnit3d] = useState<Unit3D>("m");
   const [activeView, setActiveView] = useState<StandardViewName>("se_iso");
 
@@ -224,6 +237,11 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
     try {
       const snap = await invoke<SceneSnapshot>("n3d_get_scene");
       setScene(snap);
+      if (snap.model_scale && snap.model_scale > 0) {
+        const rounded = Math.round(snap.model_scale);
+        const lbl = rounded >= 1 ? `1:${rounded}` : `1:${snap.model_scale}`;
+        setScaleLabel((prev) => (parseScaleFactor(prev) === snap.model_scale ? prev : lbl));
+      }
       const renderer = rendererRef.current;
       if (renderer) {
         for (const node of snap.nodes) {
@@ -1473,6 +1491,20 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
               <option value="wireframe">{isFa ? "سیمی" : "Wireframe"}</option>
               <option value="xray">{isFa ? "شفاف" : "X-Ray"}</option>
             </select>
+            <select
+              className="select"
+              value={scaleLabel}
+              onChange={(e) => {
+                const next = e.target.value;
+                setScaleLabel(next);
+                void invoke("n3d_set_model_scale", { scale: parseScaleFactor(next) });
+              }}
+              title={isFa ? "مقیاس مدل (متراژ کابل‌ها بر این اساس محاسبه می‌شود)" : "Model Scale (cable lengths multiply by this scale)"}
+            >
+              {SCALE_OPTIONS.map((sc) => (
+                <option key={sc} value={sc}>{isFa ? `مقیاس ${sc}` : `Scale ${sc}`}</option>
+              ))}
+            </select>
             <button className={`btn ${camera.ortho ? "active" : ""}`} onClick={() => setCamera((c) => ({ ...c, ortho: !c.ortho }))}>
               {camera.ortho ? "Ortho" : "Persp"}
             </button>
@@ -1745,7 +1777,7 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
                   }}
                 >
                   <span className="drafting-layer-name">
-                    🔌 {isFa ? `کابل #${c.id}` : `Cable #${c.id}`} ({c.length_m.toFixed(1)}m)
+                    🔌 {isFa ? `کابل #${c.id}` : `Cable #${c.id}`} ({(c.length_m * scaleFactor).toFixed(1)}m)
                   </span>
                 </div>
               ))}
@@ -2067,7 +2099,7 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
                     />
                     <text x={mid.x} y={mid.y + 1} textAnchor="middle" fontSize={10} fontWeight={700} fill={cabColor}>
                       {cab.manual_mode ? "✏ " : ""}
-                      {cab.length_m.toFixed(1)}m
+                      {(cab.length_m * scaleFactor).toFixed(1)}m
                     </text>
                     {isSelCab &&
                       projected.map(({ idx, pt3, sp }) => {
@@ -2641,7 +2673,7 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
               <div className="max-rollout">
                 <div className="max-rollout-title">{isFa ? "مقیاس و واحدها" : "Scale & Units"}</div>
                 <div style={{ display: "flex", gap: 6 }}>
-                  <select className="select" value={scaleLabel} onChange={(e) => setScaleLabel(e.target.value)} style={{ flex: 1 }}>
+                  <select className="select" value={scaleLabel} onChange={(e) => { const next = e.target.value; setScaleLabel(next); void invoke("n3d_set_model_scale", { scale: parseScaleFactor(next) }); }} style={{ flex: 1 }}>
                     {SCALE_OPTIONS.map((sc) => (
                       <option key={sc} value={sc}>{sc}</option>
                     ))}
@@ -2724,7 +2756,7 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
               return (
                 <div style={{ padding: 12, display: "flex", flexDirection: "column", gap: 10, overflowY: "auto" }}>
                   <div style={{ fontWeight: 700, color: "#38bdf8" }}>
-                    🔌 {isFa ? `کابل سه‌بعدی #${selCab.id}` : `3D Cable #${selCab.id}`} ({selCab.length_m.toFixed(2)}m)
+                    🔌 {isFa ? `کابل سه‌بعدی #${selCab.id}` : `3D Cable #${selCab.id}`} ({(selCab.length_m * scaleFactor).toFixed(2)}m{scaleFactor !== 1 ? ` • ${scaleLabel}` : ""})
                   </div>
                   <div style={{ fontSize: 11.5, color: "var(--muted)" }}>
                     {selCab.manual_mode
@@ -3418,7 +3450,7 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
       {/* Status Bar */}
       <div className="drafting-statusbar">
         <span>
-          Nodera3D WebGL2 &nbsp;|&nbsp; {isFa ? "مقیاس" : "Scale"}: {scaleLabel} ({unit3d}) &nbsp;|&nbsp; {scene?.total_triangles ?? 0} {isFa ? "مثلث" : "tris"} &nbsp;|&nbsp; 🔌 {(scene?.total_cable_meters ?? 0).toFixed(1)}m{statusMsg ? `  •  ${statusMsg}` : ""}
+          Nodera3D WebGL2 &nbsp;|&nbsp; {isFa ? "مقیاس" : "Scale"}: {scaleLabel} ({unit3d}) &nbsp;|&nbsp; {scene?.total_triangles ?? 0} {isFa ? "مثلث" : "tris"} &nbsp;|&nbsp; 🔌 {((scene?.total_cable_meters ?? 0) * scaleFactor).toFixed(1)}m{statusMsg ? `  •  ${statusMsg}` : ""}
         </span>
         <span>
           {isFa

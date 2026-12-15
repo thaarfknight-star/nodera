@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.29.0] - 2026-12-15
+
+### Scale-Aware Real-World 3D Cable Meterage & Persistent Model Scale
+- **Scale-Aware Cable Meterage Calculation**: 3D cable lengths on the viewport, Scene Explorer, Cable Inspector, and status bar total now automatically multiply by the active Model Scale (`1:1`, `1:2`, `1:5`, `1:10`, `1:20`, `1:50`, `1:100`, etc.) so large sites like stadiums can be edited comfortably at `1:5` while reporting exact real-world cable meterage.
+- **Persistent `model_scale` in `.nodera3d` & `.nodera` v2**: Added `model_scale` to `Scene3D` and `SavedScene3D` (backward compatible, defaults to `1.0`) plus a quick Model Scale selector directly in the 3ds Max Main Toolbar.
+
 ## [1.28.0] - 2026-12-15
 
 ### Zero-Lag 3D FOV Cones, Free Move/Rotate Mode, Door & Window Editor & Real-Scale Large Viewport Support
