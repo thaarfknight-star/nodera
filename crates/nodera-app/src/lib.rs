@@ -16,7 +16,8 @@ use nodera_core::{
 use nodera_io::{
     build_bom, export_bom_csv, export_bom_xlsx, export_interactive_html, export_pdf, export_png,
     export_svg, export_vsdx, import_floorplan_from_path, import_vsdx, is_nodera_file_readonly,
-    load_nodera, parse_dxf_to_underlay, save_nodera, save_nodera_readonly, BomRow, ExportOptions,
+    load_nodera_bundle, parse_dxf_to_underlay, save_nodera_bundle, save_nodera_readonly, BomRow,
+    ExportOptions, NoderaProjectBundle,
 };
 use serde::Serialize;
 use tauri::Manager;
@@ -148,12 +149,74 @@ enum OpenedProjectFile {
     Diagram {
         path: String,
         doc: Document,
+        has_cad: bool,
+        has_scene3d: bool,
+        scene3d_plan_2d: Option<nodera_3d::SavedPlan2D>,
+        active_mode: Option<String>,
     },
     Scene3d {
         path: String,
         title: String,
         plan_2d: Option<nodera_3d::SavedPlan2D>,
     },
+}
+
+fn snapshot_unified_bundle(
+    state: &AppState,
+    doc: Document,
+    active_mode: Option<String>,
+    plan_2d: Option<nodera_3d::SavedPlan2D>,
+) -> NoderaProjectBundle {
+    let cad_json = {
+        let cad = state.drafting.lock().unwrap();
+        if cad.entities.is_empty() && cad.layers.len() <= 1 {
+            None
+        } else {
+            serde_json::to_string(&cad.to_snapshot()).ok()
+        }
+    };
+    let scene3d_json = {
+        let scene = state.scene3d.lock().unwrap();
+        if scene.nodes.is_empty() && scene.cables.is_empty() && plan_2d.is_none() {
+            None
+        } else {
+            let saved = scene.to_saved_scene(doc.title.clone(), plan_2d);
+            serde_json::to_string(&saved).ok()
+        }
+    };
+    NoderaProjectBundle {
+        doc,
+        cad_json,
+        scene3d_json,
+        active_mode,
+    }
+}
+
+fn restore_bundle_into_state(
+    state: &AppState,
+    bundle: &NoderaProjectBundle,
+) -> (bool, bool, Option<nodera_3d::SavedPlan2D>) {
+    let mut has_cad = false;
+    if let Some(cad_raw) = &bundle.cad_json {
+        if let Ok(cad_snap) =
+            serde_json::from_str::<nodera_cad::model::CadDocumentSnapshot>(cad_raw)
+        {
+            *state.drafting.lock().unwrap() = nodera_cad::CadDocument::from_snapshot(cad_snap);
+            has_cad = true;
+        }
+    }
+    let mut has_scene3d = false;
+    let mut plan_2d = None;
+    if let Some(s3d_raw) = &bundle.scene3d_json {
+        if let Ok(saved) = parse_nodera3d_json(s3d_raw) {
+            let mut scene = state.scene3d.lock().unwrap();
+            if let Ok(restored_plan) = scene.load_saved_scene(saved) {
+                plan_2d = restored_plan;
+                has_scene3d = true;
+            }
+        }
+    }
+    (has_cad, has_scene3d, plan_2d)
 }
 
 fn parse_nodera3d_json(raw: &str) -> Result<nodera_3d::SavedScene3D, String> {
@@ -262,17 +325,32 @@ fn summarize_rack_cmd(rack_shape: Shape, all_shapes: Vec<Shape>) -> RackSummaryD
 }
 
 #[tauri::command]
-async fn save_nodera_path(path: String, doc: Document) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || save_nodera(&PathBuf::from(path), &doc))
-        .await
-        .map_err(|e| format!("task join error: {e}"))?
+async fn save_nodera_path(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    doc: Document,
+    active_mode: Option<String>,
+    plan_2d: Option<nodera_3d::SavedPlan2D>,
+) -> Result<(), String> {
+    let bundle = snapshot_unified_bundle(&state, doc, active_mode, plan_2d);
+    tauri::async_runtime::spawn_blocking(move || {
+        save_nodera_bundle(&PathBuf::from(path), &bundle, false)
+    })
+    .await
+    .map_err(|e| format!("task join error: {e}"))?
 }
 
 #[tauri::command]
-async fn open_nodera_path(path: String) -> Result<Document, String> {
-    tauri::async_runtime::spawn_blocking(move || load_nodera(&PathBuf::from(path)))
-        .await
-        .map_err(|e| format!("task join error: {e}"))?
+async fn open_nodera_path(
+    state: tauri::State<'_, AppState>,
+    path: String,
+) -> Result<Document, String> {
+    let bundle =
+        tauri::async_runtime::spawn_blocking(move || load_nodera_bundle(&PathBuf::from(path)))
+            .await
+            .map_err(|e| format!("task join error: {e}"))??;
+    let _ = restore_bundle_into_state(&state, &bundle);
+    Ok(bundle.doc)
 }
 
 #[tauri::command]
@@ -353,16 +431,25 @@ fn parse_dxf_text(name: String, dxf_text: String) -> Result<FloorPlanUnderlay, S
 }
 
 #[tauri::command]
-async fn save_nodera_dialog(doc: Document) -> Result<Option<String>, String> {
+async fn save_nodera_dialog(
+    state: tauri::State<'_, AppState>,
+    doc: Document,
+    active_mode: Option<String>,
+    plan_2d: Option<nodera_3d::SavedPlan2D>,
+) -> Result<Option<String>, String> {
+    let bundle = snapshot_unified_bundle(&state, doc, active_mode, plan_2d);
     tauri::async_runtime::spawn_blocking(move || {
         let Some(path) = rfd::FileDialog::new()
-            .add_filter("Nodera Diagram", &["nodera"])
-            .set_file_name("diagram.nodera")
+            .add_filter(
+                "Nodera Unified Project (Map + Network + Drafting + 3D)",
+                &["nodera"],
+            )
+            .set_file_name("project.nodera")
             .save_file()
         else {
             return Ok(None);
         };
-        save_nodera(&path, &doc)?;
+        save_nodera_bundle(&path, &bundle, false)?;
         Ok(Some(path.display().to_string()))
     })
     .await
@@ -374,16 +461,19 @@ async fn open_nodera_dialog(
     state: tauri::State<'_, AppState>,
 ) -> Result<Option<OpenedProjectFile>, String> {
     enum PickedFile {
-        Diagram(String, Document),
+        Bundle(String, NoderaProjectBundle),
         Scene3d(String, nodera_3d::SavedScene3D),
     }
 
     let picked =
         tauri::async_runtime::spawn_blocking(move || -> Result<Option<PickedFile>, String> {
             let Some(path) = rfd::FileDialog::new()
-                .add_filter("Nodera Files", &["nodera", "nodera3d", "noderaview"])
-                .add_filter("Nodera 3D Scene", &["nodera3d"])
-                .add_filter("Nodera Diagram & Viewer", &["nodera", "noderaview"])
+                .add_filter(
+                    "Nodera Project & 3D Files",
+                    &["nodera", "nodera3d", "noderaview"],
+                )
+                .add_filter("Nodera Unified Project", &["nodera", "noderaview"])
+                .add_filter("Legacy Nodera 3D Scene", &["nodera3d"])
                 .pick_file()
             else {
                 return Ok(None);
@@ -395,8 +485,8 @@ async fn open_nodera_dialog(
                 let saved = parse_nodera3d_json(&raw)?;
                 Ok(Some(PickedFile::Scene3d(path_str, saved)))
             } else {
-                let doc = load_nodera(&path)?;
-                Ok(Some(PickedFile::Diagram(path_str, doc)))
+                let bundle = load_nodera_bundle(&path)?;
+                Ok(Some(PickedFile::Bundle(path_str, bundle)))
             }
         })
         .await
@@ -404,7 +494,18 @@ async fn open_nodera_dialog(
 
     match picked {
         None => Ok(None),
-        Some(PickedFile::Diagram(path, doc)) => Ok(Some(OpenedProjectFile::Diagram { path, doc })),
+        Some(PickedFile::Bundle(path, bundle)) => {
+            let (has_cad, has_scene3d, scene3d_plan_2d) =
+                restore_bundle_into_state(&state, &bundle);
+            Ok(Some(OpenedProjectFile::Diagram {
+                path,
+                doc: bundle.doc,
+                has_cad,
+                has_scene3d,
+                scene3d_plan_2d,
+                active_mode: bundle.active_mode,
+            }))
+        }
         Some(PickedFile::Scene3d(path, saved)) => {
             let title = saved.title.clone();
             let mut scene = state.scene3d.lock().unwrap();
@@ -1483,6 +1584,48 @@ fn n3d_add_cable(
 }
 
 #[tauri::command]
+fn n3d_add_cable_manual(
+    state: tauri::State<'_, AppState>,
+    from_id: u64,
+    to_id: u64,
+    cable_type: String,
+    waypoints: Vec<nodera_3d::Vec3>,
+) -> Result<nodera_3d::CableRun3D, String> {
+    state
+        .scene3d
+        .lock()
+        .unwrap()
+        .add_cable_manual(from_id, to_id, cable_type, waypoints)
+}
+
+#[tauri::command]
+fn n3d_update_cable_points(
+    state: tauri::State<'_, AppState>,
+    cable_id: u64,
+    points: Vec<nodera_3d::Vec3>,
+    manual_mode: bool,
+) -> Result<nodera_3d::CableRun3D, String> {
+    state
+        .scene3d
+        .lock()
+        .unwrap()
+        .update_cable_points(cable_id, points, manual_mode)
+}
+
+#[tauri::command]
+fn n3d_reset_cable_auto(
+    state: tauri::State<'_, AppState>,
+    cable_id: u64,
+    tray_y: f32,
+) -> Result<nodera_3d::CableRun3D, String> {
+    state
+        .scene3d
+        .lock()
+        .unwrap()
+        .reset_cable_auto(cable_id, tray_y)
+}
+
+#[tauri::command]
 fn n3d_delete_cable(state: tauri::State<'_, AppState>, cable_id: u64) -> bool {
     state.scene3d.lock().unwrap().delete_cable(cable_id)
 }
@@ -1651,6 +1794,9 @@ pub fn run() {
             n3d_update_meta,
             n3d_analyze_coverage,
             n3d_add_cable,
+            n3d_add_cable_manual,
+            n3d_update_cable_points,
+            n3d_reset_cable_auto,
             n3d_delete_cable,
             n3d_export_obj,
             n3d_export_stl,

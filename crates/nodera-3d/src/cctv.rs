@@ -259,6 +259,13 @@ pub struct CableRun3D {
     pub cable_type: String,
     pub points: Vec<Vec3>,
     pub length_m: f32,
+    #[serde(default)]
+    pub manual_mode: bool,
+}
+
+/// Computes total Euclidean length in meters of a 3D polyline.
+pub fn compute_polyline_length(pts: &[Vec3]) -> f32 {
+    pts.windows(2).map(|w| w[1].sub(w[0]).length()).sum()
 }
 
 /// Computes an orthogonal 3D ceiling-tray + wall-drop cable path between two 3D nodes.
@@ -271,6 +278,6 @@ pub fn route_cable_path(a: Vec3, b: Vec3, tray_y: f32) -> (Vec<Vec3>, f32) {
         Vec3::new(b.x, ty, b.z),
         b,
     ];
-    let len: f32 = pts.windows(2).map(|w| w[1].sub(w[0]).length()).sum();
+    let len = compute_polyline_length(&pts);
     (pts, len)
 }
