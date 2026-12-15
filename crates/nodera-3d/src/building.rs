@@ -85,6 +85,7 @@ pub(crate) fn finalize_mesh(positions: Vec<f32>, normals: Vec<f32>, indices: Vec
     MeshData {
         positions,
         normals,
+        colors: Vec::new(),
         indices,
         edge_indices,
     }

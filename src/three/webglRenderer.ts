@@ -32,6 +32,8 @@ interface GpuMesh {
   vao: WebGLVertexArrayObject;
   posBuf: WebGLBuffer;
   norBuf: WebGLBuffer;
+  colBuf: WebGLBuffer | null;
+  hasVertexColor: boolean;
   idxBuf: WebGLBuffer;
   edgeBuf: WebGLBuffer;
   indexCount: number;
@@ -44,15 +46,18 @@ const VERT_SRC = `#version 300 es
 precision highp float;
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec3 aColor;
 uniform mat4 uModel;
 uniform mat4 uViewProj;
 out vec3 vWorldPos;
 out vec3 vNormal;
 out vec3 vLocalPos;
 out vec3 vLocalNormal;
+out vec3 vColor;
 void main() {
   vLocalPos = aPos;
   vLocalNormal = aNormal;
+  vColor = aColor;
   vec4 wp = uModel * vec4(aPos, 1.0);
   vWorldPos = wp.xyz;
   vNormal = normalize(mat3(uModel) * aNormal);
@@ -65,6 +70,8 @@ in vec3 vWorldPos;
 in vec3 vNormal;
 in vec3 vLocalPos;
 in vec3 vLocalNormal;
+in vec3 vColor;
+uniform int uHasVertexColor;
 uniform vec3 uBaseColor;
 uniform float uRoughness;
 uniform float uMetallic;
@@ -110,7 +117,7 @@ void main() {
     return;
   }
 
-  vec3 albedo = uBaseColor;
+  vec3 albedo = (uHasVertexColor == 1) ? vColor : uBaseColor;
   float alphaOut = uOpacity;
   if (uHasTexture == 1) {
     vec4 tex = sampleObjectTexture();
@@ -238,6 +245,7 @@ export class NoderaWebGL2Renderer {
 
   private uModel: WebGLUniformLocation | null;
   private uViewProj: WebGLUniformLocation | null;
+  private uHasVertexColor: WebGLUniformLocation | null;
   private uBaseColor: WebGLUniformLocation | null;
   private uRoughness: WebGLUniformLocation | null;
   private uMetallic: WebGLUniformLocation | null;
@@ -271,6 +279,7 @@ export class NoderaWebGL2Renderer {
 
     this.uModel = gl.getUniformLocation(prog, "uModel");
     this.uViewProj = gl.getUniformLocation(prog, "uViewProj");
+    this.uHasVertexColor = gl.getUniformLocation(prog, "uHasVertexColor");
     this.uBaseColor = gl.getUniformLocation(prog, "uBaseColor");
     this.uRoughness = gl.getUniformLocation(prog, "uRoughness");
     this.uMetallic = gl.getUniformLocation(prog, "uMetallic");
@@ -404,6 +413,19 @@ export class NoderaWebGL2Renderer {
     gl.enableVertexAttribArray(1);
     gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
 
+    let colBuf: WebGLBuffer | null = null;
+    const hasVertexColor = Boolean(mesh.colors && mesh.colors.length === mesh.positions.length && mesh.colors.length > 0);
+    if (hasVertexColor && mesh.colors) {
+      colBuf = gl.createBuffer()!;
+      gl.bindBuffer(gl.ARRAY_BUFFER, colBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(mesh.colors), gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(2);
+      gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 0, 0);
+    } else {
+      gl.disableVertexAttribArray(2);
+      gl.vertexAttrib3f(2, 1.0, 1.0, 1.0);
+    }
+
     const idxBuf = gl.createBuffer()!;
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuf);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(mesh.indices), gl.STATIC_DRAW);
@@ -417,6 +439,8 @@ export class NoderaWebGL2Renderer {
       vao,
       posBuf,
       norBuf,
+      colBuf,
+      hasVertexColor,
       idxBuf,
       edgeBuf,
       indexCount: mesh.indices.length,
@@ -546,6 +570,7 @@ export class NoderaWebGL2Renderer {
     gl.uniform1f(this.uExposure, exposure);
     gl.uniform1i(this.uTexture, 0);
 
+    gl.uniform1i(this.uHasVertexColor, 0);
     // 1. Ground Grid
     if (showGrid && this.gridVao) {
       gl.bindVertexArray(this.gridVao);
@@ -610,6 +635,7 @@ export class NoderaWebGL2Renderer {
       const opacity = displayMode === "xray" ? Math.min(0.32, node.material.opacity) : node.material.opacity;
       if (displayMode !== "wireframe") {
         gl.uniform1i(this.uFlatMode, 0);
+        gl.uniform1i(this.uHasVertexColor, gpu.hasVertexColor ? 1 : 0);
         if (gpuTex && texMeta) {
           gl.activeTexture(gl.TEXTURE0);
           gl.bindTexture(gl.TEXTURE_2D, gpuTex);
@@ -636,6 +662,7 @@ export class NoderaWebGL2Renderer {
       if (displayMode === "wireframe" || displayMode === "shaded_edges" || node.id === selectedId) {
         gl.uniform1i(this.uFlatMode, 1);
         gl.uniform1i(this.uHasTexture, 0);
+        gl.uniform1i(this.uHasVertexColor, 0);
         if (node.id === selectedId) {
           gl.uniform3f(this.uBaseColor, 0.09, 0.55, 1.0);
           gl.uniform1f(this.uOpacity, 0.95);
@@ -665,6 +692,7 @@ export class NoderaWebGL2Renderer {
     for (const m of this.meshCache.values()) {
       gl.deleteBuffer(m.posBuf);
       gl.deleteBuffer(m.norBuf);
+      if (m.colBuf) gl.deleteBuffer(m.colBuf);
       gl.deleteBuffer(m.idxBuf);
       gl.deleteBuffer(m.edgeBuf);
       gl.deleteVertexArray(m.vao);

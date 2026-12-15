@@ -10,6 +10,9 @@ pub struct MeshData {
     pub positions: Vec<f32>,
     /// Flat `[nx, ny, nz, ...]` vertex normals
     pub normals: Vec<f32>,
+    /// Optional flat `[r, g, b, ...]` per-vertex albedo colors (0.0..1.0) for multi-part equipment
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub colors: Vec<f32>,
     /// Triangle index list
     pub indices: Vec<u32>,
     /// Line-segment index list for crisp Wireframe & Shaded+Edges modes
@@ -197,6 +200,7 @@ fn build_box(w: f32, h: f32, d: f32) -> MeshData {
         positions: pos,
         normals: nor,
         indices: idx,
+        colors: Vec::new(),
         edge_indices,
     }
 }
@@ -222,6 +226,7 @@ fn build_plane(w: f32, d: f32) -> MeshData {
         positions: pos,
         normals: nor,
         indices: idx,
+        colors: Vec::new(),
         edge_indices,
     }
 }
@@ -280,6 +285,7 @@ fn build_cylinder(radius: f32, height: f32, segs: u32) -> MeshData {
         positions: pos,
         normals: nor,
         indices: idx,
+        colors: Vec::new(),
         edge_indices,
     }
 }
@@ -317,6 +323,7 @@ fn build_cone(radius: f32, height: f32, segs: u32) -> MeshData {
         positions: pos,
         normals: nor,
         indices: idx,
+        colors: Vec::new(),
         edge_indices,
     }
 }
@@ -358,6 +365,7 @@ fn build_sphere(radius: f32, rings: u32, segs: u32) -> MeshData {
         positions: pos,
         normals: nor,
         indices: idx,
+        colors: Vec::new(),
         edge_indices,
     }
 }
@@ -400,6 +408,7 @@ fn build_pyramid(w: f32, h: f32, d: f32) -> MeshData {
         positions: pos,
         normals: nor,
         indices: idx,
+        colors: Vec::new(),
         edge_indices,
     }
 }

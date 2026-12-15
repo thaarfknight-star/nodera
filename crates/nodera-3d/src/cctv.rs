@@ -87,11 +87,96 @@ impl DeviceMeta {
                 status: "Online".into(),
                 ..Self::default()
             },
+            EquipmentKind::CameraTurret => Self {
+                label: name.into(),
+                ip: "192.168.1.105".into(),
+                model: "4MP Turret IR".into(),
+                status: "Online".into(),
+                fov_deg: 92.0,
+                range_m: 12.0,
+                tilt_deg: -22.0,
+            },
+            EquipmentKind::CameraLpr => Self {
+                label: name.into(),
+                ip: "192.168.1.106".into(),
+                model: "ANPR / LPR Camera".into(),
+                status: "Online".into(),
+                fov_deg: 42.0,
+                range_m: 28.0,
+                tilt_deg: -10.0,
+            },
+            EquipmentKind::CameraBox => Self {
+                label: name.into(),
+                ip: "192.168.1.107".into(),
+                model: "Box / C-Mount Cam".into(),
+                status: "Online".into(),
+                fov_deg: 68.0,
+                range_m: 16.0,
+                tilt_deg: -14.0,
+            },
+            EquipmentKind::CameraWireless => Self {
+                label: name.into(),
+                ip: "192.168.1.108".into(),
+                model: "Wi-Fi IP Camera".into(),
+                status: "Online".into(),
+                fov_deg: 84.0,
+                range_m: 12.0,
+                tilt_deg: -16.0,
+            },
             EquipmentKind::NvrBox => Self {
                 label: name.into(),
                 ip: "192.168.1.10".into(),
                 model: "16Ch 4K NVR".into(),
                 status: "Recording".into(),
+                ..Self::default()
+            },
+            EquipmentKind::CctvVideowall => Self {
+                label: name.into(),
+                ip: "192.168.1.15".into(),
+                model: "2x2 Video Wall".into(),
+                status: "Active".into(),
+                ..Self::default()
+            },
+            EquipmentKind::FiberCoreSwitch => Self {
+                label: name.into(),
+                ip: "192.168.1.3".into(),
+                model: "24P 10G SFP+ Fiber Switch".into(),
+                status: "Online".into(),
+                ..Self::default()
+            },
+            EquipmentKind::FiberOdf24 | EquipmentKind::FiberOdf48 => Self {
+                label: name.into(),
+                ip: String::new(),
+                model: "Fiber ODF Patch Panel".into(),
+                status: "Passive".into(),
+                ..Self::default()
+            },
+            EquipmentKind::FiberOlt16 => Self {
+                label: name.into(),
+                ip: "192.168.1.4".into(),
+                model: "GPON OLT 16-Port".into(),
+                status: "Online".into(),
+                ..Self::default()
+            },
+            EquipmentKind::Switch8Poe | EquipmentKind::Switch16 | EquipmentKind::Switch48L3 => Self {
+                label: name.into(),
+                ip: "192.168.1.5".into(),
+                model: "Managed Switch".into(),
+                status: "Online".into(),
+                ..Self::default()
+            },
+            EquipmentKind::FirewallNgfw => Self {
+                label: name.into(),
+                ip: "192.168.1.1".into(),
+                model: "NGFW Firewall".into(),
+                status: "Online".into(),
+                ..Self::default()
+            },
+            EquipmentKind::RouterEnterprise => Self {
+                label: name.into(),
+                ip: "192.168.1.1".into(),
+                model: "Enterprise Router".into(),
+                status: "Online".into(),
                 ..Self::default()
             },
             _ => Self {
@@ -103,15 +188,7 @@ impl DeviceMeta {
 }
 
 pub fn is_camera_node(node: &SceneNode) -> bool {
-    matches!(
-        node.kind,
-        NodeKind::Equipment {
-            equip: EquipmentKind::CameraBullet
-                | EquipmentKind::CameraDome
-                | EquipmentKind::CameraPtz
-                | EquipmentKind::CameraFisheye
-        }
-    )
+    matches!(node.kind, NodeKind::Equipment { equip } if equip.is_camera())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -38,6 +38,7 @@ export type BuildingSpec =
   | { building: "stairs"; width: number; total_height: number; total_run: number; steps: number };
 
 export type EquipmentKind =
+  // Canonical 11 legacy kinds
   | "rack19_u42"
   | "switch24"
   | "server2_u"
@@ -48,7 +49,192 @@ export type EquipmentKind =
   | "camera_ptz"
   | "camera_fisheye"
   | "access_point"
-  | "desk_monitor";
+  | "desk_monitor"
+  // Additional CCTV & Surveillance
+  | "camera_turret"
+  | "camera_lpr"
+  | "camera_box"
+  | "camera_wireless"
+  | "cctv_videowall"
+  // Additional Network & Switching
+  | "switch8_poe"
+  | "switch16"
+  | "switch48_l3"
+  | "router_enterprise"
+  | "firewall_ngfw"
+  | "modem_isp"
+  | "load_balancer"
+  | "wireless_controller"
+  // Fiber Optic Infrastructure
+  | "fiber_olt16"
+  | "fiber_ont4p"
+  | "fiber_odf24"
+  | "fiber_odf48"
+  | "fiber_splice_closure"
+  | "fiber_fat_box"
+  | "fiber_splitter1x8"
+  | "fiber_media_converter"
+  | "fiber_core_switch"
+  | "fiber_wall_outlet"
+  // Racks & Cabinet Accessories
+  | "rack6u_wall"
+  | "rack9u_wall"
+  | "rack12u_wall"
+  | "patch_panel24"
+  | "ups2u"
+  | "cable_manager1u"
+  | "blank_panel1u"
+  | "pdu1u"
+  | "fan_tray1u"
+  | "rack_shelf1u"
+  // Wireless & RF
+  | "ap_wall"
+  | "radio_ptp"
+  | "wifi_router"
+  | "wifi_mesh_node"
+  | "cellular_cpe5g"
+  // Access Control & Security
+  | "ac_card_reader"
+  | "ac_fingerprint"
+  | "ac_face"
+  | "ac_door_ctrl"
+  | "ac_maglock"
+  | "ac_exit_btn"
+  | "ac_alarm_panel"
+  | "ac_pir"
+  | "ac_siren"
+  | "ac_intercom"
+  // Servers & Storage
+  | "server_tower"
+  | "storage_nas"
+  | "storage_san"
+  | "server_db"
+  | "server_vm"
+  | "server_cloud"
+  // Endpoints & Client Devices
+  | "endpoint_pc"
+  | "endpoint_laptop"
+  | "endpoint_mobile"
+  | "endpoint_printer"
+  | "endpoint_ip_phone"
+  | "endpoint_iot"
+  | "endpoint_tv";
+
+export type EquipmentCategory3D =
+  | "all"
+  | "cctv"
+  | "network"
+  | "fiber"
+  | "rack"
+  | "wireless"
+  | "access"
+  | "server"
+  | "endpoint";
+
+export interface EquipmentCatalogItem3D {
+  equip: EquipmentKind;
+  category: Exclude<EquipmentCategory3D, "all">;
+  icon: string;
+  labelFa: string;
+  labelEn: string;
+  defaultY: number;
+  matIdx: number;
+}
+
+export const EQUIPMENT_CATEGORIES_3D: { id: EquipmentCategory3D; labelFa: string; labelEn: string }[] = [
+  { id: "all", labelFa: "همه (۷۲)", labelEn: "All (72)" },
+  { id: "cctv", labelFa: "دوربین و CCTV", labelEn: "CCTV" },
+  { id: "network", labelFa: "شبکه و سوئیچ", labelEn: "Network" },
+  { id: "fiber", labelFa: "فیبر نوری", labelEn: "Fiber" },
+  { id: "rack", labelFa: "رک و متعلقات", labelEn: "Racks" },
+  { id: "wireless", labelFa: "بی‌سیم و RF", labelEn: "Wireless" },
+  { id: "access", labelFa: "کنترل تردد", labelEn: "Access" },
+  { id: "server", labelFa: "سرور و ذخیره", labelEn: "Servers" },
+  { id: "endpoint", labelFa: "کلاینت و نمایشگر", labelEn: "Endpoints" },
+];
+
+export const EQUIPMENT_CATALOG_3D: EquipmentCatalogItem3D[] = [
+  // CCTV & Surveillance
+  { equip: "camera_bullet", category: "cctv", icon: "📹", labelFa: "دوربین بولت", labelEn: "Bullet Cam", defaultY: 2.6, matIdx: 3 },
+  { equip: "camera_dome", category: "cctv", icon: "🎥", labelFa: "دوربین دام", labelEn: "Dome Cam", defaultY: 2.85, matIdx: 3 },
+  { equip: "camera_ptz", category: "cctv", icon: "📡", labelFa: "دوربین گردان PTZ", labelEn: "PTZ Speed Dome", defaultY: 2.65, matIdx: 3 },
+  { equip: "camera_fisheye", category: "cctv", icon: "👁", labelFa: "دوربین فیش‌آی ۳۶۰°", labelEn: "Fisheye 360°", defaultY: 2.88, matIdx: 3 },
+  { equip: "camera_turret", category: "cctv", icon: "🔘", labelFa: "دوربین تورت", labelEn: "Turret Cam", defaultY: 2.82, matIdx: 3 },
+  { equip: "camera_lpr", category: "cctv", icon: "🚗", labelFa: "دوربین پلاک‌خوان LPR", labelEn: "LPR / ANPR Cam", defaultY: 2.5, matIdx: 3 },
+  { equip: "camera_box", category: "cctv", icon: "📷", labelFa: "دوربین باکس / مکعبی", labelEn: "Box Camera", defaultY: 2.5, matIdx: 3 },
+  { equip: "camera_wireless", category: "cctv", icon: "📶", labelFa: "دوربین بی‌سیم", labelEn: "Wireless Cam", defaultY: 2.6, matIdx: 3 },
+  { equip: "nvr_box", category: "cctv", icon: "📼", labelFa: "ضبط‌کننده NVR 16Ch", labelEn: "NVR 16-Channel", defaultY: 0.85, matIdx: 4 },
+  { equip: "cctv_videowall", category: "cctv", icon: "🖥", labelFa: "ویدئو وال ۲×۲", labelEn: "Video Wall 2x2", defaultY: 1.75, matIdx: 4 },
+  // Network & Switching
+  { equip: "switch8_poe", category: "network", icon: "🔀", labelFa: "سوئیچ ۸ پورت PoE", labelEn: "Switch 8P PoE", defaultY: 1.1, matIdx: 4 },
+  { equip: "switch16", category: "network", icon: "🔀", labelFa: "سوئیچ ۱۶ پورت L2", labelEn: "Switch 16P L2", defaultY: 1.1, matIdx: 4 },
+  { equip: "switch24", category: "network", icon: "🔀", labelFa: "سوئیچ ۲۴ پورت PoE+", labelEn: "Switch 24P PoE+", defaultY: 1.1, matIdx: 4 },
+  { equip: "switch48_l3", category: "network", icon: "⚡", labelFa: "سوئیچ هسته ۴۸ پورت L3", labelEn: "Core Switch 48P L3", defaultY: 1.15, matIdx: 4 },
+  { equip: "router_enterprise", category: "network", icon: "🌐", labelFa: "روتر سازمانی", labelEn: "Enterprise Router", defaultY: 1.1, matIdx: 4 },
+  { equip: "firewall_ngfw", category: "network", icon: "🛡", labelFa: "فایروال NGFW", labelEn: "Firewall NGFW", defaultY: 1.1, matIdx: 4 },
+  { equip: "modem_isp", category: "network", icon: "📟", labelFa: "مودم / ONT اینترنت", labelEn: "ISP Modem / ONT", defaultY: 0.8, matIdx: 4 },
+  { equip: "load_balancer", category: "network", icon: "⚖", labelFa: "توزیع‌کننده بار (LB)", labelEn: "Load Balancer", defaultY: 1.1, matIdx: 4 },
+  { equip: "wireless_controller", category: "network", icon: "🎛", labelFa: "کنترلر وایرلس WLC", labelEn: "Wireless Controller", defaultY: 1.1, matIdx: 4 },
+  // Fiber Optic
+  { equip: "fiber_olt16", category: "fiber", icon: "💡", labelFa: "GPON OLT ۱۶ پورت", labelEn: "GPON OLT 16P", defaultY: 1.2, matIdx: 4 },
+  { equip: "fiber_ont4p", category: "fiber", icon: "🔌", labelFa: "مودم فیبر ONT/ONU", labelEn: "Fiber ONT 4P", defaultY: 0.8, matIdx: 5 },
+  { equip: "fiber_odf24", category: "fiber", icon: "🧵", labelFa: "پچ‌پنل فیبر ODF 24P", labelEn: "Fiber ODF 24P", defaultY: 1.5, matIdx: 4 },
+  { equip: "fiber_odf48", category: "fiber", icon: "🧵", labelFa: "پچ‌پنل فیبر ODF 48P", labelEn: "Fiber ODF 48P", defaultY: 1.5, matIdx: 4 },
+  { equip: "fiber_core_switch", category: "fiber", icon: "🌟", labelFa: "سوئیچ فیبر 24P SFP+", labelEn: "24P 10G Fiber Switch", defaultY: 1.35, matIdx: 4 },
+  { equip: "fiber_media_converter", category: "fiber", icon: "🔁", labelFa: "مبدل فیبر نوری", labelEn: "Media Converter", defaultY: 1.0, matIdx: 4 },
+  { equip: "fiber_splice_closure", category: "fiber", icon: "🛢", labelFa: "مفصل فیبر IP68", labelEn: "Splice Closure IP68", defaultY: 2.2, matIdx: 4 },
+  { equip: "fiber_fat_box", category: "fiber", icon: "📦", labelFa: "جعبه تقسیم فیبر FAT", labelEn: "FAT / NAP Box", defaultY: 1.8, matIdx: 5 },
+  { equip: "fiber_splitter1x8", category: "fiber", icon: "🔱", labelFa: "اسپلیتر نوری PLC 1:8", labelEn: "PLC Splitter 1:8", defaultY: 1.2, matIdx: 4 },
+  { equip: "fiber_wall_outlet", category: "fiber", icon: "🔲", labelFa: "پریز دیواری فیبر ATB", labelEn: "Fiber Wall Outlet", defaultY: 0.45, matIdx: 5 },
+  // Racks & Accessories
+  { equip: "rack19_u42", category: "rack", icon: "🗄", labelFa: "رک ایستاده 42U", labelEn: "Floor Rack 42U", defaultY: 1.0, matIdx: 4 },
+  { equip: "rack12u_wall", category: "rack", icon: "🗃", labelFa: "رک دیواری 12U", labelEn: "Wall Rack 12U", defaultY: 1.8, matIdx: 4 },
+  { equip: "rack9u_wall", category: "rack", icon: "🗃", labelFa: "رک دیواری 9U", labelEn: "Wall Rack 9U", defaultY: 1.9, matIdx: 4 },
+  { equip: "rack6u_wall", category: "rack", icon: "🗃", labelFa: "رک دیواری 6U", labelEn: "Wall Rack 6U", defaultY: 2.0, matIdx: 4 },
+  { equip: "patch_panel24", category: "rack", icon: "➖", labelFa: "پچ‌پنل ۲۴ پورت", labelEn: "Patch Panel 24P", defaultY: 1.4, matIdx: 4 },
+  { equip: "ups2u", category: "rack", icon: "🔋", labelFa: "یوپی‌اس رکمونت 2U", labelEn: "Rack UPS 2U", defaultY: 0.4, matIdx: 4 },
+  { equip: "ups_tower", category: "rack", icon: "🔋", labelFa: "یوپی‌اس ایستاده Tower", labelEn: "Tower UPS", defaultY: 0.24, matIdx: 4 },
+  { equip: "pdu1u", category: "rack", icon: "⚡", labelFa: "پاور ماژول PDU 1U", labelEn: "Rack PDU 1U", defaultY: 0.6, matIdx: 4 },
+  { equip: "cable_manager1u", category: "rack", icon: "➰", labelFa: "مدیریت کابل 1U", labelEn: "Cable Manager 1U", defaultY: 1.35, matIdx: 4 },
+  { equip: "fan_tray1u", category: "rack", icon: "🌀", labelFa: "یونیت فن 1U", labelEn: "Fan Tray 1U", defaultY: 1.85, matIdx: 4 },
+  { equip: "rack_shelf1u", category: "rack", icon: "▬", labelFa: "سینی رک 1U", labelEn: "Rack Shelf 1U", defaultY: 1.0, matIdx: 4 },
+  { equip: "blank_panel1u", category: "rack", icon: "▭", labelFa: "بلنک پنل 1U", labelEn: "Blank Panel 1U", defaultY: 1.2, matIdx: 4 },
+  // Wireless & RF
+  { equip: "access_point", category: "wireless", icon: "📶", labelFa: "اکسس‌پوینت سقفی Wi-Fi 6", labelEn: "Ceiling Wi-Fi 6 AP", defaultY: 2.88, matIdx: 5 },
+  { equip: "ap_wall", category: "wireless", icon: "📶", labelFa: "اکسس‌پوینت دیواری", labelEn: "Wall Access Point", defaultY: 1.4, matIdx: 5 },
+  { equip: "radio_ptp", category: "wireless", icon: "📡", labelFa: "دیش رادیو وایرلس PtP", labelEn: "Outdoor PtP Dish", defaultY: 3.0, matIdx: 5 },
+  { equip: "wifi_router", category: "wireless", icon: "📡", labelFa: "روتر وایرلس خانگی", labelEn: "Wi-Fi Router", defaultY: 0.8, matIdx: 4 },
+  { equip: "wifi_mesh_node", category: "wireless", icon: "⚪", labelFa: "نود مش وایرلس", labelEn: "Mesh Wi-Fi Node", defaultY: 0.85, matIdx: 5 },
+  { equip: "cellular_cpe5g", category: "wireless", icon: "📶", labelFa: "مودم 5G / LTE CPE", labelEn: "5G / LTE CPE", defaultY: 1.0, matIdx: 5 },
+  // Access Control & Security
+  { equip: "ac_card_reader", category: "access", icon: "💳", labelFa: "کارت‌خوان RFID", labelEn: "RFID Card Reader", defaultY: 1.35, matIdx: 4 },
+  { equip: "ac_fingerprint", category: "access", icon: "👆", labelFa: "دستگاه اثرانگشت", labelEn: "Fingerprint Terminal", defaultY: 1.35, matIdx: 4 },
+  { equip: "ac_face", category: "access", icon: "👤", labelFa: "تشخیص چهره", labelEn: "Face Terminal", defaultY: 1.45, matIdx: 4 },
+  { equip: "ac_door_ctrl", category: "access", icon: "🔐", labelFa: "کنترلر درب", labelEn: "Door Controller", defaultY: 2.1, matIdx: 4 },
+  { equip: "ac_maglock", category: "access", icon: "🧲", labelFa: "قفل مگنتی درب", labelEn: "Magnetic Lock", defaultY: 2.12, matIdx: 4 },
+  { equip: "ac_exit_btn", category: "access", icon: "🟢", labelFa: "شاسی خروج", labelEn: "Exit Push Button", defaultY: 1.25, matIdx: 4 },
+  { equip: "ac_alarm_panel", category: "access", icon: "🚨", labelFa: "پنل مرکزی دزدگیر", labelEn: "Alarm Panel", defaultY: 1.5, matIdx: 5 },
+  { equip: "ac_pir", category: "access", icon: "👁", labelFa: "چشمی حرکتی PIR", labelEn: "PIR Motion Sensor", defaultY: 2.4, matIdx: 5 },
+  { equip: "ac_siren", category: "access", icon: "🔔", labelFa: "آژیر و فلاشر", labelEn: "Siren / Strobe", defaultY: 2.5, matIdx: 5 },
+  { equip: "ac_intercom", category: "access", icon: "📞", labelFa: "اینترکام تصویری IP", labelEn: "IP Video Intercom", defaultY: 1.45, matIdx: 4 },
+  // Servers & Storage
+  { equip: "server2_u", category: "server", icon: "🖥", labelFa: "سرور رکمونت 2U", labelEn: "Rack Server 2U", defaultY: 0.9, matIdx: 4 },
+  { equip: "server_tower", category: "server", icon: "🖥", labelFa: "سرور ایستاده Tower", labelEn: "Tower Server", defaultY: 0.28, matIdx: 4 },
+  { equip: "storage_nas", category: "server", icon: "💾", labelFa: "ذخیره‌ساز NAS", labelEn: "NAS Storage", defaultY: 0.85, matIdx: 4 },
+  { equip: "storage_san", category: "server", icon: "🗄", labelFa: "ذخیره‌ساز SAN 2U", labelEn: "SAN Array 2U", defaultY: 0.9, matIdx: 4 },
+  { equip: "server_db", category: "server", icon: "🛢", labelFa: "سرور دیتابیس", labelEn: "Database Server", defaultY: 0.95, matIdx: 4 },
+  { equip: "server_vm", category: "server", icon: "☁", labelFa: "سرور مجازی‌ساز VM", labelEn: "VM / Hypervisor", defaultY: 1.0, matIdx: 4 },
+  { equip: "server_cloud", category: "server", icon: "☁", labelFa: "ابر / اینترنت", labelEn: "Cloud / Internet", defaultY: 2.2, matIdx: 5 },
+  // Endpoints & Operator Room
+  { equip: "desk_monitor", category: "endpoint", icon: "🖥", labelFa: "میز اپراتور و مانیتور", labelEn: "Operator Desk", defaultY: 0.74, matIdx: 1 },
+  { equip: "endpoint_pc", category: "endpoint", icon: "💻", labelFa: "رایانه رومیزی PC", labelEn: "Desktop PC", defaultY: 0.78, matIdx: 4 },
+  { equip: "endpoint_laptop", category: "endpoint", icon: "💻", labelFa: "لپ‌تاپ", labelEn: "Laptop", defaultY: 0.78, matIdx: 4 },
+  { equip: "endpoint_mobile", category: "endpoint", icon: "📱", labelFa: "موبایل / تبلت", labelEn: "Mobile / Tablet", defaultY: 0.8, matIdx: 4 },
+  { equip: "endpoint_printer", category: "endpoint", icon: "🖨", labelFa: "پرینتر شبکه", labelEn: "Network Printer", defaultY: 0.8, matIdx: 5 },
+  { equip: "endpoint_ip_phone", category: "endpoint", icon: "☎", labelFa: "تلفن تحت شبکه VoIP", labelEn: "IP Phone (VoIP)", defaultY: 0.78, matIdx: 4 },
+  { equip: "endpoint_iot", category: "endpoint", icon: "📡", labelFa: "سنسور هوشمند IoT", labelEn: "IoT Device", defaultY: 2.6, matIdx: 5 },
+  { equip: "endpoint_tv", category: "endpoint", icon: "📺", labelFa: "نمایشگر / تلویزیون", labelEn: "Smart TV / Display", defaultY: 1.7, matIdx: 4 },
+];
 
 export type NodeKind =
   | { kind: "primitive"; spec: PrimitiveSpec }
@@ -129,7 +315,11 @@ export function isCameraNode(n: SceneNode): boolean {
     (n.kind.equip === "camera_bullet" ||
       n.kind.equip === "camera_dome" ||
       n.kind.equip === "camera_ptz" ||
-      n.kind.equip === "camera_fisheye")
+      n.kind.equip === "camera_fisheye" ||
+      n.kind.equip === "camera_turret" ||
+      n.kind.equip === "camera_lpr" ||
+      n.kind.equip === "camera_box" ||
+      n.kind.equip === "camera_wireless")
   );
 }
 
@@ -170,6 +360,7 @@ export interface SceneSnapshot {
 export interface MeshData {
   positions: number[];
   normals: number[];
+  colors?: number[];
   indices: number[];
   edge_indices: number[];
 }

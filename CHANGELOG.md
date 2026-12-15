@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.30.0] - 2026-12-15
+
+### Added
+- **Full 3D ↔ 2D Map Equipment Parity (72 Multi-Color 3D Models)**: Expanded `nodera-3d` from 11 monochrome shapes to **72 detailed, multi-part, color-accurate 3D equipment models** matching every category in Nodera's 2D Map stencil library (CCTV & Surveillance, Network & Switching, Fiber Optic, Racks & Accessories, Wireless & RF, Access Control & Security, Servers & Storage, and Endpoints / Operator Room).
+- **WebGL2 Per-Vertex Hardware Coloring**: Added per-vertex color support (`aColor` / `uHasVertexColor`) to `MeshData` and `webglRenderer.ts` so every 3D device renders with authentic chassis colors, RJ45/SFP+ ports, status LEDs, coated glass camera lenses, IR rings, fiber accents, and glowing displays (Video Walls, NVRs, UPS LCDs, Monitors).
+- **Searchable 3D Equipment Catalog**: Upgraded the 3D Command Panel Equipment tab with a bilingual search bar and 8 category filter pills matching Map mode 1-to-1.
+- **Extended CCTV Camera Detection**: All 8 3D camera types (Bullet, Dome, PTZ, Fisheye, Turret, LPR, Box, Wireless) now automatically render 3D FOV cones and participate in ray-cast blind-spot coverage analysis.
+
 ## [1.29.0] - 2026-12-15
 
 ### Scale-Aware Real-World 3D Cable Meterage & Persistent Model Scale

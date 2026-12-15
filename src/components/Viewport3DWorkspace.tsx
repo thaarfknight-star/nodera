@@ -10,6 +10,9 @@ import {
   type BuildingSpec,
   type CoverageReport,
   type DisplayMode3D,
+  EQUIPMENT_CATALOG_3D,
+  EQUIPMENT_CATEGORIES_3D,
+  type EquipmentCategory3D,
   type EquipmentKind,
   type ExternalScene3D,
   type GizmoMode3D,
@@ -187,6 +190,8 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
   const [showInspectorPanel, setShowInspectorPanel] = useState(true);
   const [cmdTab, setCmdTab] = useState<"create" | "modify" | "display" | "render">("create");
   const [createSubTab, setCreateSubTab] = useState<"building" | "equipment" | "primitives">("building");
+  const [equipCategory, setEquipCategory] = useState<EquipmentCategory3D>("all");
+  const [equipSearch, setEquipSearch] = useState("");
   const [explorerSearch, setExplorerSearch] = useState("");
   const [draggingCableWp, setDraggingCableWp] = useState<{
     cableId: number;
@@ -2573,46 +2578,58 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
               {createSubTab === "equipment" && (
                 <>
                   <div className="max-rollout">
-                    <div className="max-rollout-title">{isFa ? "دوربین مداربسته (CCTV)" : "CCTV Cameras"}</div>
-                    <div className="max-create-grid">
-                      <button className="max-create-btn" onClick={() => void addEquipment("Bullet Cam", "camera_bullet", 2.6, 3)}>
-                        📹 {isFa ? "دوربین بولت" : "Bullet Cam"}
-                      </button>
-                      <button className="max-create-btn" onClick={() => void addEquipment("Dome Cam", "camera_dome", 2.85, 3)}>
-                        🎥 {isFa ? "دوربین دام" : "Dome Cam"}
-                      </button>
-                      <button className="max-create-btn" onClick={() => void addEquipment("PTZ Cam", "camera_ptz", 2.65, 3)}>
-                        📡 {isFa ? "دوربین PTZ" : "PTZ Cam"}
-                      </button>
-                      <button className="max-create-btn" onClick={() => void addEquipment("Fisheye", "camera_fisheye", 2.88, 3)}>
-                        👁 Fisheye
-                      </button>
+                    <div className="max-rollout-title">
+                      {isFa ? "کتابخانه کامل تجهیزات سه‌بعدی (هم‌تراز نقشه)" : "Full 3D Equipment Library (Map Parity)"}
                     </div>
-                  </div>
-                  <div className="max-rollout">
-                    <div className="max-rollout-title">{isFa ? "رک، شبکه و سرور" : "Network & Rack"}</div>
-                    <div className="max-create-grid">
-                      <button className="max-create-btn" onClick={() => void addEquipment("Rack 42U", "rack19_u42", 1.0, 4)}>
-                        🗄 {isFa ? "رک ۱۹ اینچ" : "Rack 42U"}
-                      </button>
-                      <button className="max-create-btn" onClick={() => void addEquipment("Switch 24P", "switch24", 1.1, 4)}>
-                        🔀 {isFa ? "سوئیچ" : "Switch"}
-                      </button>
-                      <button className="max-create-btn" onClick={() => void addEquipment("NVR", "nvr_box", 0.85, 4)}>
-                        📼 NVR
-                      </button>
-                      <button className="max-create-btn" onClick={() => void addEquipment("Server 2U", "server2_u", 0.9, 4)}>
-                        🖥 {isFa ? "سرور" : "Server"}
-                      </button>
-                      <button className="max-create-btn" onClick={() => void addEquipment("UPS", "ups_tower", 0.24, 4)}>
-                        🔋 UPS
-                      </button>
-                      <button className="max-create-btn" onClick={() => void addEquipment("Wi-Fi AP", "access_point", 2.88, 5)}>
-                        📶 Wi-Fi AP
-                      </button>
-                      <button className="max-create-btn" onClick={() => void addEquipment("Desk", "desk_monitor", 0.74, 1)}>
-                        🖥 {isFa ? "میز اپراتور" : "Desk"}
-                      </button>
+                    <input
+                      type="text"
+                      value={equipSearch}
+                      onChange={(e) => setEquipSearch(e.target.value)}
+                      placeholder={isFa ? "🔍 جستجوی تجهیز (دوربین، سوئیچ، فیبر، رک...)" : "🔍 Search equipment (camera, switch, fiber...)"}
+                      style={{
+                        width: "100%",
+                        padding: "6px 8px",
+                        borderRadius: 6,
+                        border: "1px solid var(--border)",
+                        background: "var(--surface)",
+                        color: "var(--text)",
+                        fontSize: 11,
+                        marginBottom: 6,
+                        boxSizing: "border-box",
+                      }}
+                    />
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginBottom: 8 }}>
+                      {EQUIPMENT_CATEGORIES_3D.map((cat) => (
+                        <button
+                          key={cat.id}
+                          className={`btn ${equipCategory === cat.id ? "active" : ""}`}
+                          style={{ padding: "3px 7px", fontSize: 10 }}
+                          onClick={() => setEquipCategory(cat.id)}
+                        >
+                          {isFa ? cat.labelFa : cat.labelEn}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="max-create-grid" style={{ maxHeight: 420, overflowY: "auto" }}>
+                      {EQUIPMENT_CATALOG_3D.filter((item) => {
+                        if (equipCategory !== "all" && item.category !== equipCategory) return false;
+                        const q = equipSearch.trim().toLowerCase();
+                        if (!q) return true;
+                        return (
+                          item.labelFa.toLowerCase().includes(q) ||
+                          item.labelEn.toLowerCase().includes(q) ||
+                          item.equip.toLowerCase().includes(q)
+                        );
+                      }).map((item) => (
+                        <button
+                          key={item.equip}
+                          className="max-create-btn"
+                          title={isFa ? `${item.labelFa} (${item.labelEn})` : item.labelEn}
+                          onClick={() => void addEquipment(item.labelEn, item.equip, item.defaultY, item.matIdx)}
+                        >
+                          {item.icon} {isFa ? item.labelFa : item.labelEn}
+                        </button>
+                      ))}
                     </div>
                   </div>
                 </>
