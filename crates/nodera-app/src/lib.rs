@@ -437,7 +437,10 @@ async fn save_nodera_dialog(
     let bundle = snapshot_unified_bundle(&state, doc, active_mode, plan_2d);
     tauri::async_runtime::spawn_blocking(move || {
         let Some(path) = rfd::FileDialog::new()
-            .add_filter("Nodera Unified Project (Map + Network + Drafting + 3D)", &["nodera"])
+            .add_filter(
+                "Nodera Unified Project (Map + Network + Drafting + 3D)",
+                &["nodera"],
+            )
             .set_file_name("project.nodera")
             .save_file()
         else {
@@ -462,7 +465,10 @@ async fn open_nodera_dialog(
     let picked =
         tauri::async_runtime::spawn_blocking(move || -> Result<Option<PickedFile>, String> {
             let Some(path) = rfd::FileDialog::new()
-                .add_filter("Nodera Project & 3D Files", &["nodera", "nodera3d", "noderaview"])
+                .add_filter(
+                    "Nodera Project & 3D Files",
+                    &["nodera", "nodera3d", "noderaview"],
+                )
                 .add_filter("Nodera Unified Project", &["nodera", "noderaview"])
                 .add_filter("Legacy Nodera 3D Scene", &["nodera3d"])
                 .pick_file()
