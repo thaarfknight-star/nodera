@@ -164,6 +164,7 @@ export interface SceneSnapshot {
   can_undo: boolean;
   can_redo: boolean;
   total_triangles: number;
+  model_scale?: number;
 }
 
 export interface MeshData {

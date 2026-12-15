@@ -148,6 +148,10 @@ pub struct SavedPlan2D {
     pub data_url: String,
 }
 
+fn default_model_scale() -> f32 {
+    1.0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SavedScene3D {
     pub format_version: u32,
@@ -160,6 +164,8 @@ pub struct SavedScene3D {
     pub lights: Vec<Light3D>,
     #[serde(default)]
     pub plan_2d: Option<SavedPlan2D>,
+    #[serde(default = "default_model_scale")]
+    pub model_scale: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -172,6 +178,8 @@ pub struct SceneSnapshot {
     pub can_undo: bool,
     pub can_redo: bool,
     pub total_triangles: usize,
+    #[serde(default = "default_model_scale")]
+    pub model_scale: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -196,6 +204,7 @@ pub struct Scene3D {
     pub nodes: HashMap<u64, SceneNode>,
     pub cables: Vec<CableRun3D>,
     pub lights: Vec<Light3D>,
+    pub model_scale: f32,
     next_id: u64,
     undo_stack: Vec<Undo3DOp>,
     redo_stack: Vec<Undo3DOp>,
@@ -226,6 +235,7 @@ impl Scene3D {
                     intensity: 0.45,
                 },
             ],
+            model_scale: 1.0,
             next_id: 1,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
@@ -274,6 +284,7 @@ impl Scene3D {
             can_undo: !self.undo_stack.is_empty(),
             can_redo: !self.redo_stack.is_empty(),
             total_triangles,
+            model_scale: self.model_scale,
         }
     }
 
@@ -794,6 +805,11 @@ impl Scene3D {
         }
     }
 
+    pub fn set_model_scale(&mut self, scale: f32) -> f32 {
+        self.model_scale = scale.clamp(0.1, 1000.0);
+        self.model_scale
+    }
+
     pub fn undo(&mut self) -> bool {
         let Some(op) = self.undo_stack.pop() else {
             return false;
@@ -822,6 +838,7 @@ impl Scene3D {
             cables: self.cables.clone(),
             lights: self.lights.clone(),
             plan_2d,
+            model_scale: self.model_scale,
         }
     }
 
@@ -842,6 +859,11 @@ impl Scene3D {
             max_id = max_id.max(cable.id);
         }
         self.cables = saved.cables;
+        self.model_scale = if saved.model_scale > 0.0 {
+            saved.model_scale
+        } else {
+            1.0
+        };
         if !saved.lights.is_empty() {
             self.lights = saved.lights;
         }
