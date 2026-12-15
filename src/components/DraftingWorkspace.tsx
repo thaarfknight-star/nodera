@@ -2031,18 +2031,22 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, them
         setSelectedIds(new Set());
         return;
       }
-      if (!inInput && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
+      if (!inInput && (e.ctrlKey || e.metaKey) && (e.code === "KeyA" || e.key.toLowerCase() === "a")) {
         e.preventDefault();
         setSelectedIds(new Set(entities.map((ent) => ent.id)));
         pushLog(`Selected all (${entities.length} objects).`);
         return;
       }
-      if (!inInput && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+      if (!inInput && (e.ctrlKey || e.metaKey) && (e.code === "KeyZ" || e.key.toLowerCase() === "z")) {
         e.preventDefault();
         void executeCommand(e.shiftKey ? "REDO" : "UNDO");
         return;
       }
-      if (!inInput && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
+      if (
+        !inInput &&
+        (e.ctrlKey || e.metaKey) &&
+        (e.code === "KeyR" || e.code === "KeyY" || e.key.toLowerCase() === "r" || e.key.toLowerCase() === "y")
+      ) {
         e.preventDefault();
         void executeCommand("REDO");
         return;

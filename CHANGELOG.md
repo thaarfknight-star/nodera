@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.27.0] - 2026-12-15
+
+### 3ds Max-Style Tabbed Command Panel, Direct Mouse-Drag Cable Editing & Global Shortcuts (`Ctrl+Z` / `Ctrl+R` / `Ctrl+O`)
+- **Autodesk 3ds Max-Inspired Tabbed UI**: Replaced the crowded horizontal 3D toolbar with a slim single-row Main Toolbar (Undo/Redo, Transform tools, Shading, FOV/Cable quick controls) paired with a 4-tab right-side **Command Panel** (`Create`, `Modify`, `Display`, `Render`) with organized sub-tabs (`Building`, `CCTV/Net`, `Shapes`) and a searchable collapsible **Scene Explorer** listing both Objects and Cables.
+- **Direct Mouse-Drag Cable Editing (3D & 2D)**: Drag any orange waypoint handle on a selected 3D cable directly with the mouse across the viewport (`Shift+Drag` adjusts vertical height `Y`), press-and-drag mid-segment `+` handles to insert and shape bends in one fluid gesture, and double-click bends to remove them—with full Undo/Redo support in Rust `Scene3D`.
+- **Global Keyboard Shortcuts Across All Modes (EN & FA Keyboards)**: Standardized `Ctrl+Z` (Undo), `Ctrl+R` (Redo, preventing WebView refresh), and `Ctrl+O` (Open File) across Map, Network, Drafting, and 3D modes using layout-independent `e.code` key matching.
+
 ## [1.26.0] - 2026-12-15
 
 ### Readable 3D Camera FOV Cones, Responsive Simple UI, Editable Auto/Manual Cables & Unified `.nodera` v2 Format
