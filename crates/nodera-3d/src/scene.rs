@@ -148,11 +148,11 @@ pub struct SavedPlan2D {
     pub data_url: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
 fn default_model_scale() -> f32 {
     1.0
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SavedScene3D {
     pub format_version: u32,
     #[serde(default)]
