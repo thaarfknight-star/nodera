@@ -16,7 +16,8 @@ use nodera_core::{
 use nodera_io::{
     build_bom, export_bom_csv, export_bom_xlsx, export_interactive_html, export_pdf, export_png,
     export_svg, export_vsdx, import_floorplan_from_path, import_vsdx, is_nodera_file_readonly,
-    load_nodera, parse_dxf_to_underlay, save_nodera, save_nodera_readonly, BomRow, ExportOptions,
+    load_nodera_bundle, parse_dxf_to_underlay, save_nodera_bundle, save_nodera_readonly, BomRow,
+    ExportOptions, NoderaProjectBundle,
 };
 use serde::Serialize;
 use tauri::Manager;
@@ -171,7 +172,7 @@ fn snapshot_unified_bundle(
         if cad.entities.is_empty() && cad.layers.len() <= 1 {
             None
         } else {
-            serde_json::to_string(&*cad).ok()
+            serde_json::to_string(&cad.to_snapshot()).ok()
         }
     };
     let scene3d_json = {
@@ -197,8 +198,9 @@ fn restore_bundle_into_state(
 ) -> (bool, bool, Option<nodera_3d::SavedPlan2D>) {
     let mut has_cad = false;
     if let Some(cad_raw) = &bundle.cad_json {
-        if let Ok(cad_doc) = serde_json::from_str::<nodera_cad::CadDocument>(cad_raw) {
-            *state.drafting.lock().unwrap() = cad_doc;
+        if let Ok(cad_snap) = serde_json::from_str::<nodera_cad::model::CadDocumentSnapshot>(cad_raw)
+        {
+            *state.drafting.lock().unwrap() = nodera_cad::CadDocument::from_snapshot(cad_snap);
             has_cad = true;
         }
     }
