@@ -20,6 +20,38 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.27.0",
+    date: "2026-12-15",
+    title: {
+      fa: "رابط کاربری تب‌بندی‌شده شبیه 3ds Max، ویرایش کابل با درگ موس و شورتکات‌های Ctrl+Z / Ctrl+R / Ctrl+O",
+      en: "3ds Max-Style Tabbed Command Panel, Direct Mouse-Drag Cable Editing & Global Shortcuts",
+    },
+    features: {
+      fa: [
+        "بازطراحی رابط کاربری حالت سه‌بعدی با الهام از 3ds Max: نوار ابزار باریک تک‌ردیفه در بالا + پنل فرمان ۴تبه در کنار (ساخت، ویرایش، نمایش، خروجی) با زیرتب‌های منظم ساختمان، تجهیزات و حجم‌ها",
+        "ویرایش مستقیم کابل‌ها با درگ موس در حالت سه‌بعدی و دوبعدی: کشیدن نقطه‌های نارنجی با موس (Shift+درگ برای تغییر ارتفاع Y)، کشیدن + برای افزودن و فرم‌دهی آنی و دابل‌کلیک برای حذف نقطه",
+        "شورتکات‌های یکپارچه و سازگار با کیبورد فارسی و انگلیسی در همه حالت‌ها: Ctrl+Z برای Undo، Ctrl+R برای Redo (بدون رفرش صفحه) و Ctrl+O برای باز کردن فایل",
+        "پشتیبانی کامل از Undo/Redo برای تمام تغییرات و درگ کردن کابل‌های سه‌بعدی و جستجو در لیست اشیا و کابل‌های صحنه",
+      ],
+      en: [
+        "3ds Max-inspired tabbed Command Panel (Create, Modify, Display, Render) with organized sub-tabs and a slim single-row main toolbar",
+        "Direct mouse-drag editing for 3D and 2D cables: drag orange waypoints (Shift+Drag for Y height in 3D), drag + handles to insert & reshape in one gesture, double-click to remove",
+        "Layout-independent global shortcuts (EN & FA keyboards) across all modes: Ctrl+Z (Undo), Ctrl+R (Redo without page reload), and Ctrl+O (Open File)",
+        "Full Undo/Redo history for 3D cable edits plus searchable Scene Explorer for both Objects and Cables",
+      ],
+    },
+    fixes: {
+      fa: [
+        "رفع تداخل شورتکات‌های کیبورد دوبعدی هنگام کار در محیط سه‌بعدی و ترسیم فنی و رفع رفرش شدن صفحه با Ctrl+R",
+        "سوییچ خودکار پنل فرمان به تب «ویرایش» هنگام انتخاب هر جسم یا کابل در صحنه سه‌بعدی",
+      ],
+      en: [
+        "Fixed 2D shortcuts double-firing inside 3D/Drafting modes and prevented Ctrl+R from reloading the app window",
+        "Command Panel now automatically switches to Modify tab whenever a 3D object or cable is selected",
+      ],
+    },
+  },
+  {
     version: "1.26.0",
     date: "2026-12-15",
     title: {

@@ -1081,6 +1081,9 @@ export default function App() {
         setShowSettingsPage(false);
         setFilePageTab("print");
         setShowFilePage(true);
+      } else if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.code === "KeyR" || e.key.toLowerCase() === "r")) {
+        // Always prevent WebView refresh on Ctrl+R so active mode executes Redo
+        e.preventDefault();
       }
     };
     window.addEventListener("keydown", onPrintShortcut, { capture: true });
@@ -1707,34 +1710,57 @@ export default function App() {
       if (inInput) return;
 
       const ctrl = e.ctrlKey || e.metaKey;
-      if (ctrl && e.key.toLowerCase() === "z" && !e.shiftKey) {
+      const is2dMode = editorMode === "diagram" || editorMode === "network";
+
+      // Global file shortcuts (work across Map, Network, Drafting & 3D, EN & FA keyboards)
+      if (ctrl && (e.code === "KeyO" || e.key.toLowerCase() === "o")) {
+        e.preventDefault();
+        void handleOpenDoc();
+        return;
+      }
+      if (ctrl && (e.code === "KeyS" || e.key.toLowerCase() === "s")) {
+        e.preventDefault();
+        void handleSave();
+        return;
+      }
+      if (ctrl && (e.code === "KeyN" || e.key.toLowerCase() === "n")) {
+        e.preventDefault();
+        handleNewDoc();
+        return;
+      }
+      // Prevent accidental WebView reload on Ctrl+R in ALL modes
+      if (ctrl && (e.code === "KeyR" || e.key.toLowerCase() === "r")) {
+        e.preventDefault();
+        if (is2dMode) {
+          setHistory((h) => redoHistory(h));
+        }
+        return;
+      }
+
+      if (!is2dMode) return;
+
+      if (ctrl && (e.code === "KeyZ" || e.key.toLowerCase() === "z") && !e.shiftKey) {
         e.preventDefault();
         setHistory((h) => undoHistory(h));
-      } else if ((ctrl && e.key.toLowerCase() === "y") || (ctrl && e.shiftKey && e.key.toLowerCase() === "z")) {
+      } else if (
+        (ctrl && (e.code === "KeyY" || e.key.toLowerCase() === "y")) ||
+        (ctrl && e.shiftKey && (e.code === "KeyZ" || e.key.toLowerCase() === "z"))
+      ) {
         e.preventDefault();
         setHistory((h) => redoHistory(h));
-      } else if (ctrl && e.key.toLowerCase() === "c") {
+      } else if (ctrl && (e.code === "KeyC" || e.key.toLowerCase() === "c")) {
         e.preventDefault();
         handleCopy();
-      } else if (ctrl && e.key.toLowerCase() === "v") {
+      } else if (ctrl && (e.code === "KeyV" || e.key.toLowerCase() === "v")) {
         e.preventDefault();
         handlePaste();
-      } else if (ctrl && e.key.toLowerCase() === "d") {
+      } else if (ctrl && (e.code === "KeyD" || e.key.toLowerCase() === "d")) {
         e.preventDefault();
         handleDuplicate();
-      } else if (ctrl && e.key.toLowerCase() === "a") {
+      } else if (ctrl && (e.code === "KeyA" || e.key.toLowerCase() === "a")) {
         e.preventDefault();
         setSelectedIds(new Set(activePage.shapes.map((s) => s.id)));
         setSelectedConnId(null);
-      } else if (ctrl && e.key.toLowerCase() === "s") {
-        e.preventDefault();
-        void handleSave();
-      } else if (ctrl && e.key.toLowerCase() === "o") {
-        e.preventDefault();
-        void handleOpenDoc();
-      } else if (ctrl && e.key.toLowerCase() === "n") {
-        e.preventDefault();
-        handleNewDoc();
       } else if (ctrl && (e.key === "=" || e.key === "+" || e.code === "Equal" || e.code === "NumpadAdd")) {
         e.preventDefault();
         handleZoomIn();
@@ -1773,6 +1799,7 @@ export default function App() {
     };
   }, [
     activePage.shapes,
+    editorMode,
     handleCopy,
     handleDeleteSelection,
     handleDuplicate,
@@ -3307,7 +3334,7 @@ export default function App() {
                     }}
                   >
                     <span>{lang === "fa" ? "انجام دوباره" : "Redo"}</span>
-                    <span className="menu-shortcut">Ctrl+Y</span>
+                    <span className="menu-shortcut">Ctrl+R</span>
                   </button>
                   <div className="menu-sep" />
                   <button className="menu-item" disabled={selectedIds.size === 0} onClick={() => { handleCopy(); setOpenMenu(null); }}>
@@ -4142,7 +4169,7 @@ export default function App() {
                 className="btn"
                 disabled={history.future.length === 0}
                 onClick={() => setHistory((h) => redoHistory(h))}
-                title="Redo (Ctrl+Y)"
+                title="Redo (Ctrl+R)"
               >
                 ↷
               </button>
@@ -5281,10 +5308,10 @@ export default function App() {
                                 key={`bend-${conn.id}-${bidx}`}
                                 cx={bpt.x}
                                 cy={bpt.y}
-                                r={5}
+                                r={6.5}
                                 fill="#F59E0B"
-                                stroke="#050609"
-                                strokeWidth={1.4}
+                                stroke="#FFFFFF"
+                                strokeWidth={1.6}
                                 className="cable-waypoint-handle"
                                 onPointerDown={(e) => {
                                   e.stopPropagation();
@@ -5356,10 +5383,22 @@ export default function App() {
                                         c.id === conn.id ? { ...c, manual_points: base } : c
                                       ),
                                     }));
+                                    dragStateRef.current = {
+                                      kind: "waypoint",
+                                      pointerId: e.pointerId,
+                                      startScreen: { x: e.clientX, y: e.clientY },
+                                      startWorld: { x: mx, y: my },
+                                      moved: false,
+                                      origPanX: activePage.camera.pan_x,
+                                      origPanY: activePage.camera.pan_y,
+                                      origRects: new Map(),
+                                      waypointConnId: conn.id,
+                                      waypointIdx: sidx,
+                                    };
                                     setStatusMsg(
                                       lang === "fa"
-                                        ? "نقطه جدید به مسیر کابل اضافه شد — برای تغییر مسیر آن را بکشید."
-                                        : "Waypoint inserted — drag it to reshape the cable.",
+                                        ? "نقطه جدید اضافه شد — با موس بکشید تا مسیر کابل تغییر کند."
+                                        : "Waypoint inserted — drag directly to reshape cable.",
                                     );
                                   }}
                                 >

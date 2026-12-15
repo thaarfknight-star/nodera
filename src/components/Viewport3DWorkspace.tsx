@@ -131,7 +131,6 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
   const [panToolActive, setPanToolActive] = useState<boolean>(false);
   const [showGrid, setShowGrid] = useState(true);
   const [glError, setGlError] = useState<string | null>(null);
-  const [tab3d, setTab3d] = useState<"building" | "equipment" | "primitives" | "render">("building");
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [renderTick, setRenderTick] = useState(0);
 
@@ -168,8 +167,27 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
   const [cableRouteMode, setCableRouteMode] = useState<"auto" | "manual">("auto");
   const [manualWaypoints, setManualWaypoints] = useState<Vec3[]>([]);
   const [selectedCableId, setSelectedCableId] = useState<number | null>(null);
-  const [showExplorerPanel, setShowExplorerPanel] = useState(true);
+  const [showExplorerPanel, setShowExplorerPanel] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 1360 : true
+  );
   const [showInspectorPanel, setShowInspectorPanel] = useState(true);
+  const [cmdTab, setCmdTab] = useState<"create" | "modify" | "display" | "render">("create");
+  const [createSubTab, setCreateSubTab] = useState<"building" | "equipment" | "primitives">("building");
+  const [explorerSearch, setExplorerSearch] = useState("");
+  const [draggingCableWp, setDraggingCableWp] = useState<{
+    cableId: number;
+    wpIdx: number;
+    baseY: number;
+    startClientY: number;
+    points: Vec3[];
+  } | null>(null);
+  const draggingCableWpRef = useRef<{
+    cableId: number;
+    wpIdx: number;
+    baseY: number;
+    startClientY: number;
+    points: Vec3[];
+  } | null>(null);
   // Milestone 4: Exposure, Transparent BG, 4K PNG Render, Walkthrough WASD, Turntable 360
   const [exposure, setExposure] = useState<number>(1.15);
   const [transparentBg, setTransparentBg] = useState<boolean>(false);
@@ -905,7 +923,80 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
     return () => cancelAnimationFrame(raf);
   }, [turntable]);
 
-  // Familiar 3D Shortcuts: W/E/R (Move/Rotate/Scale), H (Pan), F (Focus), Delete, Ctrl+Z/Y
+  // Auto-open 3ds Max Modify tab whenever a node or 3D cable is selected
+  useEffect(() => {
+    if (selectedId != null || selectedCableId != null) {
+      setCmdTab("modify");
+      setShowInspectorPanel(true);
+    }
+  }, [selectedId, selectedCableId]);
+
+  // Live 60fps mouse-drag for 3D cable waypoints (LMB = X/Z plane, Shift+LMB = vertical Y height)
+  useEffect(() => {
+    if (!draggingCableWp) return;
+    const onMove = (ev: PointerEvent) => {
+      const st = draggingCableWpRef.current;
+      const canvas = canvasRef.current;
+      if (!st || !canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      const sx = ev.clientX - rect.left;
+      const sy = ev.clientY - rect.top;
+      const cur = st.points[st.wpIdx];
+      if (!cur) return;
+
+      let nextPt: Vec3 = { ...cur };
+      if (ev.shiftKey) {
+        const dy = (st.startClientY - ev.clientY) * 0.018;
+        nextPt = {
+          ...cur,
+          y: Number(Math.max(0.05, Math.min(30, st.baseY + dy)).toFixed(2)),
+        };
+      } else {
+        const ray = unprojectScreenRay(sx, sy, rect.width, rect.height, vpMatrixRef.current);
+        if (ray && Math.abs(ray.dir.y) > 1e-4) {
+          const t = (cur.y - ray.origin.y) / ray.dir.y;
+          if (t > 0.05 && t < 500) {
+            nextPt = {
+              x: Number((ray.origin.x + ray.dir.x * t).toFixed(2)),
+              y: cur.y,
+              z: Number((ray.origin.z + ray.dir.z * t).toFixed(2)),
+            };
+          }
+        }
+      }
+      const nextPoints = st.points.map((p, i) => (i === st.wpIdx ? nextPt : p));
+      const updated = { ...st, points: nextPoints };
+      draggingCableWpRef.current = updated;
+      setDraggingCableWp(updated);
+    };
+    const onUp = () => {
+      const st = draggingCableWpRef.current;
+      draggingCableWpRef.current = null;
+      setDraggingCableWp(null);
+      if (st) {
+        void invoke("n3d_update_cable_points", {
+          cableId: st.cableId,
+          points: st.points,
+          manualMode: true,
+        }).then(() => {
+          setStatusMsg(
+            isFa
+              ? "مسیر کابل سه‌بعدی با موس ویرایش شد (Ctrl+Z برای بازگشت)."
+              : "3D cable waypoint updated (Ctrl+Z to undo).",
+          );
+          return refreshScene();
+        });
+      }
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+  }, [draggingCableWp != null, isFa, refreshScene]);
+
+  // Familiar 3D Shortcuts: W/E/R (Move/Rotate/Scale), H (Pan), F (Focus), Delete, Ctrl+Z (Undo), Ctrl+R/Y (Redo)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const inInput =
@@ -915,16 +1006,18 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
       if (inInput) return;
 
       const k = e.key.toLowerCase();
-      if ((e.ctrlKey || e.metaKey) && k === "z") {
+      const ctrl = e.ctrlKey || e.metaKey;
+      if (ctrl && (e.code === "KeyZ" || k === "z")) {
         e.preventDefault();
         void invoke<boolean>(e.shiftKey ? "n3d_redo" : "n3d_undo").then(() => refreshScene());
         return;
       }
-      if ((e.ctrlKey || e.metaKey) && k === "y") {
+      if (ctrl && (e.code === "KeyR" || e.code === "KeyY" || k === "r" || k === "y")) {
         e.preventDefault();
         void invoke<boolean>("n3d_redo").then(() => refreshScene());
         return;
       }
+      if (ctrl) return;
       if (e.key === "Escape") {
         setCameraViewId(null);
         setCableStartId(null);
@@ -954,7 +1047,13 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
       else if (k === "e") { setPanToolActive(false); setGizmoMode("rotate"); }
       else if (k === "r") { setPanToolActive(false); setGizmoMode("scale"); }
       else if (k === "f") focusSelected();
-      else if ((e.key === "Delete" || e.key === "Backspace") && selectedId != null) {
+      else if ((e.key === "Delete" || e.key === "Backspace") && selectedCableId != null) {
+        e.preventDefault();
+        void invoke("n3d_delete_cable", { cableId: selectedCableId }).then(() => {
+          setSelectedCableId(null);
+          return refreshScene();
+        });
+      } else if ((e.key === "Delete" || e.key === "Backspace") && selectedId != null) {
         e.preventDefault();
         void invoke("n3d_delete_nodes", { ids: [selectedId] }).then(() => {
           setSelectedId(null);
@@ -964,7 +1063,7 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [focusSelected, refreshScene, selectedId, walkthrough]);
+  }, [focusSelected, refreshScene, selectedCableId, selectedId, walkthrough]);
 
   // Viewport pointer interaction (Smooth Screen-Plane Pan, Orbit, and Exact Ray-Mesh Picking)
   const onCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -1199,340 +1298,102 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
         onChange={(e) => void handleOpenScene3dSelected(e)}
       />
 
-      {/* Top Nodera3D Toolbar (Unified Nodera Theme) */}
+      {/* Top 3ds Max-Style Slim Main Toolbar */}
       <div className="drafting-ribbon">
-        <div className="drafting-ribbon-tabs">
-          <button className={`drafting-tab ${tab3d === "building" ? "active" : ""}`} onClick={() => setTab3d("building")}>
-            🏗 {isFa ? "ساختمان و پلان" : "Building"}
-          </button>
-          <button className={`drafting-tab ${tab3d === "equipment" ? "active" : ""}`} onClick={() => setTab3d("equipment")}>
-            📡 {isFa ? "تجهیزات شبکه و دوربین" : "Rack & CCTV"}
-          </button>
-          <button className={`drafting-tab ${tab3d === "primitives" ? "active" : ""}`} onClick={() => setTab3d("primitives")}>
-            🧊 {isFa ? "حجم‌های پایه" : "Primitives"}
-          </button>
-          <button className={`drafting-tab ${tab3d === "render" ? "active" : ""}`} onClick={() => setTab3d("render")}>
-            🎬 {isFa ? "رندر، Walkthrough و خروجی" : "Render, Walkthrough & Export"}
-          </button>
-        
-          <div style={{ marginInlineStart: "auto", display: "flex", alignItems: "center", gap: 4, paddingBottom: 3 }}>
+        <div className="max-toolbar">
+          <div className="max-toolbar-group">
             <button
-              className={`nodera-panel-toggle-btn ${showExplorerPanel ? "active" : ""}`}
-              onClick={() => setShowExplorerPanel((v) => !v)}
-              title={isFa ? "نمایش/مخفی کردن پنل صحنه" : "Toggle Scene Explorer"}
+              className="btn"
+              disabled={!scene?.can_undo}
+              title={isFa ? "بازگشت (Ctrl+Z)" : "Undo (Ctrl+Z)"}
+              onClick={() => void invoke("n3d_undo").then(() => refreshScene())}
             >
-              ☰ {isFa ? "صحنه" : "Scene"}
+              ↶
             </button>
             <button
-              className={`nodera-panel-toggle-btn ${showInspectorPanel ? "active" : ""}`}
-              onClick={() => setShowInspectorPanel((v) => !v)}
-              title={isFa ? "نمایش/مخفی کردن پنل ویژگی‌ها" : "Toggle Properties"}
+              className="btn"
+              disabled={!scene?.can_redo}
+              title={isFa ? "تکرار (Ctrl+R)" : "Redo (Ctrl+R)"}
+              onClick={() => void invoke("n3d_redo").then(() => refreshScene())}
             >
-              ⚙ {isFa ? "ویژگی‌ها" : "Props"}
+              ↷
             </button>
           </div>
-        </div>
-        <div className="drafting-ribbon-bar">
-          {tab3d === "building" && (
-            <div className="drafting-group">
-              <button className={`btn ${builderType === "wall" ? "active" : ""}`} onClick={() => openBuilder("wall")}>
-                🧱 {isFa ? "دیوار (ابعاد دلخواه)" : "Wall"}
-              </button>
-              <button className="btn" onClick={() => void addOpeningToSelectedWall("door")}>
-                🚪 {isFa ? "+ برش درب" : "+ Door Cutout"}
-              </button>
-              <button className="btn" onClick={() => void addOpeningToSelectedWall("window")}>
-                🪟 {isFa ? "+ برش پنجره" : "+ Window Cutout"}
-              </button>
-              <button className={`btn ${builderType === "floor_slab" ? "active" : ""}`} onClick={() => openBuilder("floor_slab")}>
-                ▭ {isFa ? "کف / سقف" : "Floor/Roof"}
-              </button>
-              <button className={`btn ${builderType === "column" ? "active" : ""}`} onClick={() => openBuilder("column")}>
-                ▮ {isFa ? "ستون" : "Column"}
-              </button>
-              <button className={`btn ${builderType === "stairs" ? "active" : ""}`} onClick={() => openBuilder("stairs")}>
-                🪜 {isFa ? "پله" : "Stairs"}
-              </button>
-              <button className="btn net-bridge" onClick={() => void import2DPlanFromDrafting()}>
-                📐 {isFa ? "وارد کردن پلان ۲بعدی از ترسیم فنی" : "Import 2D Plan"}
-              </button>
-              <button className="btn" onClick={() => void openScene3dFile()}>
-                📂 {isFa ? "باز کردن .nodera3d" : "Open .nodera3d"}
-              </button>
-              <button className="btn" onClick={() => void saveScene3dFile()}>
-                💾 {isFa ? "ذخیره .nodera3d" : "Save .nodera3d"}
-              </button>
-              {importedPlan2d && (
-                <>
-                  <button
-                    className={`btn ${importedPlan2d.visible ? "active" : ""}`}
-                    onClick={() => setImportedPlan2d((p) => (p ? { ...p, visible: !p.visible } : null))}
-                    title={isFa ? "نمایش/مخفی پلان ۲بعدی" : "Toggle 2D Plan"}
-                  >
-                    👁 {isFa ? "پلان" : "Plan"}
-                  </button>
-                  <input
-                    type="range"
-                    min="0.15"
-                    max="1"
-                    step="0.05"
-                    value={importedPlan2d.opacity}
-                    title={isFa ? "شفافیت پلان ۲بعدی" : "2D Plan Opacity"}
-                    onChange={(e) => setImportedPlan2d((p) => (p ? { ...p, opacity: Number(e.target.value) } : null))}
-                    style={{ width: 62 }}
-                  />
-                  <button
-                    className="btn"
-                    title={isFa ? "حذف پلان ۲بعدی" : "Remove 2D Plan"}
-                    onClick={() => {
-                      rendererRef.current?.removeTexture(importedPlan2d.textureKey);
-                      setImportedPlan2d(null);
-                    }}
-                  >
-                    ✕
-                  </button>
-                </>
-              )}
-            </div>
-          )}
 
-          {tab3d === "equipment" && (
-            <div className="drafting-group">
-              <button className="btn" onClick={() => void addEquipment("Rack 42U", "rack19_u42", 1.0, 4)}>
-                🗄 {isFa ? "رک ۱۹ اینچ" : "Rack 42U"}
-              </button>
-              <button className="btn" onClick={() => void addEquipment("Switch 24P", "switch24", 1.1, 4)}>
-                🔀 {isFa ? "سوئیچ" : "Switch"}
-              </button>
-              <button className="btn" onClick={() => void addEquipment("Server 2U", "server2_u", 0.9, 4)}>
-                🖥 {isFa ? "سرور" : "Server"}
-              </button>
-              <button className="btn" onClick={() => void addEquipment("UPS", "ups_tower", 0.24, 4)}>
-                🔋 UPS
-              </button>
-              <button className="btn" onClick={() => void addEquipment("NVR", "nvr_box", 0.85, 4)}>
-                📼 NVR
-              </button>
-              <button className="btn" onClick={() => void addEquipment("Bullet Cam", "camera_bullet", 2.6, 3)}>
-                📹 {isFa ? "بولت" : "Bullet"}
-              </button>
-              <button className="btn" onClick={() => void addEquipment("Dome Cam", "camera_dome", 2.85, 3)}>
-                🎥 {isFa ? "دام" : "Dome"}
-              </button>
-              <button className="btn" onClick={() => void addEquipment("PTZ Cam", "camera_ptz", 2.65, 3)}>
-                📡 PTZ
-              </button>
-              <button className="btn" onClick={() => void addEquipment("Fisheye", "camera_fisheye", 2.88, 3)}>
-                👁 Fisheye
-              </button>
-              <button className="btn" onClick={() => void addEquipment("Wi-Fi AP", "access_point", 2.88, 5)}>
-                📶 AP
-              </button>
-              <button className="btn" onClick={() => void addEquipment("Desk", "desk_monitor", 0.74, 1)}>
-                🖥 {isFa ? "میز و مانیتور" : "Desk"}
-              </button>
-            </div>
-          )}
-
-          {tab3d === "render" && (
-            <div className="drafting-group">
-              <button className="btn net-bridge" onClick={() => renderPng(1920, 1080, "1080p")}>
-                📸 {isFa ? "رندر PNG (1080p)" : "Render 1080p"}
-              </button>
-              <button className="btn net-bridge" onClick={() => renderPng(3840, 2160, "4K")}>
-                🎬 {isFa ? "رندر PNG 4K" : "Render 4K"}
-              </button>
-              <label className="drafting-inline-field">
-                <input
-                  type="checkbox"
-                  checked={transparentBg}
-                  onChange={(e) => setTransparentBg(e.target.checked)}
-                />
-                <span>{isFa ? "پس‌زمینه شفاف" : "Transparent BG"}</span>
-              </label>
-              <label className="drafting-inline-field">
-                <span>Exposure ({exposure.toFixed(2)})</span>
-                <input
-                  type="range"
-                  min="0.5"
-                  max="2.2"
-                  step="0.05"
-                  value={exposure}
-                  onChange={(e) => setExposure(Number(e.target.value))}
-                  style={{ width: 76 }}
-                />
-              </label>
-              <button
-                className={`btn ${walkthrough ? "active" : ""}`}
-                onClick={() => {
-                  setTurntable(false);
-                  setWalkthrough((w) => (w ? null : { x: 0, y: 1.65, z: 5.5, yaw: Math.PI, pitch: 0 }));
-                  setStatusMsg(isFa ? "حالت Walkthrough فعال شد (WASD حرکت، Q/E ارتفاع، Esc خروج)" : "Walkthrough active (WASD move, Q/E up/down, Esc exit)");
-                }}
-              >
-                🚶 {isFa ? "گشت‌وگذار WASD" : "Walkthrough"}
-              </button>
-              <button className={`btn ${turntable ? "active" : ""}`} onClick={() => setTurntable((v) => !v)}>
-                🔄 Turntable 360°
-              </button>
-              <button className="btn" onClick={() => void openScene3dFile()}>
-                📂 {isFa ? "باز کردن .nodera3d" : "Open .nodera3d"}
-              </button>
-              <button className="btn" onClick={() => void saveScene3dFile()}>
-                💾 {isFa ? "ذخیره .nodera3d" : "Save .nodera3d"}
-              </button>
-              <button className="btn" onClick={() => void export3dFormat("gltf")}>
-                ⬇ glTF 2.0
-              </button>
-              <button className="btn" onClick={() => void export3dFormat("obj")}>
-                ⬇ OBJ
-              </button>
-              <button className="btn" onClick={() => void export3dFormat("stl")}>
-                ⬇ STL
-              </button>
-            </div>
-          )}
-
-          {tab3d === "primitives" && (
-            <div className="drafting-group">
-              <button className={`btn ${builderType === "box" ? "active" : ""}`} onClick={() => openBuilder("box")}>
-                🧊 {isFa ? "مکعب" : "Box"}
-              </button>
-              <button className={`btn ${builderType === "cylinder" ? "active" : ""}`} onClick={() => openBuilder("cylinder")}>
-                🛢 {isFa ? "استوانه" : "Cylinder"}
-              </button>
-              <button className={`btn ${builderType === "sphere" ? "active" : ""}`} onClick={() => openBuilder("sphere")}>
-                ⚪ {isFa ? "کره" : "Sphere"}
-              </button>
-              <button className={`btn ${builderType === "cone" ? "active" : ""}`} onClick={() => openBuilder("cone")}>
-                ▲ {isFa ? "مخروط" : "Cone"}
-              </button>
-              <button className={`btn ${builderType === "plane" ? "active" : ""}`} onClick={() => openBuilder("plane")}>
-                ▱ {isFa ? "صفحه" : "Plane"}
-              </button>
-              <button className={`btn ${builderType === "pyramid" ? "active" : ""}`} onClick={() => openBuilder("pyramid")}>
-                △ {isFa ? "هرم" : "Pyramid"}
-              </button>
-            </div>
-          )}
-
-          <div className="drafting-group">
+          <div className="max-toolbar-group">
             <button
               className={`btn ${panToolActive ? "active" : ""}`}
-              title={isFa ? "جابجایی دوربین (Pan — کلید H یا Shift+چپ یا وسط موس)" : "Pan Camera (H / Shift+LMB / MMB)"}
+              title={isFa ? "جابجایی دوربین (H)" : "Pan (H)"}
               onClick={() => setPanToolActive((v) => !v)}
             >
-              ✋ {isFa ? "جابجایی (Pan)" : "Pan (H)"}
+              ✋ {isFa ? "جابجایی" : "Pan"}
             </button>
             <button
               className={`btn ${!panToolActive && gizmoMode === "move" ? "active" : ""}`}
+              title={isFa ? "انتقال (W)" : "Move (W)"}
               onClick={() => { setPanToolActive(false); setGizmoMode("move"); }}
             >
-              ✥ {isFa ? "انتقال (W)" : "Move (W)"}
+              ✥ {isFa ? "انتقال" : "Move"}
             </button>
             <button
               className={`btn ${!panToolActive && gizmoMode === "rotate" ? "active" : ""}`}
+              title={isFa ? "چرخش (E)" : "Rotate (E)"}
               onClick={() => { setPanToolActive(false); setGizmoMode("rotate"); }}
             >
-              ↻ {isFa ? "چرخش (E)" : "Rotate (E)"}
+              ↻ {isFa ? "چرخش" : "Rotate"}
             </button>
             <button
               className={`btn ${!panToolActive && gizmoMode === "scale" ? "active" : ""}`}
+              title={isFa ? "مقیاس (R)" : "Scale (R)"}
               onClick={() => { setPanToolActive(false); setGizmoMode("scale"); }}
             >
-              ⤢ {isFa ? "مقیاس (R)" : "Scale (R)"}
+              ⤢ {isFa ? "مقیاس" : "Scale"}
             </button>
           </div>
 
-          <div className="drafting-group">
+          <div className="max-toolbar-group">
             <select
               className="select"
               value={displayMode}
               onChange={(e) => setDisplayMode(e.target.value as DisplayMode3D)}
-              style={{ background: "var(--panel-alt)", color: "var(--text)", border: "1px solid var(--border)", borderRadius: 7, padding: "4px 8px", fontSize: 12 }}
+              title={isFa ? "حالت نمایش سه‌بعدی" : "Viewport Shading"}
             >
-              <option value="shaded_edges">{isFa ? "سایه‌دار + لبه‌ها" : "Shaded + Edges"}</option>
-              <option value="shaded">{isFa ? "سایه‌دار (Shaded)" : "Shaded"}</option>
-              <option value="wireframe">{isFa ? "سیمی (Wireframe)" : "Wireframe"}</option>
-              <option value="xray">{isFa ? "شفاف (X-Ray)" : "X-Ray"}</option>
+              <option value="shaded_edges">{isFa ? "سایه‌دار + لبه" : "Shaded + Edges"}</option>
+              <option value="shaded">{isFa ? "سایه‌دار" : "Shaded"}</option>
+              <option value="wireframe">{isFa ? "سیمی" : "Wireframe"}</option>
+              <option value="xray">{isFa ? "شفاف" : "X-Ray"}</option>
             </select>
-
-            <label className="drafting-inline-field">
-              <span>{isFa ? "مقیاس:" : "Scale:"}</span>
-              <select
-                className="select"
-                value={scaleLabel}
-                onChange={(e) => setScaleLabel(e.target.value)}
-                style={{ background: "var(--panel-alt)", color: "var(--text)", border: "1px solid var(--border)", borderRadius: 7, padding: "3px 6px", fontSize: 12 }}
-              >
-                {SCALE_OPTIONS.map((sc) => (
-                  <option key={sc} value={sc}>{sc}</option>
-                ))}
-              </select>
-            </label>
-
-            <select
-              className="select"
-              value={unit3d}
-              onChange={(e) => setUnit3d(e.target.value as Unit3D)}
-              title={isFa ? "واحد اندازه‌گیری سه‌بعدی" : "3D Display Units"}
-              style={{ background: "var(--panel-alt)", color: "var(--text)", border: "1px solid var(--border)", borderRadius: 7, padding: "3px 6px", fontSize: 12 }}
-            >
-              <option value="m">m</option>
-              <option value="cm">cm</option>
-              <option value="mm">mm</option>
-            </select>
-
             <button className={`btn ${camera.ortho ? "active" : ""}`} onClick={() => setCamera((c) => ({ ...c, ortho: !c.ortho }))}>
               {camera.ortho ? "Ortho" : "Persp"}
             </button>
             <button className={`btn ${showGrid ? "active" : ""}`} onClick={() => setShowGrid((v) => !v)}>
               # {isFa ? "شبکه" : "Grid"}
             </button>
-            <button className="btn" onClick={focusSelected}>
-              ⌖ {isFa ? "فوکوس (F)" : "Focus (F)"}
+            <button className="btn" onClick={focusSelected} title={isFa ? "فوکوس (F)" : "Focus (F)"}>
+              ⌖ {isFa ? "فوکوس" : "Focus"}
             </button>
           </div>
 
-          <div className="drafting-group">
+          <div className="max-toolbar-group">
             <select
               className="select"
               value={fovMode}
               onChange={(e) => setFovMode(e.target.value as FovDisplayMode3D)}
               title={isFa ? "حالت نمایش مخروط زاویه دید دوربین‌ها" : "3D Camera FOV Cone Display Mode"}
             >
-              <option value="color">🔦 {isFa ? "مخروط: تفکیک رنگی" : "FOV: Color-Coded"}</option>
-              <option value="selected">🎯 {isFa ? "مخروط: فقط انتخاب‌شده" : "FOV: Selected Only"}</option>
-              <option value="wireframe">📐 {isFa ? "مخروط: فقط خطوط" : "FOV: Wireframe"}</option>
+              <option value="color">🔦 {isFa ? "مخروط: رنگی" : "FOV: Color"}</option>
+              <option value="selected">🎯 {isFa ? "مخروط: انتخاب‌شده" : "FOV: Selected"}</option>
+              <option value="wireframe">📐 {isFa ? "مخروط: خطی" : "FOV: Wire"}</option>
               <option value="off">🚫 {isFa ? "مخروط: خاموش" : "FOV: Off"}</option>
             </select>
-            <button className={`btn ${coverage ? "active" : ""}`} onClick={() => void runCoverageAnalysis()}>
-              🛡 {isFa ? "تحلیل نقاط کور" : "Blind Spots"}
-            </button>
-            <button
-              className={`btn ${cameraViewId != null ? "active" : ""}`}
-              onClick={() => {
-                if (cameraViewId != null) {
-                  setCameraViewId(null);
-                } else if (selectedNode && isCameraNode(selectedNode)) {
-                  setCameraViewId(selectedNode.id);
-                } else {
-                  const firstCam = scene?.nodes.find(isCameraNode);
-                  if (firstCam) setCameraViewId(firstCam.id);
-                  else setStatusMsg(isFa ? "ابتدا یک دوربین به صحنه اضافه کنید." : "Add a CCTV camera first.");
-                }
-              }}
-            >
-              👁 {isFa ? "نمای دوربین" : "Cam View"}
-            </button>
             <select
               className="select"
               value={cableRouteMode}
               onChange={(e) => setCableRouteMode(e.target.value as "auto" | "manual")}
-              title={isFa ? "نوع مسیریابی کابل سه‌بعدی (خودکار یا دستی)" : "3D Cable Routing Mode (Auto / Manual)"}
+              title={isFa ? "حالت مسیریابی کابل سه‌بعدی" : "3D Cable Routing Mode"}
             >
-              <option value="auto">🔌 {isFa ? "مسیر خودکار" : "Auto Route"}</option>
-              <option value="manual">✏ {isFa ? "مسیر دستی" : "Manual Route"}</option>
+              <option value="auto">🔌 {isFa ? "کابل خودکار" : "Auto Cable"}</option>
+              <option value="manual">✏ {isFa ? "کابل دستی" : "Manual Cable"}</option>
             </select>
             <button
               className={`btn ${cableStartId != null ? "active" : ""}`}
@@ -1549,35 +1410,35 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
                         ? "نقاط میانی مسیر را در صحنه کلیک کنید و در پایان روی تجهیز مقصد کلیک کنید."
                         : "Click intermediate waypoints in the scene, then click destination equipment."
                       : isFa
-                        ? "روی تجهیز مقصد کلیک کنید تا کابل خودکار کشیده شود (بعداً قابل ویرایش است)."
-                        : "Click destination equipment to auto-route 3D cable (editable afterwards).",
+                        ? "روی تجهیز مقصد کلیک کنید تا کابل کشیده شود (با موس قابل درگ و ویرایش است)."
+                        : "Click destination equipment to route cable (draggable with mouse).",
                   );
                 } else {
                   setStatusMsg(isFa ? "ابتدا تجهیز مبدا را انتخاب کنید." : "Select source equipment first.");
                 }
               }}
             >
-              🔌 {cableStartId != null ? (isFa ? "لغو کابل" : "Cancel") : isFa ? "کابل ۳بعدی" : "3D Cable"}
+              🔌 {cableStartId != null ? (isFa ? "لغو" : "Cancel") : isFa ? "رسم کابل" : "Draw Cable"}
             </button>
             <button className={`btn ${showLabels ? "active" : ""}`} onClick={() => setShowLabels((v) => !v)}>
               🏷 {isFa ? "برچسب" : "Labels"}
             </button>
           </div>
 
-          <div className="drafting-group">
+          <div className="max-toolbar-group" style={{ marginInlineStart: "auto" }}>
             <button
-              className="btn"
-              disabled={!scene?.can_undo}
-              onClick={() => void invoke("n3d_undo").then(() => refreshScene())}
+              className={`nodera-panel-toggle-btn ${showExplorerPanel ? "active" : ""}`}
+              onClick={() => setShowExplorerPanel((v) => !v)}
+              title={isFa ? "نمایش/مخفی کردن لیست صحنه" : "Toggle Scene Explorer"}
             >
-              ↶
+              ☰ {isFa ? "صحنه" : "Scene"}
             </button>
             <button
-              className="btn"
-              disabled={!scene?.can_redo}
-              onClick={() => void invoke("n3d_redo").then(() => refreshScene())}
+              className={`nodera-panel-toggle-btn ${showInspectorPanel ? "active" : ""}`}
+              onClick={() => setShowInspectorPanel((v) => !v)}
+              title={isFa ? "نمایش/مخفی کردن پنل فرمان" : "Toggle Command Panel"}
             >
-              ↷
+              ◧ {isFa ? "پنل فرمان" : "Command"}
             </button>
           </div>
         </div>
@@ -1734,18 +1595,63 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
 
       {/* Body: Left Scene Explorer | Center WebGL2 Viewport | Right Properties & Material Editor */}
       <div className="drafting-body">
-        {/* Left Panel: Scene Explorer */}
-        <aside className="drafting-panel" style={{ width: 230, borderInlineStart: "none", borderInlineEnd: "1px solid var(--border)" }}>
+        {/* Left Panel: Collapsible 3ds Max Scene Explorer (Objects + Cables + Search) */}
+        <aside
+          className={`drafting-panel ${showExplorerPanel ? "" : "collapsed"}`}
+          style={{ width: 224, borderInlineStart: "none", borderInlineEnd: "1px solid var(--border)" }}
+        >
           <div className="drafting-panel-header">
             <span>{isFa ? "صحنه (Scene Explorer)" : "Scene Explorer"}</span>
-            <span style={{ fontSize: 11, color: "var(--muted)" }}>{scene?.nodes.length ?? 0}</span>
+            <span style={{ fontSize: 11, color: "var(--muted)" }}>
+              {(scene?.nodes.length ?? 0) + (scene?.cables.length ?? 0)}
+            </span>
+          </div>
+          <div style={{ padding: "6px 8px", borderBottom: "1px solid var(--border)" }}>
+            <input
+              className="input"
+              placeholder={isFa ? "جستجو در صحنه..." : "Search scene..."}
+              value={explorerSearch}
+              onChange={(e) => setExplorerSearch(e.target.value)}
+              style={{ width: "100%", fontSize: 11.5, padding: "4px 8px" }}
+            />
           </div>
           <div className="drafting-layer-list">
-            {(scene?.nodes ?? []).map((n) => (
+            {(scene?.cables ?? []).length > 0 && (
+              <div style={{ padding: "4px 8px", fontSize: 10.5, fontWeight: 700, color: "var(--muted)" }}>
+                🔌 {isFa ? `کابل‌ها (${scene?.cables.length ?? 0})` : `Cables (${scene?.cables.length ?? 0})`}
+              </div>
+            )}
+            {(scene?.cables ?? [])
+              .filter((c) => !explorerSearch.trim() || `cable ${c.id} ${c.cable_type}`.toLowerCase().includes(explorerSearch.toLowerCase()))
+              .map((c) => (
+                <div
+                  key={`exp-cab-${c.id}`}
+                  className={`drafting-layer-row ${selectedCableId === c.id ? "current" : ""}`}
+                  onClick={() => {
+                    setSelectedCableId(c.id);
+                    setSelectedId(null);
+                    setCmdTab("modify");
+                    setShowInspectorPanel(true);
+                  }}
+                >
+                  <span className="drafting-layer-name">
+                    🔌 {isFa ? `کابل #${c.id}` : `Cable #${c.id}`} ({c.length_m.toFixed(1)}m)
+                  </span>
+                </div>
+              ))}
+            <div style={{ padding: "4px 8px", fontSize: 10.5, fontWeight: 700, color: "var(--muted)" }}>
+              🧊 {isFa ? `اجسام (${scene?.nodes.length ?? 0})` : `Objects (${scene?.nodes.length ?? 0})`}
+            </div>
+            {(scene?.nodes ?? [])
+              .filter((n) => !explorerSearch.trim() || n.name.toLowerCase().includes(explorerSearch.toLowerCase()))
+              .map((n) => (
               <div
                 key={n.id}
                 className={`drafting-layer-row ${selectedId === n.id ? "current" : ""}`}
-                onClick={() => setSelectedId(n.id)}
+                onClick={() => {
+                  setSelectedId(n.id);
+                  setSelectedCableId(null);
+                }}
               >
                 <span className="drafting-layer-name">🧊 {n.name}</span>
                 <button
@@ -2000,13 +1906,18 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
                     );
                   })}
 
-              {/* 3. Interactive 3D Cable Runs (Auto & Manual, Click to Select & Edit Waypoints) */}
+              {/* 3. Interactive 3D Cable Runs (Direct Mouse-Drag Waypoints + Drag-to-Insert +) */}
               {scene.cables.map((cab) => {
-                const pts = cab.points
-                  .map((pt) => projectToScreen(pt, vpMatrixRef.current, canvasSize.w, canvasSize.h))
-                  .filter((sp) => sp.visible);
-                if (pts.length < 2) return null;
-                const mid = pts[Math.floor(pts.length / 2)];
+                const activePts3d =
+                  draggingCableWp && draggingCableWp.cableId === cab.id ? draggingCableWp.points : cab.points;
+                const projected = activePts3d.map((pt, idx) => ({
+                  idx,
+                  pt3: pt,
+                  sp: projectToScreen(pt, vpMatrixRef.current, canvasSize.w, canvasSize.h),
+                }));
+                const visiblePts = projected.filter((item) => item.sp.visible);
+                if (visiblePts.length < 2) return null;
+                const mid = visiblePts[Math.floor(visiblePts.length / 2)].sp;
                 const isSelCab = cab.id === selectedCableId;
                 const cabColor = isSelCab ? "#38bdf8" : cab.manual_mode ? "#f59e0b" : "#22c55e";
                 return (
@@ -2017,29 +1928,30 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
                       ev.stopPropagation();
                       setSelectedCableId(cab.id);
                       setSelectedId(null);
+                      setCmdTab("modify");
                       setShowInspectorPanel(true);
                     }}
                   >
                     <polyline
-                      points={pts.map((p) => `${p.x},${p.y}`).join(" ")}
+                      points={visiblePts.map((p) => `${p.sp.x},${p.sp.y}`).join(" ")}
                       fill="none"
                       stroke="transparent"
-                      strokeWidth={12}
+                      strokeWidth={14}
                     />
                     <polyline
-                      points={pts.map((p) => `${p.x},${p.y}`).join(" ")}
+                      points={visiblePts.map((p) => `${p.sp.x},${p.sp.y}`).join(" ")}
                       fill="none"
                       stroke={cabColor}
-                      strokeWidth={isSelCab ? 3.4 : 2.3}
+                      strokeWidth={isSelCab ? 3.5 : 2.4}
                       strokeDasharray={cab.manual_mode ? "7 3" : undefined}
                     />
                     <rect
-                      x={mid.x - 30}
+                      x={mid.x - 32}
                       y={mid.y - 11}
-                      width={60}
+                      width={64}
                       height={17}
                       rx={4}
-                      fill="rgba(11,14,22,0.88)"
+                      fill="rgba(11,14,22,0.9)"
                       stroke={isSelCab ? "#38bdf8" : "none"}
                       strokeWidth={1}
                     />
@@ -2048,47 +1960,107 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
                       {cab.length_m.toFixed(1)}m
                     </text>
                     {isSelCab &&
-                      pts.map((p, idx) => (
-                        <circle
-                          key={`wp-${cab.id}-${idx}`}
-                          cx={p.x}
-                          cy={p.y}
-                          r={idx === 0 || idx === pts.length - 1 ? 4.5 : 5.5}
-                          fill={idx === 0 || idx === pts.length - 1 ? "#22c55e" : "#38bdf8"}
-                          stroke="#ffffff"
-                          strokeWidth={1.4}
-                          className="cable-waypoint-handle"
-                        />
-                      ))}
+                      projected.map(({ idx, pt3, sp }) => {
+                        if (!sp.visible) return null;
+                        const isEndpoint = idx === 0 || idx === activePts3d.length - 1;
+                        const isDraggingThis =
+                          draggingCableWp?.cableId === cab.id && draggingCableWp?.wpIdx === idx;
+                        return (
+                          <g key={`wp-${cab.id}-${idx}`}>
+                            <circle
+                              cx={sp.x}
+                              cy={sp.y}
+                              r={isEndpoint ? 5 : isDraggingThis ? 9 : 7}
+                              fill={isEndpoint ? "#22c55e" : "#f59e0b"}
+                              stroke="#ffffff"
+                              strokeWidth={1.7}
+                              className="cable-waypoint-handle"
+                              style={{ cursor: isEndpoint ? "default" : isDraggingThis ? "grabbing" : "grab" }}
+                              onPointerDown={(ev) => {
+                                if (isEndpoint) return;
+                                ev.stopPropagation();
+                                const dragInit = {
+                                  cableId: cab.id,
+                                  wpIdx: idx,
+                                  baseY: pt3.y,
+                                  startClientY: ev.clientY,
+                                  points: activePts3d.map((p) => ({ ...p })),
+                                };
+                                draggingCableWpRef.current = dragInit;
+                                setDraggingCableWp(dragInit);
+                                setStatusMsg(
+                                  isFa
+                                    ? "در حال جابه‌جایی نقطه کابل (Shift + درگ = تغییر ارتفاع Y • دابل‌کلیک = حذف)"
+                                    : "Dragging 3D waypoint (Shift+Drag = height Y • Double-click = remove)",
+                                );
+                              }}
+                              onDoubleClick={(ev) => {
+                                if (isEndpoint || activePts3d.length <= 2) return;
+                                ev.stopPropagation();
+                                const nextPts = activePts3d.filter((_, i) => i !== idx);
+                                void invoke("n3d_update_cable_points", {
+                                  cableId: cab.id,
+                                  points: nextPts,
+                                  manualMode: true,
+                                }).then(() => refreshScene());
+                              }}
+                            />
+                            {isDraggingThis && (
+                              <text
+                                x={sp.x}
+                                y={sp.y - 14}
+                                textAnchor="middle"
+                                fontSize={10}
+                                fontWeight={700}
+                                fill="#fbbf24"
+                              >
+                                ({pt3.x.toFixed(1)}, Y:{pt3.y.toFixed(2)}, {pt3.z.toFixed(1)})
+                              </text>
+                            )}
+                          </g>
+                        );
+                      })}
                     {isSelCab &&
-                      pts.slice(0, -1).map((p, idx) => {
-                        const next = pts[idx + 1];
-                        const mx = (p.x + next.x) * 0.5;
-                        const my = (p.y + next.y) * 0.5;
+                      !draggingCableWp &&
+                      projected.slice(0, -1).map((item, idx) => {
+                        const next = projected[idx + 1];
+                        if (!item.sp.visible || !next.sp.visible) return null;
+                        const mx = (item.sp.x + next.sp.x) * 0.5;
+                        const my = (item.sp.y + next.sp.y) * 0.5;
                         return (
                           <g
                             key={`ins-${cab.id}-${idx}`}
                             className="cable-insert-handle"
-                            onClick={(ev) => {
+                            style={{ cursor: "grab" }}
+                            onPointerDown={(ev) => {
                               ev.stopPropagation();
-                              const a3 = cab.points[idx];
-                              const b3 = cab.points[idx + 1];
+                              const a3 = activePts3d[idx];
+                              const b3 = activePts3d[idx + 1];
                               if (!a3 || !b3) return;
                               const mid3: Vec3 = {
                                 x: Number(((a3.x + b3.x) * 0.5).toFixed(2)),
                                 y: Number(((a3.y + b3.y) * 0.5).toFixed(2)),
                                 z: Number(((a3.z + b3.z) * 0.5).toFixed(2)),
                               };
-                              const nextPts = [...cab.points];
+                              const nextPts = activePts3d.map((p) => ({ ...p }));
                               nextPts.splice(idx + 1, 0, mid3);
-                              void invoke("n3d_update_cable_points", {
+                              const dragInit = {
                                 cableId: cab.id,
+                                wpIdx: idx + 1,
+                                baseY: mid3.y,
+                                startClientY: ev.clientY,
                                 points: nextPts,
-                                manualMode: true,
-                              }).then(() => refreshScene());
+                              };
+                              draggingCableWpRef.current = dragInit;
+                              setDraggingCableWp(dragInit);
+                              setStatusMsg(
+                                isFa
+                                  ? "نقطه جدید اضافه شد — با موس بکشید (Shift+درگ = ارتفاع Y)."
+                                  : "Waypoint inserted — drag directly in 3D (Shift+Drag = height Y).",
+                              );
                             }}
                           >
-                            <circle cx={mx} cy={my} r={7} fill="#0f172a" stroke="#38bdf8" strokeWidth={1.2} />
+                            <circle cx={mx} cy={my} r={7.5} fill="#0f172a" stroke="#38bdf8" strokeWidth={1.3} />
                             <text x={mx} y={my + 3.5} textAnchor="middle" fontSize={11} fontWeight={700} fill="#38bdf8">
                               +
                             </text>
@@ -2303,11 +2275,305 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
           </div>
         </div>
 
-        {/* Right Panel: Properties, Parametric Dimensions & PBR Material + Texture Editor */}
-        <aside className={`drafting-panel ${showInspectorPanel ? "" : "collapsed"}`}>
-          <div className="drafting-panel-header">
-            <span>{isFa ? "ویژگی‌ها، ابعاد و متریال" : "Properties, Dimensions & PBR"}</span>
+        {/* Right Panel: Autodesk 3ds Max-Inspired Tabbed Command Panel */}
+        <aside className={`max-cmd-panel ${showInspectorPanel ? "" : "collapsed"}`}>
+          <div className="max-cmd-tabs">
+            <button
+              className={`max-cmd-tab ${cmdTab === "create" ? "active" : ""}`}
+              onClick={() => setCmdTab("create")}
+            >
+              <span className="max-cmd-tab-icon">➕</span>
+              <span>{isFa ? "ساخت" : "Create"}</span>
+            </button>
+            <button
+              className={`max-cmd-tab ${cmdTab === "modify" ? "active" : ""}`}
+              onClick={() => setCmdTab("modify")}
+            >
+              <span className="max-cmd-tab-icon">✎</span>
+              <span>{isFa ? "ویرایش" : "Modify"}</span>
+            </button>
+            <button
+              className={`max-cmd-tab ${cmdTab === "display" ? "active" : ""}`}
+              onClick={() => setCmdTab("display")}
+            >
+              <span className="max-cmd-tab-icon">🎬</span>
+              <span>{isFa ? "نمایش" : "Display"}</span>
+            </button>
+            <button
+              className={`max-cmd-tab ${cmdTab === "render" ? "active" : ""}`}
+              onClick={() => setCmdTab("render")}
+            >
+              <span className="max-cmd-tab-icon">📸</span>
+              <span>{isFa ? "خروجی" : "Render"}</span>
+            </button>
           </div>
+
+          {cmdTab === "create" && (
+            <div className="max-cmd-body">
+              <div className="max-subtabs">
+                <button
+                  className={`max-subtab ${createSubTab === "building" ? "active" : ""}`}
+                  onClick={() => setCreateSubTab("building")}
+                >
+                  {isFa ? "ساختمان" : "Building"}
+                </button>
+                <button
+                  className={`max-subtab ${createSubTab === "equipment" ? "active" : ""}`}
+                  onClick={() => setCreateSubTab("equipment")}
+                >
+                  {isFa ? "تجهیزات" : "CCTV/Net"}
+                </button>
+                <button
+                  className={`max-subtab ${createSubTab === "primitives" ? "active" : ""}`}
+                  onClick={() => setCreateSubTab("primitives")}
+                >
+                  {isFa ? "حجم‌ها" : "Shapes"}
+                </button>
+              </div>
+
+              {createSubTab === "building" && (
+                <>
+                  <div className="max-rollout">
+                    <div className="max-rollout-title">{isFa ? "سازه و معماری" : "Architecture"}</div>
+                    <div className="max-create-grid">
+                      <button className={`max-create-btn ${builderType === "wall" ? "active" : ""}`} onClick={() => openBuilder("wall")}>
+                        🧱 {isFa ? "دیوار" : "Wall"}
+                      </button>
+                      <button className={`max-create-btn ${builderType === "floor_slab" ? "active" : ""}`} onClick={() => openBuilder("floor_slab")}>
+                        ▭ {isFa ? "کف / سقف" : "Floor/Roof"}
+                      </button>
+                      <button className={`max-create-btn ${builderType === "column" ? "active" : ""}`} onClick={() => openBuilder("column")}>
+                        ▮ {isFa ? "ستون" : "Column"}
+                      </button>
+                      <button className={`max-create-btn ${builderType === "stairs" ? "active" : ""}`} onClick={() => openBuilder("stairs")}>
+                        🪜 {isFa ? "پله" : "Stairs"}
+                      </button>
+                      <button className="max-create-btn" onClick={() => void addOpeningToSelectedWall("door")}>
+                        🚪 {isFa ? "برش درب" : "+ Door"}
+                      </button>
+                      <button className="max-create-btn" onClick={() => void addOpeningToSelectedWall("window")}>
+                        🪟 {isFa ? "برش پنجره" : "+ Window"}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="max-rollout">
+                    <div className="max-rollout-title">{isFa ? "پلان ۲بعدی مرجع" : "2D Floor Plan Underlay"}</div>
+                    <button className="btn net-bridge" onClick={() => void import2DPlanFromDrafting()}>
+                      📐 {isFa ? "وارد کردن پلان از ترسیم فنی" : "Import Plan from Drafting"}
+                    </button>
+                    {importedPlan2d && (
+                      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                        <button
+                          className={`btn ${importedPlan2d.visible ? "active" : ""}`}
+                          onClick={() => setImportedPlan2d((p) => (p ? { ...p, visible: !p.visible } : null))}
+                        >
+                          👁 {isFa ? "پلان" : "Plan"}
+                        </button>
+                        <input
+                          type="range"
+                          min="0.15"
+                          max="1"
+                          step="0.05"
+                          value={importedPlan2d.opacity}
+                          onChange={(e) => setImportedPlan2d((p) => (p ? { ...p, opacity: Number(e.target.value) } : null))}
+                          style={{ flex: 1 }}
+                        />
+                        <button
+                          className="btn"
+                          onClick={() => {
+                            rendererRef.current?.removeTexture(importedPlan2d.textureKey);
+                            setImportedPlan2d(null);
+                          }}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+
+              {createSubTab === "equipment" && (
+                <>
+                  <div className="max-rollout">
+                    <div className="max-rollout-title">{isFa ? "دوربین مداربسته (CCTV)" : "CCTV Cameras"}</div>
+                    <div className="max-create-grid">
+                      <button className="max-create-btn" onClick={() => void addEquipment("Bullet Cam", "camera_bullet", 2.6, 3)}>
+                        📹 {isFa ? "دوربین بولت" : "Bullet Cam"}
+                      </button>
+                      <button className="max-create-btn" onClick={() => void addEquipment("Dome Cam", "camera_dome", 2.85, 3)}>
+                        🎥 {isFa ? "دوربین دام" : "Dome Cam"}
+                      </button>
+                      <button className="max-create-btn" onClick={() => void addEquipment("PTZ Cam", "camera_ptz", 2.65, 3)}>
+                        📡 {isFa ? "دوربین PTZ" : "PTZ Cam"}
+                      </button>
+                      <button className="max-create-btn" onClick={() => void addEquipment("Fisheye", "camera_fisheye", 2.88, 3)}>
+                        👁 Fisheye
+                      </button>
+                    </div>
+                  </div>
+                  <div className="max-rollout">
+                    <div className="max-rollout-title">{isFa ? "رک، شبکه و سرور" : "Network & Rack"}</div>
+                    <div className="max-create-grid">
+                      <button className="max-create-btn" onClick={() => void addEquipment("Rack 42U", "rack19_u42", 1.0, 4)}>
+                        🗄 {isFa ? "رک ۱۹ اینچ" : "Rack 42U"}
+                      </button>
+                      <button className="max-create-btn" onClick={() => void addEquipment("Switch 24P", "switch24", 1.1, 4)}>
+                        🔀 {isFa ? "سوئیچ" : "Switch"}
+                      </button>
+                      <button className="max-create-btn" onClick={() => void addEquipment("NVR", "nvr_box", 0.85, 4)}>
+                        📼 NVR
+                      </button>
+                      <button className="max-create-btn" onClick={() => void addEquipment("Server 2U", "server2_u", 0.9, 4)}>
+                        🖥 {isFa ? "سرور" : "Server"}
+                      </button>
+                      <button className="max-create-btn" onClick={() => void addEquipment("UPS", "ups_tower", 0.24, 4)}>
+                        🔋 UPS
+                      </button>
+                      <button className="max-create-btn" onClick={() => void addEquipment("Wi-Fi AP", "access_point", 2.88, 5)}>
+                        📶 Wi-Fi AP
+                      </button>
+                      <button className="max-create-btn" onClick={() => void addEquipment("Desk", "desk_monitor", 0.74, 1)}>
+                        🖥 {isFa ? "میز اپراتور" : "Desk"}
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {createSubTab === "primitives" && (
+                <div className="max-rollout">
+                  <div className="max-rollout-title">{isFa ? "احجام هندسی استاندارد" : "Standard Primitives"}</div>
+                  <div className="max-create-grid">
+                    <button className={`max-create-btn ${builderType === "box" ? "active" : ""}`} onClick={() => openBuilder("box")}>
+                      🧊 {isFa ? "مکعب" : "Box"}
+                    </button>
+                    <button className={`max-create-btn ${builderType === "cylinder" ? "active" : ""}`} onClick={() => openBuilder("cylinder")}>
+                      🛢 {isFa ? "استوانه" : "Cylinder"}
+                    </button>
+                    <button className={`max-create-btn ${builderType === "sphere" ? "active" : ""}`} onClick={() => openBuilder("sphere")}>
+                      ⚪ {isFa ? "کره" : "Sphere"}
+                    </button>
+                    <button className={`max-create-btn ${builderType === "cone" ? "active" : ""}`} onClick={() => openBuilder("cone")}>
+                      ▲ {isFa ? "مخروط" : "Cone"}
+                    </button>
+                    <button className={`max-create-btn ${builderType === "plane" ? "active" : ""}`} onClick={() => openBuilder("plane")}>
+                      ▱ {isFa ? "صفحه" : "Plane"}
+                    </button>
+                    <button className={`max-create-btn ${builderType === "pyramid" ? "active" : ""}`} onClick={() => openBuilder("pyramid")}>
+                      △ {isFa ? "هرم" : "Pyramid"}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {cmdTab === "display" && (
+            <div className="max-cmd-body">
+              <div className="max-rollout">
+                <div className="max-rollout-title">{isFa ? "تحلیل دوربین و دید" : "CCTV & Coverage"}</div>
+                <button className={`btn ${coverage ? "active" : ""}`} onClick={() => void runCoverageAnalysis()}>
+                  🛡 {isFa ? "تحلیل نقاط کور" : "Blind-Spot Analysis"}
+                </button>
+                <button
+                  className={`btn ${cameraViewId != null ? "active" : ""}`}
+                  onClick={() => {
+                    if (cameraViewId != null) {
+                      setCameraViewId(null);
+                    } else if (selectedNode && isCameraNode(selectedNode)) {
+                      setCameraViewId(selectedNode.id);
+                    } else {
+                      const firstCam = scene?.nodes.find(isCameraNode);
+                      if (firstCam) setCameraViewId(firstCam.id);
+                      else setStatusMsg(isFa ? "ابتدا یک دوربین به صحنه اضافه کنید." : "Add a CCTV camera first.");
+                    }
+                  }}
+                >
+                  👁 {isFa ? "نمای مستقیم دوربین" : "Camera POV View"}
+                </button>
+              </div>
+              <div className="max-rollout">
+                <div className="max-rollout-title">{isFa ? "مقیاس و واحدها" : "Scale & Units"}</div>
+                <div style={{ display: "flex", gap: 6 }}>
+                  <select className="select" value={scaleLabel} onChange={(e) => setScaleLabel(e.target.value)} style={{ flex: 1 }}>
+                    {SCALE_OPTIONS.map((sc) => (
+                      <option key={sc} value={sc}>{sc}</option>
+                    ))}
+                  </select>
+                  <select className="select" value={unit3d} onChange={(e) => setUnit3d(e.target.value as Unit3D)} style={{ width: 72 }}>
+                    <option value="m">m</option>
+                    <option value="cm">cm</option>
+                    <option value="mm">mm</option>
+                  </select>
+                </div>
+              </div>
+              <div className="max-rollout">
+                <div className="max-rollout-title">{isFa ? "حرکت و گشت‌وگذار" : "Navigation"}</div>
+                <button
+                  className={`btn ${walkthrough ? "active" : ""}`}
+                  onClick={() => {
+                    setTurntable(false);
+                    setWalkthrough((w) => (w ? null : { x: 0, y: 1.65, z: 5.5, yaw: Math.PI, pitch: 0 }));
+                    setStatusMsg(isFa ? "حالت Walkthrough فعال شد (WASD حرکت، Q/E ارتفاع، Esc خروج)" : "Walkthrough active (WASD move, Q/E height, Esc exit)");
+                  }}
+                >
+                  🚶 {isFa ? "گشت‌وگذار (WASD)" : "Walkthrough (WASD)"}
+                </button>
+                <button className={`btn ${turntable ? "active" : ""}`} onClick={() => setTurntable((v) => !v)}>
+                  🔄 {isFa ? "چرخش ۳۶۰ درجه (Turntable)" : "Turntable 360°"}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {cmdTab === "render" && (
+            <div className="max-cmd-body">
+              <div className="max-rollout">
+                <div className="max-rollout-title">{isFa ? "رندر تصویر" : "Image Render"}</div>
+                <label className="drafting-inline-field" style={{ justifyContent: "space-between" }}>
+                  <span>{isFa ? `نوردهی (${exposure.toFixed(2)})` : `Exposure (${exposure.toFixed(2)})`}</span>
+                  <input type="range" min="0.5" max="2.2" step="0.05" value={exposure} onChange={(e) => setExposure(Number(e.target.value))} style={{ width: 110 }} />
+                </label>
+                <label className="drafting-inline-field">
+                  <input type="checkbox" checked={transparentBg} onChange={(e) => setTransparentBg(e.target.checked)} />
+                  <span>{isFa ? "پس‌زمینه شفاف (PNG)" : "Transparent Background"}</span>
+                </label>
+                <div className="max-create-grid">
+                  <button className="btn net-bridge" onClick={() => renderPng(1920, 1080, "1080p")}>
+                    📸 1080p
+                  </button>
+                  <button className="btn net-bridge" onClick={() => renderPng(3840, 2160, "4K")}>
+                    🎬 4K PNG
+                  </button>
+                </div>
+              </div>
+              <div className="max-rollout">
+                <div className="max-rollout-title">{isFa ? "خروجی سه‌بعدی و فایل" : "3D Files & Export"}</div>
+                <div className="max-create-grid">
+                  <button className="max-create-btn" onClick={() => void openScene3dFile()}>
+                    📂 {isFa ? "باز کردن 3D" : "Open .nodera3d"}
+                  </button>
+                  <button className="max-create-btn" onClick={() => void saveScene3dFile()}>
+                    💾 {isFa ? "ذخیره 3D" : "Save .nodera3d"}
+                  </button>
+                  <button className="max-create-btn" onClick={() => void export3dFormat("gltf")}>
+                    ⬇ glTF 2.0
+                  </button>
+                  <button className="max-create-btn" onClick={() => void export3dFormat("obj")}>
+                    ⬇ OBJ
+                  </button>
+                  <button className="max-create-btn" onClick={() => void export3dFormat("stl")}>
+                    ⬇ STL
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {cmdTab === "modify" && (
+          <>
           {(() => {
             const selCab = selectedCableId != null ? scene?.cables.find((c) => c.id === selectedCableId) : null;
             if (!selectedNode && selCab) {
@@ -2322,7 +2588,7 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
                         ? "حالت: مسیر دستی / ویرایش‌شده"
                         : "Mode: Manual / Edited"
                       : isFa
-                        ? "حالت: مسیر خودکار سینی سقف (با کلیک روی + روی کابل یا تغییر نقاط زیر، خودکار به دستی تبدیل می‌شود)"
+                        ? "حالت: خودکار (نقطه‌های نارنجی یا + را مستقیم با موس بکشید • Shift+درگ = ارتفاع Y)"
                         : "Mode: Auto Ceiling Tray (click + on cable or edit points below to customize)"}
                   </div>
                   <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
@@ -2889,10 +3155,14 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
               </div>
             </div>
           ) : selectedCableId == null ? (
-            <div style={{ padding: 14, color: "var(--muted)" }}>
-              {isFa ? "روی هر جسم یا کابل سه‌بعدی در صحنه کلیک کنید تا انتخاب و ویرایش شود." : "Click any 3D object or cable in the scene to select and edit it."}
+            <div style={{ padding: 14, color: "var(--muted)", fontSize: 12 }}>
+              {isFa
+                ? "روی هر جسم یا کابل سه‌بعدی در صحنه کلیک کنید تا تنظیمات و نقاط آن اینجا نمایش داده شود."
+                : "Click any 3D object or cable in the scene to inspect and edit it here."}
             </div>
           ) : null}
+          </>
+          )}
         </aside>
       </div>
 

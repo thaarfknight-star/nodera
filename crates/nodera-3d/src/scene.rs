@@ -179,7 +179,16 @@ pub struct SceneSnapshot {
 enum Undo3DOp {
     Add(SceneNode),
     Remove(SceneNode),
-    Modify { before: SceneNode, after: SceneNode },
+    Modify {
+        before: SceneNode,
+        after: SceneNode,
+    },
+    AddCable(CableRun3D),
+    RemoveCable(CableRun3D),
+    ModifyCable {
+        before: CableRun3D,
+        after: CableRun3D,
+    },
     Batch(Vec<Undo3DOp>),
 }
 
@@ -562,6 +571,8 @@ impl Scene3D {
             manual_mode: false,
         };
         self.cables.push(run.clone());
+        self.undo_stack.push(Undo3DOp::AddCable(run.clone()));
+        self.redo_stack.clear();
         Ok(run)
     }
 
@@ -603,6 +614,8 @@ impl Scene3D {
             manual_mode: true,
         };
         self.cables.push(run.clone());
+        self.undo_stack.push(Undo3DOp::AddCable(run.clone()));
+        self.redo_stack.clear();
         Ok(run)
     }
 
@@ -621,10 +634,17 @@ impl Scene3D {
             .iter_mut()
             .find(|c| c.id == cable_id)
             .ok_or_else(|| format!("Cable {cable_id} not found."))?;
+        let before = cab.clone();
         cab.length_m = compute_polyline_length(&points);
         cab.points = points;
         cab.manual_mode = manual_mode;
-        Ok(cab.clone())
+        let after = cab.clone();
+        self.undo_stack.push(Undo3DOp::ModifyCable {
+            before,
+            after: after.clone(),
+        });
+        self.redo_stack.clear();
+        Ok(after)
     }
 
     /// Reset an edited 3D cable back to automatic orthogonal ceiling-tray routing.
@@ -647,16 +667,28 @@ impl Scene3D {
             .position;
         let (points, length_m) = route_cable_path(a, b, tray_y);
         let cab = self.cables.iter_mut().find(|c| c.id == cable_id).unwrap();
+        let before = cab.clone();
         cab.points = points;
         cab.length_m = length_m;
         cab.manual_mode = false;
-        Ok(cab.clone())
+        let after = cab.clone();
+        self.undo_stack.push(Undo3DOp::ModifyCable {
+            before,
+            after: after.clone(),
+        });
+        self.redo_stack.clear();
+        Ok(after)
     }
 
     pub fn delete_cable(&mut self, cable_id: u64) -> bool {
-        let before = self.cables.len();
-        self.cables.retain(|c| c.id != cable_id);
-        self.cables.len() != before
+        if let Some(idx) = self.cables.iter().position(|c| c.id == cable_id) {
+            let removed = self.cables.remove(idx);
+            self.undo_stack.push(Undo3DOp::RemoveCable(removed));
+            self.redo_stack.clear();
+            true
+        } else {
+            false
+        }
     }
 
     pub fn toggle_flag(&mut self, id: u64, field: &str) -> Result<SceneNode, String> {
@@ -729,6 +761,25 @@ impl Scene3D {
             Undo3DOp::Modify { before, after } => {
                 self.nodes.insert(before.id, before.clone());
                 Undo3DOp::Modify {
+                    before: after,
+                    after: before,
+                }
+            }
+            Undo3DOp::AddCable(c) => {
+                self.cables.retain(|x| x.id != c.id);
+                Undo3DOp::RemoveCable(c)
+            }
+            Undo3DOp::RemoveCable(c) => {
+                self.cables.push(c.clone());
+                Undo3DOp::AddCable(c)
+            }
+            Undo3DOp::ModifyCable { before, after } => {
+                if let Some(slot) = self.cables.iter_mut().find(|x| x.id == before.id) {
+                    *slot = before.clone();
+                } else {
+                    self.cables.push(before.clone());
+                }
+                Undo3DOp::ModifyCable {
                     before: after,
                     after: before,
                 }
