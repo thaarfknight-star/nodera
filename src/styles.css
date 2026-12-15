@@ -3488,3 +3488,156 @@ body,
     width: min(520px, calc(100% - 88px));
   }
 }
+
+
+/* === Nodera v1.26.0 Responsive, Compact & Simple UX (All Monitor Sizes & DPI Scales) === */
+.drafting-ribbon-bar {
+  flex-wrap: nowrap !important;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  gap: 6px;
+  padding: 5px 10px;
+  min-height: 40px;
+}
+
+.drafting-ribbon-bar::-webkit-scrollbar {
+  height: 4px;
+}
+
+.drafting-ribbon-bar::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 4px;
+}
+
+.drafting-group {
+  flex-wrap: nowrap !important;
+  flex-shrink: 0;
+  gap: 4px;
+  padding-inline-end: 8px;
+}
+
+.drafting-ribbon-bar .select,
+.drafting-ribbon-bar select {
+  width: auto !important;
+  min-width: 58px;
+  max-width: 152px;
+  flex: 0 0 auto;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+.drafting-ribbon-bar .btn {
+  flex-shrink: 0;
+  padding: 4px 9px;
+  font-size: 11.5px;
+}
+
+.drafting-ribbon-tabs {
+  overflow-x: auto;
+  flex-wrap: nowrap;
+  scrollbar-width: none;
+  padding: 4px 10px 0;
+}
+
+.drafting-ribbon-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.drafting-tab {
+  white-space: nowrap;
+  flex-shrink: 0;
+  padding: 4px 12px;
+  font-size: 12px;
+}
+
+.nodera-panel-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 7px;
+  padding: 4px 8px;
+  font-size: 11.5px;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: border-color 0.14s, color 0.14s, background 0.14s;
+}
+
+.nodera-panel-toggle-btn:hover,
+.nodera-panel-toggle-btn.active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.drafting-panel.collapsed {
+  display: none !important;
+}
+
+.topbar {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.topbar::-webkit-scrollbar {
+  display: none;
+}
+
+@media (max-width: 1440px) {
+  .drafting-panel,
+  .sidebar,
+  .inspector {
+    width: 228px !important;
+    min-width: 210px !important;
+  }
+
+  .drafting-ribbon-bar .btn {
+    padding: 4px 7px;
+    font-size: 11px;
+  }
+
+  .topbar {
+    gap: 6px;
+    padding: 0 8px;
+  }
+}
+
+@media (max-width: 1180px) {
+  .drafting-panel,
+  .sidebar,
+  .inspector {
+    width: 204px !important;
+    min-width: 192px !important;
+  }
+
+  .drafting-tab {
+    padding: 4px 9px;
+    font-size: 11px;
+  }
+
+  .mode-switch button {
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+}
+
+/* Interactive 3D & 2D cable waypoint handles */
+.cable-waypoint-handle {
+  cursor: grab;
+  transition: r 0.12s, fill 0.12s;
+}
+.cable-waypoint-handle:hover {
+  filter: drop-shadow(0 0 4px rgba(22, 139, 255, 0.85));
+}
+.cable-insert-handle {
+  cursor: pointer;
+  opacity: 0.78;
+}
+.cable-insert-handle:hover {
+  opacity: 1;
+}

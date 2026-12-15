@@ -88,6 +88,7 @@ export interface CableRun3D {
   cable_type: string;
   points: Vec3[];
   length_m: number;
+  manual_mode?: boolean;
 }
 
 export interface ImportedPlan2D {

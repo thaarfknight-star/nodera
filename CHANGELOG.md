@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.26.0] - 2026-12-15
+
+### Readable 3D Camera FOV Cones, Responsive Simple UI, Editable Auto/Manual Cables & Unified `.nodera` v2 Format
+- **Distinct & Readable 3D Camera FOV Cones**: Replaced overlapping uniform-cyan FOV cones with a 12-color categorical camera palette, crisp frustum edges, dashed ground footprints, compact camera tags (`C1 • 78°`), automatic focus dimming when selecting a camera, and a 4-mode toolbar selector (`Color-Coded`, `Selected Only`, `Wireframe`, `Off`).
+- **Responsive, Compact UI for All Monitors & DPI Scales**: Fixed multi-row ribbon toolbar wrapping into a single-row horizontally scrollable bar, added collapsible Scene Explorer and Properties panels (`Scene` / `Properties` toggle buttons), and added responsive breakpoints for smaller laptops and 150% Windows scaling.
+- **Auto + Manual + Editable Cable Routing Across All Modes**: Drag any bend handle or click mid-segment `+` handles on ANY selected 2D cable (Map or Network) to customize even auto-routed cables (with 1-click Reset to Auto); in 3D mode, switch between Auto Ceiling Tray and Manual Waypoint routing, click any 3D cable to select, insert mid-segment 3D bends, edit `X/Y/Z` waypoints in the Inspector, or reset to auto.
+- **Unified All-in-One `.nodera` v2 Project Format**: Single `.nodera` container (`FORMAT_VERSION = 2`) now bundles Map + Network (`document.json`), Technical Drafting (`cad.json`), and 3D Scene (`scene3d.json` + embedded 2D floor plan) inside one file with full backward compatibility for v1 `.nodera` and standalone `.nodera3d` files.
+
 ## [1.25.1] - 2026-12-14
 
 ### Universal `.nodera3d` File Open, Drag-and-Drop & Windows File Association

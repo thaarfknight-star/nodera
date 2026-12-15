@@ -1,7 +1,7 @@
 //! Lightweight Scene Graph, PBR Materials, Lights, Camera, and Undo/Redo Journal for `nodera-3d`.
 
 use crate::building::{generate_building_mesh, BuildingSpec, WallOpening};
-use crate::cctv::{route_cable_path, CableRun3D, DeviceMeta};
+use crate::cctv::{compute_polyline_length, route_cable_path, CableRun3D, DeviceMeta};
 use crate::equipment::{generate_equipment_mesh, EquipmentKind};
 use crate::math::{Aabb, Ray, Vec3};
 use crate::mesh::{generate_primitive_mesh, MeshData, PrimitiveSpec};
@@ -559,9 +559,98 @@ impl Scene3D {
             cable_type,
             points,
             length_m,
+            manual_mode: false,
         };
         self.cables.push(run.clone());
         Ok(run)
+    }
+
+    /// Route a 3D cable manually with explicit intermediate 3D waypoints.
+    pub fn add_cable_manual(
+        &mut self,
+        from_id: u64,
+        to_id: u64,
+        cable_type: String,
+        waypoints: Vec<Vec3>,
+    ) -> Result<CableRun3D, String> {
+        if from_id == to_id {
+            return Err("Select two distinct nodes to route a 3D cable.".into());
+        }
+        let a = self
+            .nodes
+            .get(&from_id)
+            .ok_or_else(|| format!("Node {from_id} not found."))?
+            .position;
+        let b = self
+            .nodes
+            .get(&to_id)
+            .ok_or_else(|| format!("Node {to_id} not found."))?
+            .position;
+        let mut points = Vec::with_capacity(waypoints.len() + 2);
+        points.push(a);
+        points.extend(waypoints);
+        points.push(b);
+        let length_m = compute_polyline_length(&points);
+        let id = self.next_id;
+        self.next_id += 1;
+        let run = CableRun3D {
+            id,
+            from_id,
+            to_id,
+            cable_type,
+            points,
+            length_m,
+            manual_mode: true,
+        };
+        self.cables.push(run.clone());
+        Ok(run)
+    }
+
+    /// Edit any 3D cable's path (works on both auto-routed and manual cables).
+    pub fn update_cable_points(
+        &mut self,
+        cable_id: u64,
+        points: Vec<Vec3>,
+        manual_mode: bool,
+    ) -> Result<CableRun3D, String> {
+        if points.len() < 2 {
+            return Err("A 3D cable must have at least 2 points.".into());
+        }
+        let cab = self
+            .cables
+            .iter_mut()
+            .find(|c| c.id == cable_id)
+            .ok_or_else(|| format!("Cable {cable_id} not found."))?;
+        cab.length_m = compute_polyline_length(&points);
+        cab.points = points;
+        cab.manual_mode = manual_mode;
+        Ok(cab.clone())
+    }
+
+    /// Reset an edited 3D cable back to automatic orthogonal ceiling-tray routing.
+    pub fn reset_cable_auto(&mut self, cable_id: u64, tray_y: f32) -> Result<CableRun3D, String> {
+        let (from_id, to_id) = self
+            .cables
+            .iter()
+            .find(|c| c.id == cable_id)
+            .map(|c| (c.from_id, c.to_id))
+            .ok_or_else(|| format!("Cable {cable_id} not found."))?;
+        let a = self
+            .nodes
+            .get(&from_id)
+            .ok_or_else(|| format!("Node {from_id} not found."))?
+            .position;
+        let b = self
+            .nodes
+            .get(&to_id)
+            .ok_or_else(|| format!("Node {to_id} not found."))?
+            .position;
+        let (points, length_m) = route_cable_path(a, b, tray_y);
+        let cab = self.cables.iter_mut().find(|c| c.id == cable_id).unwrap();
+        cab.points = points;
+        cab.length_m = length_m;
+        cab.manual_mode = false;
+        Ok(cab.clone())
     }
 
     pub fn delete_cable(&mut self, cable_id: u64) -> bool {
@@ -709,5 +798,55 @@ impl Scene3D {
         self.undo_stack.clear();
         self.redo_stack.clear();
         Ok(saved.plan_2d)
+    }
+}
+
+#[cfg(test)]
+mod cable_routing_tests {
+    use super::*;
+    use crate::equipment::EquipmentKind;
+
+    #[test]
+    fn cable_3d_auto_edit_manual_and_reset_round_trip() {
+        let mut scene = Scene3D::new();
+        let cam = scene.add_equipment(
+            "Cam 1".into(),
+            EquipmentKind::CameraBullet,
+            Vec3::new(0.0, 2.8, 0.0),
+        );
+        let sw = scene.add_equipment(
+            "Switch 1".into(),
+            EquipmentKind::Switch24,
+            Vec3::new(6.0, 1.5, 4.0),
+        );
+
+        // 1. Auto ceiling-tray route
+        let auto_run = scene
+            .add_cable(cam.id, sw.id, "Cat6 PoE".into(), 3.2)
+            .unwrap();
+        assert!(!auto_run.manual_mode);
+        assert_eq!(auto_run.points.len(), 5);
+
+        // 2. Edit auto cable into manual waypoints
+        let edited = scene
+            .update_cable_points(
+                auto_run.id,
+                vec![
+                    Vec3::new(0.0, 2.8, 0.0),
+                    Vec3::new(2.0, 3.0, 1.0),
+                    Vec3::new(4.0, 3.0, 3.5),
+                    Vec3::new(6.0, 1.5, 4.0),
+                ],
+                true,
+            )
+            .unwrap();
+        assert!(edited.manual_mode);
+        assert_eq!(edited.points.len(), 4);
+        assert!(edited.length_m > 6.0);
+
+        // 3. Reset back to auto
+        let reset = scene.reset_cable_auto(auto_run.id, 3.2).unwrap();
+        assert!(!reset.manual_mode);
+        assert_eq!(reset.points.len(), 5);
     }
 }

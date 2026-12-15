@@ -20,6 +20,38 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.26.0",
+    date: "2026-12-15",
+    title: {
+      fa: "مخروط دید رنگی دوربین سه‌بعدی، رابط کاربری ریسپانسیو، ویرایش کامل کابل‌ها و فرمت یکپارچه .nodera v2",
+      en: "Readable 3D FOV Cones, Responsive UI, Editable Auto/Manual Cables & Unified .nodera v2 Format",
+    },
+    features: {
+      fa: [
+        "تفکیک رنگی ۱۲گانه مخروط زاویه دید دوربین‌ها در حالت سه‌بعدی با خطوط محیطی واضح، برچسب دوربین، تمرکز روی دوربین انتخاب‌شده و ۴ حالت نمایش (رنگی، فقط انتخاب‌شده، خطی، خاموش)",
+        "ساده‌سازی و ریسپانسیو کردن کامل رابط کاربری برای همه مانیتورها و مقیاس‌های نمایشگر با نوار ابزار تک‌ردیفه و پنل‌های قابل جمع‌شدن صحنه و ویژگی‌ها",
+        "مسیریابی دستی و خودکار کابل‌ها در همه حالت‌ها (نقشه، شبکه و سه‌بعدی) با امکان جابه‌جایی نقطه‌های شکست، افزودن نقطه با +، ویرایش مختصات X/Y/Z در سه‌بعدی و بازگشت یک‌کلیکی به مسیر خودکار",
+        "فرمت یکپارچه نهایی .nodera (نسخه ۲) که نقشه، شبکه، ترسیم فنی و صحنه سه‌بعدی را یکجا در یک فایل ذخیره و بازیابی می‌کند",
+      ],
+      en: [
+        "12-color categorical 3D camera FOV cones with crisp edges, ground footprints, camera tags, focus dimming, and 4 display modes (Color-Coded, Selected Only, Wireframe, Off)",
+        "Responsive compact UI across all screen sizes and DPI scales with a single-row scrollable toolbar and collapsible Scene Explorer & Properties panels",
+        "Auto + manual + editable cable routing across Map, Network, and 3D modes: drag or insert bend points on any cable, edit 3D X/Y/Z waypoints, or 1-click Reset to Auto",
+        "Unified all-in-one .nodera v2 project format bundling Map, Network, Technical Drafting, and 3D Scene inside a single file with full backward compatibility",
+      ],
+    },
+    fixes: {
+      fa: [
+        "رفع شکستن و ۵ردیفه شدن نوار ابزار حالت سه‌بعدی روی لپ‌تاپ‌ها و نمایشگرهای با مقیاس ۱۵۰٪",
+        "رفع تداخل و غیرقابل‌تشخیص بودن مخروط‌های زاویه دید دوربین‌ها در پروژه‌های پُردوربین سه‌بعدی",
+      ],
+      en: [
+        "Fixed 3D ribbon toolbar wrapping into 5 rows on smaller monitors and 150% DPI displays",
+        "Fixed overlapping uniform-cyan 3D camera FOV cones obscuring each other in multi-camera scenes",
+      ],
+    },
+  },
+  {
     version: "1.25.1",
     date: "2026-12-14",
     title: {

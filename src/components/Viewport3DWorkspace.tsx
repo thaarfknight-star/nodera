@@ -5,6 +5,7 @@ import {
   mat4Identity,
   presetOrbitForView,
   projectToScreen,
+  unprojectScreenRay,
   type BuildingSpec,
   type CoverageReport,
   type DisplayMode3D,
@@ -94,6 +95,24 @@ async function rasterizeSvgToPngDataUrl(svg: string, widthPx: number, heightPx: 
   }
 }
 
+
+type FovDisplayMode3D = "color" | "selected" | "wireframe" | "off";
+
+const FOV_CAMERA_PALETTE = [
+  { stroke: "#0ea5e9", fill: "14, 165, 233" },
+  { stroke: "#f97316", fill: "249, 115, 22" },
+  { stroke: "#10b981", fill: "16, 185, 129" },
+  { stroke: "#a855f7", fill: "168, 85, 247" },
+  { stroke: "#ef4444", fill: "239, 68, 68" },
+  { stroke: "#eab308", fill: "234, 179, 8" },
+  { stroke: "#ec4899", fill: "236, 72, 153" },
+  { stroke: "#14b8a6", fill: "20, 184, 166" },
+  { stroke: "#6366f1", fill: "99, 102, 241" },
+  { stroke: "#84cc16", fill: "132, 204, 22" },
+  { stroke: "#f43f5e", fill: "244, 63, 94" },
+  { stroke: "#06b6d4", fill: "6, 182, 212" },
+];
+
 export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, themeMode, externalScene = null, onSceneOpened }) => {
   const isFa = lang === "fa";
   const isDark = themeMode === "dark";
@@ -140,12 +159,17 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
     radius: 0.75,
   });
 
-  // Milestone 3: 3D FOV Cones, Blind-Spot Coverage Heatmap, Simulated Camera View, 3D Cables, Persian Billboards
-  const [showFovCones, setShowFovCones] = useState(true);
+  // Milestone 3 + v1.26.0: Color-Coded 3D FOV Cones, Manual/Auto/Editable 3D Cables, Collapsible Panels
+  const [fovMode, setFovMode] = useState<FovDisplayMode3D>("color");
   const [showLabels, setShowLabels] = useState(true);
   const [coverage, setCoverage] = useState<CoverageReport | null>(null);
   const [cameraViewId, setCameraViewId] = useState<number | null>(null);
   const [cableStartId, setCableStartId] = useState<number | null>(null);
+  const [cableRouteMode, setCableRouteMode] = useState<"auto" | "manual">("auto");
+  const [manualWaypoints, setManualWaypoints] = useState<Vec3[]>([]);
+  const [selectedCableId, setSelectedCableId] = useState<number | null>(null);
+  const [showExplorerPanel, setShowExplorerPanel] = useState(true);
+  const [showInspectorPanel, setShowInspectorPanel] = useState(true);
   // Milestone 4: Exposure, Transparent BG, 4K PNG Render, Walkthrough WASD, Turntable 360
   const [exposure, setExposure] = useState<number>(1.15);
   const [transparentBg, setTransparentBg] = useState<boolean>(false);
@@ -904,6 +928,8 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
       if (e.key === "Escape") {
         setCameraViewId(null);
         setCableStartId(null);
+        setManualWaypoints([]);
+        setSelectedCableId(null);
         setWalkthrough(null);
         setTurntable(false);
         setPanToolActive(false);
@@ -975,18 +1001,59 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
         scene.nodes,
         meshKeysRef.current,
       );
-      if (cableStartId != null && hitId != null && hitId !== cableStartId) {
-        void invoke("n3d_add_cable", {
-          fromId: cableStartId,
-          toId: hitId,
-          cableType: "Cat6 PoE",
-          trayY: 2.75,
-        }).then(() => {
-          setCableStartId(null);
-          setStatusMsg(isFa ? "کابل سه‌بعدی روی سینی سقف مسیریابی شد." : "3D ceiling-tray cable routed.");
-          return refreshScene();
-        });
-        return;
+      if (cableStartId != null) {
+        if (hitId != null && hitId !== cableStartId) {
+          if (cableRouteMode === "manual" && manualWaypoints.length > 0) {
+            void invoke("n3d_add_cable_manual", {
+              fromId: cableStartId,
+              toId: hitId,
+              cableType: "Cat6 PoE",
+              waypoints: manualWaypoints,
+            }).then(() => {
+              setCableStartId(null);
+              setManualWaypoints([]);
+              setStatusMsg(isFa ? "کابل دستی سه‌بعدی با نقاط میانی ثبت شد." : "Manual 3D cable routed with custom waypoints.");
+              return refreshScene();
+            });
+          } else {
+            void invoke("n3d_add_cable", {
+              fromId: cableStartId,
+              toId: hitId,
+              cableType: "Cat6 PoE",
+              trayY: 2.75,
+            }).then(() => {
+              setCableStartId(null);
+              setManualWaypoints([]);
+              setStatusMsg(isFa ? "کابل سه‌بعدی روی سینی سقف مسیریابی شد (قابل ویرایش)." : "3D ceiling-tray cable routed (click cable to edit).");
+              return refreshScene();
+            });
+          }
+          return;
+        }
+        if (cableRouteMode === "manual") {
+          const ray = unprojectScreenRay(sx, sy, rect.width, rect.height, vpMatrixRef.current);
+          if (ray && Math.abs(ray.dir.y) > 1e-4) {
+            const targetY = 2.75;
+            const t = (targetY - ray.origin.y) / ray.dir.y;
+            if (t > 0 && t < 300) {
+              const wp: Vec3 = {
+                x: Number((ray.origin.x + ray.dir.x * t).toFixed(2)),
+                y: targetY,
+                z: Number((ray.origin.z + ray.dir.z * t).toFixed(2)),
+              };
+              setManualWaypoints((prev) => [...prev, wp]);
+              setStatusMsg(
+                isFa
+                  ? `نقطه میانی ${manualWaypoints.length + 1} اضافه شد — برای اتمام روی تجهیز مقصد کلیک کنید.`
+                  : `Waypoint ${manualWaypoints.length + 1} added — click destination equipment to finish.`,
+              );
+              return;
+            }
+          }
+        }
+      }
+      if (hitId != null) {
+        setSelectedCableId(null);
       }
       setSelectedId(hitId);
     }
@@ -1147,6 +1214,23 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
           <button className={`drafting-tab ${tab3d === "render" ? "active" : ""}`} onClick={() => setTab3d("render")}>
             🎬 {isFa ? "رندر، Walkthrough و خروجی" : "Render, Walkthrough & Export"}
           </button>
+        
+          <div style={{ marginInlineStart: "auto", display: "flex", alignItems: "center", gap: 4, paddingBottom: 3 }}>
+            <button
+              className={`nodera-panel-toggle-btn ${showExplorerPanel ? "active" : ""}`}
+              onClick={() => setShowExplorerPanel((v) => !v)}
+              title={isFa ? "نمایش/مخفی کردن پنل صحنه" : "Toggle Scene Explorer"}
+            >
+              ☰ {isFa ? "صحنه" : "Scene"}
+            </button>
+            <button
+              className={`nodera-panel-toggle-btn ${showInspectorPanel ? "active" : ""}`}
+              onClick={() => setShowInspectorPanel((v) => !v)}
+              title={isFa ? "نمایش/مخفی کردن پنل ویژگی‌ها" : "Toggle Properties"}
+            >
+              ⚙ {isFa ? "ویژگی‌ها" : "Props"}
+            </button>
+          </div>
         </div>
         <div className="drafting-ribbon-bar">
           {tab3d === "building" && (
@@ -1411,9 +1495,17 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
           </div>
 
           <div className="drafting-group">
-            <button className={`btn ${showFovCones ? "active" : ""}`} onClick={() => setShowFovCones((v) => !v)}>
-              🔦 {isFa ? "مخروط دید" : "FOV Cones"}
-            </button>
+            <select
+              className="select"
+              value={fovMode}
+              onChange={(e) => setFovMode(e.target.value as FovDisplayMode3D)}
+              title={isFa ? "حالت نمایش مخروط زاویه دید دوربین‌ها" : "3D Camera FOV Cone Display Mode"}
+            >
+              <option value="color">🔦 {isFa ? "مخروط: تفکیک رنگی" : "FOV: Color-Coded"}</option>
+              <option value="selected">🎯 {isFa ? "مخروط: فقط انتخاب‌شده" : "FOV: Selected Only"}</option>
+              <option value="wireframe">📐 {isFa ? "مخروط: فقط خطوط" : "FOV: Wireframe"}</option>
+              <option value="off">🚫 {isFa ? "مخروط: خاموش" : "FOV: Off"}</option>
+            </select>
             <button className={`btn ${coverage ? "active" : ""}`} onClick={() => void runCoverageAnalysis()}>
               🛡 {isFa ? "تحلیل نقاط کور" : "Blind Spots"}
             </button>
@@ -1433,20 +1525,39 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
             >
               👁 {isFa ? "نمای دوربین" : "Cam View"}
             </button>
+            <select
+              className="select"
+              value={cableRouteMode}
+              onChange={(e) => setCableRouteMode(e.target.value as "auto" | "manual")}
+              title={isFa ? "نوع مسیریابی کابل سه‌بعدی (خودکار یا دستی)" : "3D Cable Routing Mode (Auto / Manual)"}
+            >
+              <option value="auto">🔌 {isFa ? "مسیر خودکار" : "Auto Route"}</option>
+              <option value="manual">✏ {isFa ? "مسیر دستی" : "Manual Route"}</option>
+            </select>
             <button
               className={`btn ${cableStartId != null ? "active" : ""}`}
               onClick={() => {
                 if (cableStartId != null) {
                   setCableStartId(null);
+                  setManualWaypoints([]);
                 } else if (selectedId != null) {
                   setCableStartId(selectedId);
-                  setStatusMsg(isFa ? "روی تجهیز مقصد کلیک کنید تا کابل ۳بعدی کشیده شود." : "Click destination equipment to route 3D cable.");
+                  setManualWaypoints([]);
+                  setStatusMsg(
+                    cableRouteMode === "manual"
+                      ? isFa
+                        ? "نقاط میانی مسیر را در صحنه کلیک کنید و در پایان روی تجهیز مقصد کلیک کنید."
+                        : "Click intermediate waypoints in the scene, then click destination equipment."
+                      : isFa
+                        ? "روی تجهیز مقصد کلیک کنید تا کابل خودکار کشیده شود (بعداً قابل ویرایش است)."
+                        : "Click destination equipment to auto-route 3D cable (editable afterwards).",
+                  );
                 } else {
                   setStatusMsg(isFa ? "ابتدا تجهیز مبدا را انتخاب کنید." : "Select source equipment first.");
                 }
               }}
             >
-              🔌 {isFa ? "کابل ۳بعدی" : "3D Cable"}
+              🔌 {cableStartId != null ? (isFa ? "لغو کابل" : "Cancel") : isFa ? "کابل ۳بعدی" : "3D Cable"}
             </button>
             <button className={`btn ${showLabels ? "active" : ""}`} onClick={() => setShowLabels((v) => !v)}>
               🏷 {isFa ? "برچسب" : "Labels"}
@@ -1714,102 +1825,303 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
                   return <circle key={idx} cx={p.x} cy={p.y} r={5} fill={fill} />;
                 })}
 
-              {/* 2. Volumetric 3D Camera FOV Cones */}
-              {showFovCones &&
+              {/* 2. Distinct Color-Coded 3D Camera FOV Cones (Clear, Non-Overlapping Visual Hierarchy) */}
+              {fovMode !== "off" &&
                 cameraViewId == null &&
-                scene.nodes.filter((n) => n.visible && isCameraNode(n)).map((cam) => {
-                  const o = projectToScreen(cam.position, vpMatrixRef.current, canvasSize.w, canvasSize.h);
-                  if (!o.visible) return null;
-                  const range = Math.max(2, cam.meta?.range_m ?? 10);
-                  const fov = cam.meta?.fov_deg ?? 78;
-                  const yaw = (cam.rotation_deg.y * Math.PI) / 180;
-                  const tilt = ((cam.meta?.tilt_deg ?? -18) * Math.PI) / 180;
-                  if (fov >= 350) {
-                    const ringPts: string[] = [];
-                    for (let i = 0; i < 20; i++) {
-                      const a = (i / 20) * Math.PI * 2;
-                      const wp = { x: cam.position.x + Math.cos(a) * range, y: 0.08, z: cam.position.z + Math.sin(a) * range };
-                      const sp = projectToScreen(wp, vpMatrixRef.current, canvasSize.w, canvasSize.h);
-                      if (sp.visible) ringPts.push(`${sp.x},${sp.y}`);
+                scene.nodes
+                  .filter((n) => n.visible && isCameraNode(n))
+                  .map((cam, camIdx) => {
+                    const isSelectedCam = cam.id === selectedId;
+                    const anyCamSelected =
+                      selectedNode != null && isCameraNode(selectedNode);
+                    if (fovMode === "selected" && anyCamSelected && !isSelectedCam) {
+                      return null;
                     }
-                    return (
-                      <polygon
-                        key={`fov-${cam.id}`}
-                        points={ringPts.join(" ")}
-                        fill="rgba(0, 229, 229, 0.16)"
-                        stroke="#00e5e5"
-                        strokeWidth={1.2}
-                      />
-                    );
-                  }
-                  const halfH = ((fov * 0.5) * Math.PI) / 180;
-                  const halfV = halfH * 0.6;
-                  const corners = [
-                    { yw: yaw - halfH, pt: tilt + halfV },
-                    { yw: yaw + halfH, pt: tilt + halfV },
-                    { yw: yaw + halfH, pt: tilt - halfV },
-                    { yw: yaw - halfH, pt: tilt - halfV },
-                  ].map(({ yw, pt }) => {
-                    const cy = Math.max(0.05, cam.position.y + Math.sin(pt) * range);
-                    return projectToScreen(
+                    const o = projectToScreen(cam.position, vpMatrixRef.current, canvasSize.w, canvasSize.h);
+                    if (!o.visible) return null;
+                    const pal = FOV_CAMERA_PALETTE[camIdx % FOV_CAMERA_PALETTE.length];
+                    const range = Math.max(2, cam.meta?.range_m ?? 10);
+                    const fov = cam.meta?.fov_deg ?? 78;
+                    const yaw = (cam.rotation_deg.y * Math.PI) / 180;
+                    const tilt = ((cam.meta?.tilt_deg ?? -18) * Math.PI) / 180;
+
+                    const fillAlpha =
+                      fovMode === "wireframe"
+                        ? 0
+                        : isSelectedCam
+                          ? 0.24
+                          : anyCamSelected
+                            ? 0.03
+                            : 0.08;
+                    const strokeAlpha = isSelectedCam ? 0.98 : anyCamSelected ? 0.28 : 0.78;
+                    const strokeW = isSelectedCam ? 2.4 : 1.45;
+                    const fillCss = fillAlpha > 0 ? `rgba(${pal.fill}, ${fillAlpha})` : "none";
+                    const strokeCss = `rgba(${pal.fill}, ${strokeAlpha})`;
+
+                    if (fov >= 350) {
+                      const ringPts: string[] = [];
+                      for (let i = 0; i < 24; i++) {
+                        const a = (i / 24) * Math.PI * 2;
+                        const wp = {
+                          x: cam.position.x + Math.cos(a) * range,
+                          y: 0.08,
+                          z: cam.position.z + Math.sin(a) * range,
+                        };
+                        const sp = projectToScreen(wp, vpMatrixRef.current, canvasSize.w, canvasSize.h);
+                        if (sp.visible) ringPts.push(`${sp.x},${sp.y}`);
+                      }
+                      return (
+                        <g key={`fov-${cam.id}`}>
+                          <polygon
+                            points={ringPts.join(" ")}
+                            fill={fillCss}
+                            stroke={strokeCss}
+                            strokeDasharray={isSelectedCam ? undefined : "6 3"}
+                            strokeWidth={strokeW}
+                          />
+                          <circle cx={o.x} cy={o.y} r={isSelectedCam ? 5 : 3.5} fill={pal.stroke} />
+                        </g>
+                      );
+                    }
+
+                    const halfH = ((fov * 0.5) * Math.PI) / 180;
+                    const halfV = halfH * 0.55;
+                    const corners = [
+                      { yw: yaw - halfH, pt: tilt + halfV },
+                      { yw: yaw + halfH, pt: tilt + halfV },
+                      { yw: yaw + halfH, pt: tilt - halfV },
+                      { yw: yaw - halfH, pt: tilt - halfV },
+                    ].map(({ yw, pt }) => {
+                      const cy = Math.max(0.05, cam.position.y + Math.sin(pt) * range);
+                      return projectToScreen(
+                        {
+                          x: cam.position.x + Math.sin(yw) * Math.cos(pt) * range,
+                          y: cy,
+                          z: cam.position.z + Math.cos(yw) * Math.cos(pt) * range,
+                        },
+                        vpMatrixRef.current,
+                        canvasSize.w,
+                        canvasSize.h,
+                      );
+                    });
+                    if (corners.some((c) => !c.visible)) return null;
+
+                    const groundLeft = projectToScreen(
                       {
-                        x: cam.position.x + Math.sin(yw) * Math.cos(pt) * range,
-                        y: cy,
-                        z: cam.position.z + Math.cos(yw) * Math.cos(pt) * range,
+                        x: cam.position.x + Math.sin(yaw - halfH) * range,
+                        y: 0.06,
+                        z: cam.position.z + Math.cos(yaw - halfH) * range,
                       },
                       vpMatrixRef.current,
                       canvasSize.w,
                       canvasSize.h,
                     );
-                  });
-                  if (corners.some((c) => !c.visible)) return null;
-                  return (
-                    <g key={`fov-${cam.id}`}>
-                      <polygon
-                        points={`${o.x},${o.y} ${corners[0].x},${corners[0].y} ${corners[1].x},${corners[1].y}`}
-                        fill="rgba(0, 229, 229, 0.14)"
-                        stroke="rgba(0, 229, 229, 0.65)"
-                        strokeWidth={1}
-                      />
-                      <polygon
-                        points={`${o.x},${o.y} ${corners[2].x},${corners[2].y} ${corners[3].x},${corners[3].y}`}
-                        fill="rgba(0, 229, 229, 0.16)"
-                        stroke="rgba(0, 229, 229, 0.65)"
-                        strokeWidth={1}
-                      />
-                      <polygon
-                        points={corners.map((c) => `${c.x},${c.y}`).join(" ")}
-                        fill="rgba(22, 139, 255, 0.10)"
-                        stroke="rgba(0, 229, 229, 0.55)"
-                        strokeDasharray="4 3"
-                        strokeWidth={1}
-                      />
-                    </g>
-                  );
-                })}
+                    const groundRight = projectToScreen(
+                      {
+                        x: cam.position.x + Math.sin(yaw + halfH) * range,
+                        y: 0.06,
+                        z: cam.position.z + Math.cos(yaw + halfH) * range,
+                      },
+                      vpMatrixRef.current,
+                      canvasSize.w,
+                      canvasSize.h,
+                    );
+                    const groundOrigin = projectToScreen(
+                      { x: cam.position.x, y: 0.06, z: cam.position.z },
+                      vpMatrixRef.current,
+                      canvasSize.w,
+                      canvasSize.h,
+                    );
 
-              {/* 3. 3D Ceiling-Tray Cable Runs */}
+                    const badgeX = (o.x + corners[2].x + corners[3].x) / 3;
+                    const badgeY = (o.y + corners[2].y + corners[3].y) / 3;
+                    const shortTag = `C${camIdx + 1} • ${Math.round(fov)}°`;
+
+                    return (
+                      <g key={`fov-${cam.id}`}>
+                        {groundLeft.visible && groundRight.visible && groundOrigin.visible && (
+                          <polygon
+                            points={`${groundOrigin.x},${groundOrigin.y} ${groundLeft.x},${groundLeft.y} ${groundRight.x},${groundRight.y}`}
+                            fill={fillCss}
+                            stroke={strokeCss}
+                            strokeDasharray="5 3"
+                            strokeWidth={isSelectedCam ? 1.8 : 1.1}
+                          />
+                        )}
+                        <polygon
+                          points={`${o.x},${o.y} ${corners[0].x},${corners[0].y} ${corners[1].x},${corners[1].y}`}
+                          fill={fillCss}
+                          stroke={strokeCss}
+                          strokeWidth={strokeW}
+                        />
+                        <polygon
+                          points={`${o.x},${o.y} ${corners[2].x},${corners[2].y} ${corners[3].x},${corners[3].y}`}
+                          fill={fillCss}
+                          stroke={strokeCss}
+                          strokeWidth={strokeW}
+                        />
+                        <line x1={o.x} y1={o.y} x2={corners[0].x} y2={corners[0].y} stroke={strokeCss} strokeWidth={strokeW} />
+                        <line x1={o.x} y1={o.y} x2={corners[1].x} y2={corners[1].y} stroke={strokeCss} strokeWidth={strokeW} />
+                        <line x1={o.x} y1={o.y} x2={corners[2].x} y2={corners[2].y} stroke={strokeCss} strokeWidth={strokeW} />
+                        <line x1={o.x} y1={o.y} x2={corners[3].x} y2={corners[3].y} stroke={strokeCss} strokeWidth={strokeW} />
+                        <polygon
+                          points={corners.map((c) => `${c.x},${c.y}`).join(" ")}
+                          fill="none"
+                          stroke={strokeCss}
+                          strokeDasharray="4 3"
+                          strokeWidth={isSelectedCam ? 1.8 : 1.1}
+                        />
+                        <circle cx={o.x} cy={o.y} r={isSelectedCam ? 5 : 3.5} fill={pal.stroke} stroke="#ffffff" strokeWidth={1} />
+                        {(isSelectedCam || !anyCamSelected) && (
+                          <g>
+                            <rect
+                              x={badgeX - 30}
+                              y={badgeY - 9}
+                              width={60}
+                              height={16}
+                              rx={4}
+                              fill="rgba(11, 14, 22, 0.82)"
+                              stroke={pal.stroke}
+                              strokeWidth={1}
+                            />
+                            <text
+                              x={badgeX}
+                              y={badgeY + 2}
+                              textAnchor="middle"
+                              fontSize={9.5}
+                              fontWeight={700}
+                              fill={pal.stroke}
+                            >
+                              {shortTag}
+                            </text>
+                          </g>
+                        )}
+                      </g>
+                    );
+                  })}
+
+              {/* 3. Interactive 3D Cable Runs (Auto & Manual, Click to Select & Edit Waypoints) */}
               {scene.cables.map((cab) => {
                 const pts = cab.points
                   .map((pt) => projectToScreen(pt, vpMatrixRef.current, canvasSize.w, canvasSize.h))
-                  .filter((s) => s.visible);
+                  .filter((sp) => sp.visible);
                 if (pts.length < 2) return null;
                 const mid = pts[Math.floor(pts.length / 2)];
+                const isSelCab = cab.id === selectedCableId;
+                const cabColor = isSelCab ? "#38bdf8" : cab.manual_mode ? "#f59e0b" : "#22c55e";
                 return (
-                  <g key={`cab-${cab.id}`}>
+                  <g
+                    key={`cab-${cab.id}`}
+                    style={{ pointerEvents: "auto", cursor: "pointer" }}
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      setSelectedCableId(cab.id);
+                      setSelectedId(null);
+                      setShowInspectorPanel(true);
+                    }}
+                  >
                     <polyline
                       points={pts.map((p) => `${p.x},${p.y}`).join(" ")}
                       fill="none"
-                      stroke="#22c55e"
-                      strokeWidth={2.4}
+                      stroke="transparent"
+                      strokeWidth={12}
                     />
-                    <rect x={mid.x - 26} y={mid.y - 11} width={52} height={17} rx={4} fill="rgba(11,14,22,0.85)" />
-                    <text x={mid.x} y={mid.y + 1} textAnchor="middle" fontSize={10} fontWeight={700} fill="#22c55e">
+                    <polyline
+                      points={pts.map((p) => `${p.x},${p.y}`).join(" ")}
+                      fill="none"
+                      stroke={cabColor}
+                      strokeWidth={isSelCab ? 3.4 : 2.3}
+                      strokeDasharray={cab.manual_mode ? "7 3" : undefined}
+                    />
+                    <rect
+                      x={mid.x - 30}
+                      y={mid.y - 11}
+                      width={60}
+                      height={17}
+                      rx={4}
+                      fill="rgba(11,14,22,0.88)"
+                      stroke={isSelCab ? "#38bdf8" : "none"}
+                      strokeWidth={1}
+                    />
+                    <text x={mid.x} y={mid.y + 1} textAnchor="middle" fontSize={10} fontWeight={700} fill={cabColor}>
+                      {cab.manual_mode ? "✏ " : ""}
                       {cab.length_m.toFixed(1)}m
                     </text>
+                    {isSelCab &&
+                      pts.map((p, idx) => (
+                        <circle
+                          key={`wp-${cab.id}-${idx}`}
+                          cx={p.x}
+                          cy={p.y}
+                          r={idx === 0 || idx === pts.length - 1 ? 4.5 : 5.5}
+                          fill={idx === 0 || idx === pts.length - 1 ? "#22c55e" : "#38bdf8"}
+                          stroke="#ffffff"
+                          strokeWidth={1.4}
+                          className="cable-waypoint-handle"
+                        />
+                      ))}
+                    {isSelCab &&
+                      pts.slice(0, -1).map((p, idx) => {
+                        const next = pts[idx + 1];
+                        const mx = (p.x + next.x) * 0.5;
+                        const my = (p.y + next.y) * 0.5;
+                        return (
+                          <g
+                            key={`ins-${cab.id}-${idx}`}
+                            className="cable-insert-handle"
+                            onClick={(ev) => {
+                              ev.stopPropagation();
+                              const a3 = cab.points[idx];
+                              const b3 = cab.points[idx + 1];
+                              if (!a3 || !b3) return;
+                              const mid3: Vec3 = {
+                                x: Number(((a3.x + b3.x) * 0.5).toFixed(2)),
+                                y: Number(((a3.y + b3.y) * 0.5).toFixed(2)),
+                                z: Number(((a3.z + b3.z) * 0.5).toFixed(2)),
+                              };
+                              const nextPts = [...cab.points];
+                              nextPts.splice(idx + 1, 0, mid3);
+                              void invoke("n3d_update_cable_points", {
+                                cableId: cab.id,
+                                points: nextPts,
+                                manualMode: true,
+                              }).then(() => refreshScene());
+                            }}
+                          >
+                            <circle cx={mx} cy={my} r={7} fill="#0f172a" stroke="#38bdf8" strokeWidth={1.2} />
+                            <text x={mx} y={my + 3.5} textAnchor="middle" fontSize={11} fontWeight={700} fill="#38bdf8">
+                              +
+                            </text>
+                          </g>
+                        );
+                      })}
                   </g>
                 );
               })}
+
+              {/* 3b. Live Preview of Manual 3D Cable Waypoints */}
+              {cableStartId != null && manualWaypoints.length > 0 && (() => {
+                const startNode = scene.nodes.find((n) => n.id === cableStartId);
+                if (!startNode) return null;
+                const previewPts = [startNode.position, ...manualWaypoints]
+                  .map((pt) => projectToScreen(pt, vpMatrixRef.current, canvasSize.w, canvasSize.h))
+                  .filter((sp) => sp.visible);
+                if (previewPts.length < 2) return null;
+                return (
+                  <g>
+                    <polyline
+                      points={previewPts.map((p) => `${p.x},${p.y}`).join(" ")}
+                      fill="none"
+                      stroke="#f59e0b"
+                      strokeWidth={2.5}
+                      strokeDasharray="6 4"
+                    />
+                    {previewPts.map((p, i) => (
+                      <circle key={`mp-${i}`} cx={p.x} cy={p.y} r={4.5} fill="#f59e0b" stroke="#fff" strokeWidth={1.2} />
+                    ))}
+                  </g>
+                );
+              })()}
 
               {/* 4. 3D Persian/RTL Equipment Billboard Labels */}
               {showLabels &&
@@ -1992,10 +2304,104 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
         </div>
 
         {/* Right Panel: Properties, Parametric Dimensions & PBR Material + Texture Editor */}
-        <aside className="drafting-panel">
+        <aside className={`drafting-panel ${showInspectorPanel ? "" : "collapsed"}`}>
           <div className="drafting-panel-header">
             <span>{isFa ? "ویژگی‌ها، ابعاد و متریال" : "Properties, Dimensions & PBR"}</span>
           </div>
+          {(() => {
+            const selCab = selectedCableId != null ? scene?.cables.find((c) => c.id === selectedCableId) : null;
+            if (!selectedNode && selCab) {
+              return (
+                <div style={{ padding: 12, display: "flex", flexDirection: "column", gap: 10, overflowY: "auto" }}>
+                  <div style={{ fontWeight: 700, color: "#38bdf8" }}>
+                    🔌 {isFa ? `کابل سه‌بعدی #${selCab.id}` : `3D Cable #${selCab.id}`} ({selCab.length_m.toFixed(2)}m)
+                  </div>
+                  <div style={{ fontSize: 11.5, color: "var(--muted)" }}>
+                    {selCab.manual_mode
+                      ? isFa
+                        ? "حالت: مسیر دستی / ویرایش‌شده"
+                        : "Mode: Manual / Edited"
+                      : isFa
+                        ? "حالت: مسیر خودکار سینی سقف (با کلیک روی + روی کابل یا تغییر نقاط زیر، خودکار به دستی تبدیل می‌شود)"
+                        : "Mode: Auto Ceiling Tray (click + on cable or edit points below to customize)"}
+                  </div>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    <button
+                      className="btn"
+                      onClick={() =>
+                        void invoke("n3d_reset_cable_auto", { cableId: selCab.id, trayY: 2.75 }).then(() => {
+                          setStatusMsg(isFa ? "مسیر کابل به حالت خودکار بازگشت." : "Cable reset to automatic routing.");
+                          return refreshScene();
+                        })
+                      }
+                    >
+                      ↺ {isFa ? "بازگشت به خودکار" : "Reset Auto"}
+                    </button>
+                    <button
+                      className="btn"
+                      style={{ color: "#ef4444" }}
+                      onClick={() =>
+                        void invoke("n3d_delete_cable", { cableId: selCab.id }).then(() => {
+                          setSelectedCableId(null);
+                          return refreshScene();
+                        })
+                      }
+                    >
+                      🗑 {isFa ? "حذف کابل" : "Delete"}
+                    </button>
+                  </div>
+                  <div style={{ fontWeight: 600, fontSize: 12 }}>
+                    {isFa ? `نقاط مسیر (${selCab.points.length})` : `Waypoints (${selCab.points.length})`}
+                  </div>
+                  {selCab.points.map((pt, idx) => (
+                    <div key={idx} style={{ display: "grid", gridTemplateColumns: "22px 1fr 1fr 1fr 24px", gap: 4, alignItems: "center" }}>
+                      <span style={{ fontSize: 10, color: "var(--muted)" }}>#{idx + 1}</span>
+                      {(["x", "y", "z"] as const).map((axis) => (
+                        <input
+                          key={axis}
+                          type="number"
+                          step="0.2"
+                          className="select"
+                          style={{ width: "100%", padding: "2px 4px", fontSize: 11, textAlign: "center" }}
+                          value={Number(pt[axis].toFixed(2))}
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            if (!Number.isFinite(val)) return;
+                            const nextPts = selCab.points.map((p, i) => (i === idx ? { ...p, [axis]: val } : p));
+                            void invoke("n3d_update_cable_points", {
+                              cableId: selCab.id,
+                              points: nextPts,
+                              manualMode: true,
+                            }).then(() => refreshScene());
+                          }}
+                        />
+                      ))}
+                      {idx > 0 && idx < selCab.points.length - 1 ? (
+                        <button
+                          className="btn"
+                          style={{ padding: "1px 4px", fontSize: 10 }}
+                          title={isFa ? "حذف نقطه" : "Remove waypoint"}
+                          onClick={() => {
+                            const nextPts = selCab.points.filter((_, i) => i !== idx);
+                            void invoke("n3d_update_cable_points", {
+                              cableId: selCab.id,
+                              points: nextPts,
+                              manualMode: true,
+                            }).then(() => refreshScene());
+                          }}
+                        >
+                          ✕
+                        </button>
+                      ) : (
+                        <span />
+                      )}
+                    </div>
+                  ))}
+                </div>
+              );
+            }
+            return null;
+          })()}
           {selectedNode ? (
             <div style={{ padding: 12, display: "flex", flexDirection: "column", gap: 10, overflowY: "auto" }}>
               <div style={{ fontWeight: 700, color: "var(--accent)" }}>{selectedNode.name}</div>
@@ -2482,11 +2888,11 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
                 </div>
               </div>
             </div>
-          ) : (
+          ) : selectedCableId == null ? (
             <div style={{ padding: 14, color: "var(--muted)" }}>
-              {isFa ? "روی هر بخش از یک جسم سه‌بعدی در صحنه کلیک کنید تا انتخاب شود." : "Click anywhere on a 3D object to select it."}
+              {isFa ? "روی هر جسم یا کابل سه‌بعدی در صحنه کلیک کنید تا انتخاب و ویرایش شود." : "Click any 3D object or cable in the scene to select and edit it."}
             </div>
-          )}
+          ) : null}
         </aside>
       </div>
 

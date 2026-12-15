@@ -899,7 +899,15 @@ export default function App() {
     if (!confirmDiscardIfDirty()) return;
     try {
       type OpenedProjectFile =
-        | { kind: "diagram"; path: string; doc: DocumentModel }
+        | {
+            kind: "diagram";
+            path: string;
+            doc: DocumentModel;
+            has_cad?: boolean;
+            has_scene3d?: boolean;
+            scene3d_plan_2d?: SavedPlan2D | null;
+            active_mode?: string | null;
+          }
         | { kind: "scene3d"; path: string; title: string; plan_2d: SavedPlan2D | null };
       const res = await invoke<OpenedProjectFile | null>("open_nodera_dialog");
       if (!res) return;
@@ -912,11 +920,33 @@ export default function App() {
       );
       setReadOnlyMode(isRo);
       replaceDocument(res.doc, isRo ? null : res.path);
+      if (res.has_scene3d) {
+        scene3dNonceRef.current += 1;
+        setLoadedScene3d({
+          nonce: scene3dNonceRef.current,
+          path: res.path,
+          title: res.doc.title || "3D Scene",
+          plan_2d: res.scene3d_plan_2d ?? null,
+        });
+      }
+      const restoredMode =
+        res.active_mode === "diagram" ||
+        res.active_mode === "network" ||
+        res.active_mode === "cad" ||
+        res.active_mode === "3d"
+          ? res.active_mode
+          : res.active_mode === "map"
+          ? "diagram"
+          : res.active_mode === "drafting"
+          ? "cad"
+          : null;
+      if (restoredMode) {
+        setEditorMode(restoredMode);
+      } else if (editorMode === "3d") {
+        setEditorMode("diagram");
+      }
       if (isRo) {
         setTool("select");
-      }
-      if (editorMode === "3d") {
-        setEditorMode("diagram");
       }
       setStatusMsg(
         isRo
@@ -1060,7 +1090,7 @@ export default function App() {
   const handleSaveAs = useCallback(async (): Promise<boolean> => {
     setOpenMenu(null);
     try {
-      const savedPath = await invoke<string | null>("save_nodera_dialog", { doc });
+      const savedPath = await invoke<string | null>("save_nodera_dialog", { doc, activeMode: editorMode, plan2d: loadedScene3d?.plan_2d ?? null });
       if (savedPath) {
         setCurrentFilePath(savedPath);
         setIsDirty(false);
@@ -1085,7 +1115,7 @@ export default function App() {
       return handleSaveAs();
     }
     try {
-      await invoke("save_nodera_path", { path: currentFilePath, doc });
+      await invoke("save_nodera_path", { path: currentFilePath, doc, activeMode: editorMode, plan2d: loadedScene3d?.plan_2d ?? null });
       setIsDirty(false);
       setStatusMsg(lang === "fa" ? `ذخیره شد: ${currentFilePath}` : `Saved: ${currentFilePath}`);
       return true;
@@ -5245,6 +5275,101 @@ export default function App() {
                                 setStatusMsg(lang === "fa" ? "پورت جدید مقصد را کلیک کنید" : "Click new target port");
                               }}
                             />
+                            {/* Draggable bend/waypoint handles (works on BOTH Auto-routed and Manual cables!) */}
+                            {pts.slice(1, -1).map((bpt, bidx) => (
+                              <circle
+                                key={`bend-${conn.id}-${bidx}`}
+                                cx={bpt.x}
+                                cy={bpt.y}
+                                r={5}
+                                fill="#F59E0B"
+                                stroke="#050609"
+                                strokeWidth={1.4}
+                                className="cable-waypoint-handle"
+                                onPointerDown={(e) => {
+                                  e.stopPropagation();
+                                  // Auto-promote auto-routed bend points into editable manual_points on first drag
+                                  if (!conn.manual_points || conn.manual_points.length === 0) {
+                                    const promoted = pts.slice(1, -1).map((p) => ({ x: p.x, y: p.y }));
+                                    mutateActivePage((pg) => ({
+                                      ...pg,
+                                      connectors: pg.connectors.map((c) =>
+                                        c.id === conn.id ? { ...c, manual_points: promoted } : c
+                                      ),
+                                    }));
+                                  }
+                                  dragStateRef.current = {
+                                    kind: "waypoint",
+                                    pointerId: e.pointerId,
+                                    startScreen: { x: e.clientX, y: e.clientY },
+                                    startWorld: { x: bpt.x, y: bpt.y },
+                                    moved: false,
+                                    origPanX: activePage.camera.pan_x,
+                                    origPanY: activePage.camera.pan_y,
+                                    origRects: new Map(),
+                                    waypointConnId: conn.id,
+                                    waypointIdx: bidx,
+                                  };
+                                  setStatusMsg(
+                                    lang === "fa"
+                                      ? "در حال جابه‌جایی نقطه مسیر کابل (دابل‌کلیک = حذف نقطه)"
+                                      : "Dragging cable waypoint (double-click to remove)",
+                                  );
+                                }}
+                                onDoubleClick={(e) => {
+                                  e.stopPropagation();
+                                  const base =
+                                    conn.manual_points && conn.manual_points.length > 0
+                                      ? conn.manual_points
+                                      : pts.slice(1, -1);
+                                  const filtered = base.filter((_, idx) => idx !== bidx);
+                                  mutateActivePage((pg) => ({
+                                    ...pg,
+                                    connectors: pg.connectors.map((c) =>
+                                      c.id === conn.id ? { ...c, manual_points: filtered } : c
+                                    ),
+                                  }));
+                                }}
+                              />
+                            ))}
+                            {/* Mid-segment `+` handles to insert a new bend point on any Auto or Manual cable */}
+                            {pts.slice(0, -1).map((segA, sidx) => {
+                              const segB = pts[sidx + 1];
+                              const segDist = Math.hypot(segB.x - segA.x, segB.y - segA.y);
+                              if (segDist < 28) return null;
+                              const mx = (segA.x + segB.x) * 0.5;
+                              const my = (segA.y + segB.y) * 0.5;
+                              return (
+                                <g
+                                  key={`add-wp-${conn.id}-${sidx}`}
+                                  className="cable-insert-handle"
+                                  onPointerDown={(e) => {
+                                    e.stopPropagation();
+                                    const base =
+                                      conn.manual_points && conn.manual_points.length > 0
+                                        ? [...conn.manual_points]
+                                        : pts.slice(1, -1).map((p) => ({ x: p.x, y: p.y }));
+                                    base.splice(sidx, 0, { x: mx, y: my });
+                                    mutateActivePage((pg) => ({
+                                      ...pg,
+                                      connectors: pg.connectors.map((c) =>
+                                        c.id === conn.id ? { ...c, manual_points: base } : c
+                                      ),
+                                    }));
+                                    setStatusMsg(
+                                      lang === "fa"
+                                        ? "نقطه جدید به مسیر کابل اضافه شد — برای تغییر مسیر آن را بکشید."
+                                        : "Waypoint inserted — drag it to reshape the cable.",
+                                    );
+                                  }}
+                                >
+                                  <circle cx={mx} cy={my} r={6} fill="#0F172A" stroke="#38BDF8" strokeWidth={1.2} />
+                                  <text x={mx} y={my + 3.5} textAnchor="middle" fontSize={10} fontWeight={700} fill="#38BDF8">
+                                    +
+                                  </text>
+                                </g>
+                              );
+                            })}
                           </>
                         )}
                       </g>
@@ -5858,6 +5983,37 @@ export default function App() {
                       )}
                     </>
                   )}
+                  <div className="prop-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 6, marginTop: 4 }}>
+                    <span style={{ fontSize: 11, color: "var(--muted)" }}>
+                      {selectedConnector.manual_points && selectedConnector.manual_points.length > 0
+                        ? lang === "fa"
+                          ? `مسیر کابل: دستی / ویرایش‌شده (${selectedConnector.manual_points.length} نقطه شکست — روی بوم بکشید یا دابل‌کلیک کنید)`
+                          : `Route: Custom (${selectedConnector.manual_points.length} bend points — drag handles or double-click to remove)`
+                        : lang === "fa"
+                        ? "مسیر کابل: خودکار (نقطه‌های نارنجی یا + را روی بوم بکشید تا دستی ویرایش شود)"
+                        : "Route: Automatic (drag orange bend handles or click + on canvas to customize)"}
+                    </span>
+                    {selectedConnector.manual_points && selectedConnector.manual_points.length > 0 && (
+                      <button
+                        className="btn"
+                        onClick={() => {
+                          mutateActivePage((p) => ({
+                            ...p,
+                            connectors: p.connectors.map((c) =>
+                              c.id === selectedConnector.id ? { ...c, manual_points: [] } : c
+                            ),
+                          }));
+                          setStatusMsg(
+                            lang === "fa"
+                              ? "مسیر کابل به حالت مسیریابی خودکار بازگشت."
+                              : "Cable route reset to automatic routing."
+                          );
+                        }}
+                      >
+                        {lang === "fa" ? "↺ بازگشت به مسیر خودکار" : "↺ Reset to Auto Route"}
+                      </button>
+                    )}
+                  </div>
                   <button className="btn danger" onClick={handleDeleteSelection}>
                     {lang === "fa" ? "حذف کانکتور" : "Delete Connector"}
                   </button>
