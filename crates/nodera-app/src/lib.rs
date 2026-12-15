@@ -198,7 +198,8 @@ fn restore_bundle_into_state(
 ) -> (bool, bool, Option<nodera_3d::SavedPlan2D>) {
     let mut has_cad = false;
     if let Some(cad_raw) = &bundle.cad_json {
-        if let Ok(cad_snap) = serde_json::from_str::<nodera_cad::model::CadDocumentSnapshot>(cad_raw)
+        if let Ok(cad_snap) =
+            serde_json::from_str::<nodera_cad::model::CadDocumentSnapshot>(cad_raw)
         {
             *state.drafting.lock().unwrap() = nodera_cad::CadDocument::from_snapshot(cad_snap);
             has_cad = true;
