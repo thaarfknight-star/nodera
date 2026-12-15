@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.28.0] - 2026-12-15
+
+### Zero-Lag 3D FOV Cones, Free Move/Rotate Mode, Door & Window Editor & Real-Scale Large Viewport Support
+- **Fixed 3D Camera FOV Cones Shifting During Pan/Orbit**: Synchronized the 3D view-projection matrix (`computeViewProjMatrix`) between the WebGL2 renderer and SVG overlay during React render so FOV cones, cables, gizmos, and labels stay 100% locked pixel-for-pixel to their 3D cameras with zero frame lag.
+- **Free Move (`G`) & Free Rotate (`T`) Modes in 3D**: Added Free Move (drag any equipment, wall, or object freely across the ground plane, `Shift+Drag` for vertical `Y`) and Free Rotate (drag freely in Yaw/Pitch, `Shift+Drag` for horizontal Yaw), plus a center free-drag sphere on the 3D Gizmo.
+- **Interactive Door & Window Size/Position Editor**: Selecting any wall now provides live controls for every door and window opening—type (Door/Window), position along wall (`offset_m`), width (`width_m`), height (`height_m`), sill height (`sill_m`), plus quick add/delete with full Undo/Redo.
+- **Large Real-World 1:1 Scene Support**: Expanded WebGL2 far clip plane (`4000m`) and orbit zoom range (`1500m`) so full-size stadiums and multi-hundred-meter sites render cleanly without clipping.
+
 ## [1.27.0] - 2026-12-15
 
 ### 3ds Max-Style Tabbed Command Panel, Direct Mouse-Drag Cable Editing & Global Shortcuts (`Ctrl+Z` / `Ctrl+R` / `Ctrl+O`)

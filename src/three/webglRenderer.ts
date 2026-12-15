@@ -3,12 +3,10 @@
 
 import {
   cameraPosition,
+  computeViewProjMatrix,
   mat4Identity,
   mat4Invert,
-  mat4LookAt,
   mat4Mul,
-  mat4Ortho,
-  mat4Perspective,
   mat4TRS,
   transformPointMat4,
   unprojectScreenRay,
@@ -539,16 +537,8 @@ export class NoderaWebGL2Renderer {
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
-    const aspect = width / Math.max(1, height);
     const eye = camOverride ? camOverride.eye : cameraPosition(cam);
-    const target = camOverride ? camOverride.target : cam.target;
-    const view = mat4LookAt(eye, target, { x: 0, y: 1, z: 0 });
-    const proj = camOverride
-      ? mat4Perspective((camOverride.fovDeg * Math.PI) / 180, aspect, 0.08, 300)
-      : cam.ortho
-        ? mat4Ortho(cam.distance * 0.42, aspect, -200, 400)
-        : mat4Perspective((cam.fovDeg * Math.PI) / 180, aspect, 0.1, 400);
-    const vp = mat4Mul(proj, view);
+    const vp = computeViewProjMatrix(cam, width, height, camOverride);
 
     gl.useProgram(this.program);
     gl.uniformMatrix4fv(this.uViewProj, false, vp);

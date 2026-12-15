@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
+  computeViewProjMatrix,
   isCameraNode,
   mat4Identity,
   presetOrbitForView,
@@ -204,12 +205,13 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
   });
 
   const dragRef = useRef<{
-    mode: "none" | "orbit" | "pan" | "gizmo";
+    mode: "none" | "orbit" | "pan" | "gizmo" | "free_move" | "free_rotate";
     axis?: "x" | "y" | "z";
     startX: number;
     startY: number;
     startCam: OrbitCamera;
     startNode?: SceneNode;
+    grabOffset?: Vec3;
   }>({
     mode: "none",
     startX: 0,
@@ -305,6 +307,14 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
     const fov = Math.max(30, Math.min(125, cameraViewNode.meta?.fov_deg ?? 78));
     return { eye, target, fovDeg: fov };
   }, [cameraViewNode, walkthrough]);
+
+  // Compute VP matrix synchronously during render so SVG overlays (FOV cones, cables, gizmo, labels)
+  // are 100% locked pixel-for-pixel to the WebGL2 frame with ZERO drift during pan/orbit/zoom!
+  const vpMatrix = useMemo(
+    () => computeViewProjMatrix(camera, canvasSize.w, canvasSize.h, camOverride),
+    [camera, canvasSize.w, canvasSize.h, camOverride],
+  );
+  vpMatrixRef.current = vpMatrix;
 
   // Render WebGL2 frame whenever state/camera/theme/textures/plan changes
   useEffect(() => {
@@ -776,7 +786,7 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
         setCamera((c) => ({
           ...c,
           target: { x: 0, y: 1.5, z: 0 },
-          distance: Math.min(95, maxDim * 0.95),
+          distance: Math.min(900, Math.max(8, maxDim * 0.95)),
           pitch: 0.72,
           yaw: 0.52,
           ortho: false,
@@ -1046,6 +1056,8 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
       else if (k === "w") { setPanToolActive(false); setGizmoMode("move"); }
       else if (k === "e") { setPanToolActive(false); setGizmoMode("rotate"); }
       else if (k === "r") { setPanToolActive(false); setGizmoMode("scale"); }
+      else if (k === "g") { setPanToolActive(false); setGizmoMode("free_move"); }
+      else if (k === "t") { setPanToolActive(false); setGizmoMode("free_rotate"); }
       else if (k === "f") focusSelected();
       else if ((e.key === "Delete" || e.key === "Backspace") && selectedCableId != null) {
         e.preventDefault();
@@ -1153,6 +1165,38 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
       }
       if (hitId != null) {
         setSelectedCableId(null);
+        if ((gizmoMode === "free_move" || gizmoMode === "free_rotate") && scene) {
+          const hitNode = scene.nodes.find((n) => n.id === hitId);
+          if (hitNode && !hitNode.locked) {
+            let grabOffset: Vec3 = { x: 0, y: 0, z: 0 };
+            if (gizmoMode === "free_move") {
+              const ray = unprojectScreenRay(sx, sy, rect.width, rect.height, vpMatrixRef.current);
+              if (ray && Math.abs(ray.dir.y) > 1e-4) {
+                const t = (hitNode.position.y - ray.origin.y) / ray.dir.y;
+                if (t > 0.05 && t < 3500) {
+                  grabOffset = {
+                    x: hitNode.position.x - (ray.origin.x + ray.dir.x * t),
+                    y: 0,
+                    z: hitNode.position.z - (ray.origin.z + ray.dir.z * t),
+                  };
+                }
+              }
+            }
+            dragRef.current = {
+              mode: gizmoMode,
+              startX: e.clientX,
+              startY: e.clientY,
+              startCam: { ...camera },
+              startNode: {
+                ...hitNode,
+                position: { ...hitNode.position },
+                rotation_deg: { ...hitNode.rotation_deg },
+                scale: { ...hitNode.scale },
+              },
+              grabOffset,
+            };
+          }
+        }
       }
       setSelectedId(hitId);
     }
@@ -1201,17 +1245,61 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
           z: d.startCam.target.z - dx * s * rz + dy * s * uz,
         },
       });
+    } else if (d.mode === "free_move" && d.startNode) {
+      const canvas = canvasRef.current;
+      const pos = { ...d.startNode.position };
+      if (e.shiftKey) {
+        const yScale = Math.max(0.015, camera.distance * 0.0022);
+        pos.y = Number((d.startNode.position.y - dy * yScale).toFixed(2));
+      } else if (canvas) {
+        const rect = canvas.getBoundingClientRect();
+        const sx = e.clientX - rect.left;
+        const sy = e.clientY - rect.top;
+        const ray = unprojectScreenRay(sx, sy, rect.width, rect.height, vpMatrixRef.current);
+        if (ray && Math.abs(ray.dir.y) > 1e-4) {
+          const t = (d.startNode.position.y - ray.origin.y) / ray.dir.y;
+          if (t > 0.05 && t < 3500) {
+            const off = d.grabOffset ?? { x: 0, y: 0, z: 0 };
+            pos.x = Number((ray.origin.x + ray.dir.x * t + off.x).toFixed(2));
+            pos.z = Number((ray.origin.z + ray.dir.z * t + off.z).toFixed(2));
+          }
+        }
+      }
+      setScene((prev) =>
+        prev
+          ? {
+              ...prev,
+              nodes: prev.nodes.map((n) => (n.id === d.startNode!.id ? { ...n, position: pos } : n)),
+            }
+          : prev,
+      );
+    } else if (d.mode === "free_rotate" && d.startNode) {
+      const rot = { ...d.startNode.rotation_deg };
+      rot.y = Number((d.startNode.rotation_deg.y + dx * 0.7).toFixed(1));
+      if (!e.shiftKey) {
+        rot.x = Number((d.startNode.rotation_deg.x + dy * 0.5).toFixed(1));
+      }
+      setScene((prev) =>
+        prev
+          ? {
+              ...prev,
+              nodes: prev.nodes.map((n) => (n.id === d.startNode!.id ? { ...n, rotation_deg: rot } : n)),
+            }
+          : prev,
+      );
     } else if (d.mode === "gizmo" && d.startNode && d.axis) {
-      const delta = (dx - dy) * 0.02;
+      const moveScale = Math.max(0.02, camera.distance * 0.0022);
+      const delta = (dx - dy) * moveScale;
+      const rotDelta = (dx - dy) * 0.7;
       const pos = { ...d.startNode.position };
       const rot = { ...d.startNode.rotation_deg };
       const sc = { ...d.startNode.scale };
-      if (gizmoMode === "move") {
+      if (gizmoMode === "move" || gizmoMode === "free_move") {
         pos[d.axis] = Number((pos[d.axis] + delta).toFixed(2));
-      } else if (gizmoMode === "rotate") {
-        rot[d.axis] = Number((rot[d.axis] + delta * 35).toFixed(1));
+      } else if (gizmoMode === "rotate" || gizmoMode === "free_rotate") {
+        rot[d.axis] = Number((rot[d.axis] + rotDelta).toFixed(1));
       } else {
-        sc[d.axis] = Number(Math.max(0.1, sc[d.axis] + delta * 0.4).toFixed(2));
+        sc[d.axis] = Number(Math.max(0.1, sc[d.axis] + (dx - dy) * 0.008).toFixed(2));
       }
       setScene((prev) =>
         prev
@@ -1228,7 +1316,7 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
 
   const onPointerUp = async () => {
     const d = dragRef.current;
-    if (d.mode === "gizmo" && d.startNode) {
+    if ((d.mode === "gizmo" || d.mode === "free_move" || d.mode === "free_rotate") && d.startNode) {
       const latest = scene?.nodes.find((n) => n.id === d.startNode!.id);
       if (latest) {
         await commitTransform(latest, latest.position, latest.rotation_deg, latest.scale);
@@ -1240,7 +1328,7 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
   const onWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
     e.preventDefault();
     const factor = e.deltaY > 0 ? 1.12 : 1 / 1.12;
-    setCamera((c) => ({ ...c, distance: Math.max(1.2, Math.min(140, c.distance * factor)) }));
+    setCamera((c) => ({ ...c, distance: Math.max(1.0, Math.min(1500, c.distance * factor)) }));
   };
 
   // Compute screen-space 3D Gizmo overlay for selected node
@@ -1330,17 +1418,39 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
             </button>
             <button
               className={`btn ${!panToolActive && gizmoMode === "move" ? "active" : ""}`}
-              title={isFa ? "انتقال (W)" : "Move (W)"}
+              title={isFa ? "انتقال محوری (W)" : "Axis Move (W)"}
               onClick={() => { setPanToolActive(false); setGizmoMode("move"); }}
             >
               ✥ {isFa ? "انتقال" : "Move"}
             </button>
             <button
+              className={`btn ${!panToolActive && gizmoMode === "free_move" ? "active" : ""}`}
+              title={isFa ? "جابجایی آزاد با موس (G) — Shift+درگ برای ارتفاع Y" : "Free Move (G) — Shift+Drag for Y"}
+              onClick={() => {
+                setPanToolActive(false);
+                setGizmoMode("free_move");
+                setStatusMsg(isFa ? "حالت جابجایی آزاد فعال شد: روی هر جسم درگ کنید (Shift = ارتفاع Y)" : "Free Move active: drag any object freely (Shift = Y height)");
+              }}
+            >
+              ⊹ {isFa ? "آزاد" : "Free Move"}
+            </button>
+            <button
               className={`btn ${!panToolActive && gizmoMode === "rotate" ? "active" : ""}`}
-              title={isFa ? "چرخش (E)" : "Rotate (E)"}
+              title={isFa ? "چرخش محوری (E)" : "Axis Rotate (E)"}
               onClick={() => { setPanToolActive(false); setGizmoMode("rotate"); }}
             >
               ↻ {isFa ? "چرخش" : "Rotate"}
+            </button>
+            <button
+              className={`btn ${!panToolActive && gizmoMode === "free_rotate" ? "active" : ""}`}
+              title={isFa ? "چرخش آزاد با موس (T) — Shift برای چرخش افقی" : "Free Rotate (T) — Shift for Yaw only"}
+              onClick={() => {
+                setPanToolActive(false);
+                setGizmoMode("free_rotate");
+                setStatusMsg(isFa ? "حالت چرخش آزاد فعال شد: روی هر جسم درگ کنید (Shift = فقط چرخش افقی)" : "Free Rotate active: drag any object to rotate freely (Shift = Yaw only)");
+              }}
+            >
+              ⟳ {isFa ? "چرخش آزاد" : "Free Rot"}
             </button>
             <button
               className={`btn ${!panToolActive && gizmoMode === "scale" ? "active" : ""}`}
@@ -2224,6 +2334,40 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
                   </text>
                 </g>
               ))}
+              {/* Center Free-Move / Free-Rotate Handle */}
+              <g
+                style={{ pointerEvents: "auto", cursor: gizmoMode === "free_rotate" || gizmoMode === "rotate" ? "ew-resize" : "grab" }}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  const mode = gizmoMode === "rotate" || gizmoMode === "free_rotate" ? "free_rotate" : "free_move";
+                  dragRef.current = {
+                    mode,
+                    startX: e.clientX,
+                    startY: e.clientY,
+                    startCam: { ...camera },
+                    startNode: {
+                      ...selectedNode,
+                      position: { ...selectedNode.position },
+                      rotation_deg: { ...selectedNode.rotation_deg },
+                      scale: { ...selectedNode.scale },
+                    },
+                    grabOffset: { x: 0, y: 0, z: 0 },
+                  };
+                }}
+              >
+                <circle
+                  cx={gizmoOverlay.o.x}
+                  cy={gizmoOverlay.o.y}
+                  r={8.5}
+                  fill={gizmoMode === "rotate" || gizmoMode === "free_rotate" ? "#a855f7" : "#f59e0b"}
+                  fillOpacity={0.85}
+                  stroke="#ffffff"
+                  strokeWidth={1.8}
+                />
+                <text x={gizmoOverlay.o.x} y={gizmoOverlay.o.y + 3.5} textAnchor="middle" fontSize={9.5} fontWeight={700} fill="#ffffff">
+                  {gizmoMode === "rotate" || gizmoMode === "free_rotate" ? "⟳" : "⊹"}
+                </text>
+              </g>
             </svg>
           )}
 
@@ -2726,24 +2870,129 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
                             />
                           </label>
                         </div>
-                        {spec.openings.length > 0 && (
-                          <div style={{ display: "flex", flexDirection: "column", gap: 3, marginTop: 4 }}>
-                            <span style={{ fontSize: 10, color: "var(--muted)" }}>{isFa ? "بازشوها:" : "Openings:"}</span>
-                            {spec.openings.map((op, idx) => (
-                              <div key={idx} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11 }}>
-                                <span>{op.kind === "door" ? (isFa ? "🚪 درب" : "🚪 Door") : (isFa ? "🪟 پنجره" : "🪟 Window")} ({op.width_m.toFixed(1)}×{op.height_m.toFixed(1)}m)</span>
-                                <button
-                                  className="mini-flag warn"
-                                  onClick={() =>
-                                    void invoke("n3d_remove_wall_opening", { wallId: selectedNode.id, openingIdx: idx }).then(() => refreshScene())
-                                  }
-                                >
-                                  ✕
-                                </button>
-                              </div>
-                            ))}
+                        <div className="max-rollout" style={{ marginTop: 6 }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 4 }}>
+                            <span style={{ fontSize: 11, fontWeight: 700, color: "var(--muted)" }}>
+                              {isFa ? `درب و پنجره (${spec.openings.length})` : `Doors & Windows (${spec.openings.length})`}
+                            </span>
+                            <div style={{ display: "flex", gap: 4 }}>
+                              <button className="st-toggle" onClick={() => void addOpeningToSelectedWall("door")}>
+                                + 🚪
+                              </button>
+                              <button className="st-toggle" onClick={() => void addOpeningToSelectedWall("window")}>
+                                + 🪟
+                              </button>
+                            </div>
                           </div>
-                        )}
+                          {spec.openings.map((op, idx) => {
+                            const patchOpening = (patch: Partial<typeof op>) => {
+                              const nextOpenings = spec.openings.map((item, i) =>
+                                i === idx ? { ...item, ...patch } : item,
+                              );
+                              void invoke("n3d_update_kind", {
+                                id: selectedNode.id,
+                                kind: {
+                                  kind: "building",
+                                  spec: { ...spec, openings: nextOpenings },
+                                },
+                              }).then(() => refreshScene());
+                            };
+                            return (
+                              <div
+                                key={idx}
+                                style={{
+                                  border: "1px solid var(--border)",
+                                  borderRadius: 7,
+                                  padding: 6,
+                                  display: "flex",
+                                  flexDirection: "column",
+                                  gap: 5,
+                                  background: "var(--panel)",
+                                }}
+                              >
+                                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                                  <select
+                                    className="select"
+                                    value={op.kind}
+                                    onChange={(e) =>
+                                      patchOpening({
+                                        kind: e.target.value as OpeningKind,
+                                        sill_m: e.target.value === "door" ? 0 : Math.max(0.8, op.sill_m),
+                                      })
+                                    }
+                                    style={{ fontSize: 11, padding: "2px 6px", width: "auto" }}
+                                  >
+                                    <option value="door">🚪 {isFa ? "درب" : "Door"}</option>
+                                    <option value="window">🪟 {isFa ? "پنجره" : "Window"}</option>
+                                  </select>
+                                  <button
+                                    className="mini-flag warn"
+                                    title={isFa ? "حذف بازشو" : "Delete Opening"}
+                                    onClick={() =>
+                                      void invoke("n3d_remove_wall_opening", { wallId: selectedNode.id, openingIdx: idx }).then(() => refreshScene())
+                                    }
+                                  >
+                                    ✕
+                                  </button>
+                                </div>
+                                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4, fontSize: 10.5 }}>
+                                  <label style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                                    <span style={{ color: "var(--muted)" }}>{isFa ? "مکان روی دیوار (m)" : "Position (m)"}</span>
+                                    <input
+                                      type="number"
+                                      step="0.1"
+                                      min={0.2}
+                                      max={Math.max(0.5, spec.length - 0.2)}
+                                      value={Number(op.offset_m.toFixed(2))}
+                                      onChange={(e) => patchOpening({ offset_m: Math.max(0.1, Number(e.target.value) || 0.1) })}
+                                      className="input"
+                                      style={{ padding: "2px 5px", fontSize: 11 }}
+                                    />
+                                  </label>
+                                  <label style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                                    <span style={{ color: "var(--muted)" }}>{isFa ? "عرض (m)" : "Width (m)"}</span>
+                                    <input
+                                      type="number"
+                                      step="0.1"
+                                      min={0.4}
+                                      max={Math.max(0.5, spec.length - 0.2)}
+                                      value={Number(op.width_m.toFixed(2))}
+                                      onChange={(e) => patchOpening({ width_m: Math.max(0.4, Number(e.target.value) || 0.9) })}
+                                      className="input"
+                                      style={{ padding: "2px 5px", fontSize: 11 }}
+                                    />
+                                  </label>
+                                  <label style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                                    <span style={{ color: "var(--muted)" }}>{isFa ? "ارتفاع (m)" : "Height (m)"}</span>
+                                    <input
+                                      type="number"
+                                      step="0.1"
+                                      min={0.4}
+                                      max={Math.max(0.5, spec.height - 0.1)}
+                                      value={Number(op.height_m.toFixed(2))}
+                                      onChange={(e) => patchOpening({ height_m: Math.max(0.4, Number(e.target.value) || 2.1) })}
+                                      className="input"
+                                      style={{ padding: "2px 5px", fontSize: 11 }}
+                                    />
+                                  </label>
+                                  <label style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                                    <span style={{ color: "var(--muted)" }}>{isFa ? "ارتفاع از کف (m)" : "Sill Height (m)"}</span>
+                                    <input
+                                      type="number"
+                                      step="0.1"
+                                      min={0}
+                                      max={Math.max(0, spec.height - 0.5)}
+                                      value={Number(op.sill_m.toFixed(2))}
+                                      onChange={(e) => patchOpening({ sill_m: Math.max(0, Number(e.target.value) || 0) })}
+                                      className="input"
+                                      style={{ padding: "2px 5px", fontSize: 11 }}
+                                    />
+                                  </label>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
                       </>
                     );
                   })()}

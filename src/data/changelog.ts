@@ -20,6 +20,36 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.28.0",
+    date: "2026-12-15",
+    title: {
+      fa: "رفع جابجایی مخروط دید در حرکت، جابجایی و چرخش آزاد سه‌بعدی و تنظیم کامل درب و پنجره",
+      en: "Zero-Lag 3D FOV Cones, Free Move/Rotate Mode & Door/Window Size & Position Editor",
+    },
+    features: {
+      fa: [
+        "افزودن حالت «جابجایی آزاد (G)» و «چرخش آزاد (T)» برای همه اجسام سه‌بعدی (تجهیزات، ساختمان و احجام) با درگ مستقیم موس و دستگیره مرکزی گیزمو",
+        "ویرایشگر کامل درب و پنجره روی هر دیوار در تب ویرایش: تنظیم نوع (درب/پنجره)، مکان روی دیوار، عرض، ارتفاع و ارتفاع از کف با به‌روزرسانی آنی سه‌بعدی",
+        "افزایش برد دید و زوم موتور سه‌بعدی تا ۴۰۰۰ متر برای نمایش بدون برش پروژه‌های بزرگ در مقیاس واقعی ۱:۱ (مثل استادیوم و محوطه‌های وسیع)",
+      ],
+      en: [
+        "Added Free Move (G) and Free Rotate (T) modes for all 3D objects (equipment, buildings, primitives) with direct mouse drag and center gizmo handle",
+        "Full Door & Window editor on every wall in Modify tab: adjust type, position along wall, width, height, and sill height live in 3D",
+        "Expanded WebGL2 far plane (4000m) and zoom range (1500m) for full 1:1 real-world stadiums and large campuses",
+      ],
+    },
+    fixes: {
+      fa: [
+        "رفع کامل جابجایی و تأخیر مخروط‌های زاویه دید دوربین، کابل‌ها و برچسب‌ها هنگام حرکت (Pan/Orbit/Zoom) در صحنه سه‌بعدی",
+        "تنظیم هوشمند سرعت درگ گیزمو متناسب با فاصله دوربین برای دقت بالا در هر دو مقیاس اتاق و استادیوم",
+      ],
+      en: [
+        "Eliminated 1-frame lag causing 3D camera FOV cones, cables, and labels to shift when orbiting or panning",
+        "Scaled gizmo drag sensitivity proportionally with camera distance for smooth control at both room and stadium scale",
+      ],
+    },
+  },
+  {
     version: "1.27.0",
     date: "2026-12-15",
     title: {

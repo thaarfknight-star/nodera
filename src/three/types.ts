@@ -174,7 +174,7 @@ export interface MeshData {
 }
 
 export type DisplayMode3D = "shaded" | "shaded_edges" | "wireframe" | "xray";
-export type GizmoMode3D = "move" | "rotate" | "scale";
+export type GizmoMode3D = "move" | "free_move" | "rotate" | "free_rotate" | "scale";
 
 export interface OrbitCamera {
   target: Vec3;
@@ -450,4 +450,24 @@ export function projectToScreen(
     y: (0.5 - (cy / cw) * 0.5) * h,
     visible: true,
   };
+}
+
+export function computeViewProjMatrix(
+  cam: OrbitCamera,
+  width: number,
+  height: number,
+  camOverride?: { eye: Vec3; target: Vec3; fovDeg: number } | null,
+): Float32Array {
+  const aspect = Math.max(1, width) / Math.max(1, height);
+  const eye = camOverride ? camOverride.eye : cameraPosition(cam);
+  const target = camOverride ? camOverride.target : cam.target;
+  const view = mat4LookAt(eye, target, { x: 0, y: 1, z: 0 });
+  const near = camOverride ? 0.08 : Math.max(0.1, Math.min(2.0, cam.distance * 0.002));
+  const far = 4000;
+  const proj = camOverride
+    ? mat4Perspective((camOverride.fovDeg * Math.PI) / 180, aspect, near, far)
+    : cam.ortho
+      ? mat4Ortho(cam.distance * 0.42, aspect, -2000, 4000)
+      : mat4Perspective((cam.fovDeg * Math.PI) / 180, aspect, near, far);
+  return mat4Mul(proj, view);
 }
