@@ -403,6 +403,17 @@ pub struct CadStateSummary {
     pub can_redo: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CadDocumentSnapshot {
+    pub units: Units,
+    pub layers: Vec<CadLayer>,
+    pub current_layer: String,
+    pub dim_style: DimStyle,
+    pub blocks: Vec<BlockDef>,
+    pub layouts: Vec<CadLayout>,
+    pub entities: Vec<CadEntity>,
+}
+
 pub struct CadDocument {
     pub units: Units,
     pub layers: Vec<CadLayer>,
@@ -969,5 +980,44 @@ impl CadDocument {
             return true;
         }
         false
+    }
+}
+
+impl CadDocument {
+    pub fn to_snapshot(&self) -> CadDocumentSnapshot {
+        CadDocumentSnapshot {
+            units: self.units,
+            layers: self.layers.clone(),
+            current_layer: self.current_layer.clone(),
+            dim_style: self.dim_style,
+            blocks: self.blocks.clone(),
+            layouts: self.layouts.clone(),
+            entities: self.entities.values().cloned().collect(),
+        }
+    }
+
+    pub fn from_snapshot(snap: CadDocumentSnapshot) -> Self {
+        let mut doc = Self::new();
+        doc.units = snap.units;
+        if !snap.layers.is_empty() {
+            doc.layers = snap.layers;
+        }
+        doc.current_layer = snap.current_layer;
+        doc.dim_style = snap.dim_style;
+        doc.blocks = snap.blocks;
+        if !snap.layouts.is_empty() {
+            doc.layouts = snap.layouts;
+        }
+        let mut max_id = 0u64;
+        for ent in snap.entities {
+            if ent.id > max_id {
+                max_id = ent.id;
+            }
+            let bbox = ent.bbox();
+            doc.index.insert(ent.id, bbox);
+            doc.entities.insert(ent.id, ent);
+        }
+        doc.next_id = max_id + 1;
+        doc
     }
 }
