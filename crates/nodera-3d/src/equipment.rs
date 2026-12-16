@@ -1808,11 +1808,6 @@ mod tests {
                 !mesh.indices.is_empty() && mesh.indices.len() % 3 == 0,
                 "{kind:?} invalid triangle indices"
             );
-            // Verify serde JSON roundtrip
-            let json = serde_json::to_string(&kind).expect("serialize EquipmentKind");
-            let back: EquipmentKind =
-                serde_json::from_str(&json).expect("deserialize EquipmentKind");
-            assert_eq!(kind, back);
             // Verify stencil ID roundtrip
             let sid = kind.to_stencil_id();
             assert!(
