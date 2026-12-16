@@ -462,6 +462,7 @@ export class NoderaWebGL2Renderer {
     vp: Float32Array,
     nodes: SceneNode[],
     meshKeys: Map<number, string>,
+    equipVisualScale = 1,
   ): number | null {
     const ray = unprojectScreenRay(sx, sy, cssW, cssH, vp);
     if (!ray) return null;
@@ -476,7 +477,9 @@ export class NoderaWebGL2Renderer {
       const gpu = this.meshCache.get(mkey);
       if (!gpu) continue;
 
-      const model = mat4TRS(node.position, node.rotation_deg, node.scale);
+      const eqMul = node.kind.kind === "equipment" ? equipVisualScale : 1;
+      const effScale = eqMul === 1 ? node.scale : { x: node.scale.x * eqMul, y: node.scale.y * eqMul, z: node.scale.z * eqMul };
+      const model = mat4TRS(node.position, node.rotation_deg, effScale);
       const invModel = mat4Invert(model);
       if (!invModel) continue;
 
@@ -546,6 +549,7 @@ export class NoderaWebGL2Renderer {
     transparentBg = false,
     nodeTextures?: Record<number, NodeTextureMeta>,
     importedPlan2d?: ImportedPlan2D | null,
+    equipVisualScale = 1,
   ): Float32Array {
     const gl = this.gl;
     gl.viewport(0, 0, width, height);
@@ -624,7 +628,9 @@ export class NoderaWebGL2Renderer {
       const gpu = this.meshCache.get(mkey);
       if (!gpu) continue;
 
-      const model = mat4TRS(node.position, node.rotation_deg, node.scale);
+      const eqMul = node.kind.kind === "equipment" ? equipVisualScale : 1;
+      const effScale = eqMul === 1 ? node.scale : { x: node.scale.x * eqMul, y: node.scale.y * eqMul, z: node.scale.z * eqMul };
+      const model = mat4TRS(node.position, node.rotation_deg, effScale);
       gl.bindVertexArray(gpu.vao);
       gl.uniformMatrix4fv(this.uModel, false, model);
       gl.uniform1i(this.uSelected, node.id === selectedId ? 1 : 0);

@@ -182,6 +182,8 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
   const [cameraViewId, setCameraViewId] = useState<number | null>(null);
   const [cableStartId, setCableStartId] = useState<number | null>(null);
   const [cableRouteMode, setCableRouteMode] = useState<"auto" | "manual">("auto");
+  const [cableType3D, setCableType3D] = useState<string>("Cat6 PoE");
+  const [equipVisualScale, setEquipVisualScale] = useState<number>(2.5);
   const [manualWaypoints, setManualWaypoints] = useState<Vec3[]>([]);
   const [selectedCableId, setSelectedCableId] = useState<number | null>(null);
   const [showExplorerPanel, setShowExplorerPanel] = useState(() =>
@@ -1134,6 +1136,7 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
         vpMatrixRef.current,
         scene.nodes,
         meshKeysRef.current,
+        equipVisualScale,
       );
       if (cableStartId != null) {
         if (hitId != null && hitId !== cableStartId) {
@@ -1141,7 +1144,7 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
             void invoke("n3d_add_cable_manual", {
               fromId: cableStartId,
               toId: hitId,
-              cableType: "Cat6 PoE",
+              cableType: cableType3D,
               waypoints: manualWaypoints,
             }).then(() => {
               setCableStartId(null);
@@ -1153,7 +1156,7 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
             void invoke("n3d_add_cable", {
               fromId: cableStartId,
               toId: hitId,
-              cableType: "Cat6 PoE",
+              cableType: cableType3D,
               trayY: 2.75,
             }).then(() => {
               setCableStartId(null);
@@ -1532,6 +1535,37 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
               <option value="selected">🎯 {isFa ? "مخروط: انتخاب‌شده" : "FOV: Selected"}</option>
               <option value="wireframe">📐 {isFa ? "مخروط: خطی" : "FOV: Wire"}</option>
               <option value="off">🚫 {isFa ? "مخروط: خاموش" : "FOV: Off"}</option>
+            </select>
+            <select
+              className="select"
+              value={equipVisualScale}
+              onChange={(e) => setEquipVisualScale(Number(e.target.value))}
+              title={isFa ? "مقیاس نمایش تجهیزات سه‌بعدی برای دید بهتر" : "3D Equipment Visual Size"}
+            >
+              <option value={1}>📦 {isFa ? "تجهیزات: ۱× (واقعی)" : "Equip: 1×"}</option>
+              <option value={2}>📦 {isFa ? "تجهیزات: ۲×" : "Equip: 2×"}</option>
+              <option value={2.5}>📦 {isFa ? "تجهیزات: ۲.۵× (پیشنهادی)" : "Equip: 2.5×"}</option>
+              <option value={3.5}>📦 {isFa ? "تجهیزات: ۳.۵× (بزرگ)" : "Equip: 3.5×"}</option>
+              <option value={5}>📦 {isFa ? "تجهیزات: ۵× (استادیوم)" : "Equip: 5×"}</option>
+            </select>
+            <select
+              className="select"
+              value={cableType3D}
+              onChange={(e) => setCableType3D(e.target.value)}
+              title={isFa ? "نوع کابل سه‌بعدی (هم‌تراز با نقشه)" : "3D Cable Type (Matches Map)"}
+            >
+              <option value="Cat6 PoE">🟢 Cat6 PoE</option>
+              <option value="Cat6">🔵 Cat6 (1G)</option>
+              <option value="Cat6A">💠 Cat6A (10G)</option>
+              <option value="Cat5e">🔷 Cat5e</option>
+              <option value="Fiber SM">🟡 Fiber SM (OS2)</option>
+              <option value="Fiber MM">🩵 Fiber MM (OM3/4)</option>
+              <option value="Power">🔴 Power (AC/DC)</option>
+              <option value="Coaxial">⚪ Coaxial</option>
+              <option value="Console">🟠 Console</option>
+              <option value="USB">🟣 USB 3.0</option>
+              <option value="Wi-Fi">📡 Wireless Wi-Fi</option>
+              <option value="Wireless PtP">📶 Wireless PtP</option>
             </select>
             <select
               className="select"
@@ -2066,7 +2100,33 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
                 if (visiblePts.length < 2) return null;
                 const mid = visiblePts[Math.floor(visiblePts.length / 2)].sp;
                 const isSelCab = cab.id === selectedCableId;
-                const cabColor = isSelCab ? "#38bdf8" : cab.manual_mode ? "#f59e0b" : "#22c55e";
+                const ct = (cab.cable_type || "Cat6 PoE").toLowerCase();
+                const isWireless3D = ct.includes("wi-fi") || ct.includes("wifi") || ct.includes("ptp") || ct.includes("wireless");
+                const typeColor = ct.includes("fiber") && (ct.includes("mm") || ct.includes("om"))
+                  ? "#22d3ee"
+                  : ct.includes("fiber") || ct.includes("os2")
+                    ? "#facc15"
+                    : ct.includes("power") || ct.includes("kva")
+                      ? "#ef4444"
+                      : ct.includes("poe")
+                        ? "#22c55e"
+                        : ct.includes("6a")
+                          ? "#38bdf8"
+                          : ct.includes("cat")
+                            ? "#3b82f6"
+                            : ct.includes("coax")
+                              ? "#94a3b8"
+                              : ct.includes("console")
+                                ? "#f59e0b"
+                                : ct.includes("usb")
+                                  ? "#a855f7"
+                                  : isWireless3D
+                                    ? "#14b8a6"
+                                    : "#22c55e";
+                const cabColor = isSelCab ? "#ffffff" : typeColor;
+                const shortType = cab.cable_type && cab.cable_type.length > 14 ? cab.cable_type.slice(0, 14) : (cab.cable_type || "Cat6 PoE");
+                const badgeText = `${cab.manual_mode ? "✏ " : ""}${shortType} · ${(cab.length_m * scaleFactor).toFixed(1)}m`;
+                const badgeW = Math.max(76, badgeText.length * 6.0 + 14);
                 return (
                   <g
                     key={`cab-${cab.id}`}
@@ -2089,22 +2149,21 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
                       points={visiblePts.map((p) => `${p.sp.x},${p.sp.y}`).join(" ")}
                       fill="none"
                       stroke={cabColor}
-                      strokeWidth={isSelCab ? 3.5 : 2.4}
-                      strokeDasharray={cab.manual_mode ? "7 3" : undefined}
+                      strokeWidth={isSelCab ? 3.8 : ct.includes("fiber") ? 3.0 : 2.4}
+                      strokeDasharray={isWireless3D ? "4 5" : cab.manual_mode ? "7 3" : undefined}
                     />
                     <rect
-                      x={mid.x - 32}
+                      x={mid.x - badgeW / 2}
                       y={mid.y - 11}
-                      width={64}
-                      height={17}
-                      rx={4}
-                      fill="rgba(11,14,22,0.9)"
-                      stroke={isSelCab ? "#38bdf8" : "none"}
-                      strokeWidth={1}
+                      width={badgeW}
+                      height={18}
+                      rx={5}
+                      fill="rgba(11,14,22,0.92)"
+                      stroke={isSelCab ? "#38bdf8" : typeColor}
+                      strokeWidth={isSelCab ? 1.5 : 0.9}
                     />
-                    <text x={mid.x} y={mid.y + 1} textAnchor="middle" fontSize={10} fontWeight={700} fill={cabColor}>
-                      {cab.manual_mode ? "✏ " : ""}
-                      {(cab.length_m * scaleFactor).toFixed(1)}m
+                    <text x={mid.x} y={mid.y + 1.5} textAnchor="middle" fontSize={9.5} fontWeight={700} fill={cabColor}>
+                      {badgeText}
                     </text>
                     {isSelCab &&
                       projected.map(({ idx, pt3, sp }) => {

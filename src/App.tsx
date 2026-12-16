@@ -346,6 +346,7 @@ export default function App() {
   const [renamingLayerId, setRenamingLayerId] = useState<number | null>(null);
   const [renameLayerDraft, setRenameLayerDraft] = useState<string>("");
   const [manualCableMode, setManualCableMode] = useState<boolean>(false);
+  const [fovMode2D, setFovMode2D] = useState<"color" | "selected" | "wireframe" | "off">("color");
   const [manualCableWaypoints, setManualCableWaypoints] = useState<Point[]>([]);
   const [cursorWorldPt, setCursorWorldPt] = useState<Point | null>(null);
   const [cadTool, setCadTool] = useState<CadEntityKind | "eraser">("wall");
@@ -4143,6 +4144,20 @@ export default function App() {
               >
                 {lang === "fa" ? "📐 نقشه CAD/PDF" : "📐 CAD / PDF"}
               </button>
+              {editorMode === "diagram" && (
+                <select
+                  className="select"
+                  style={{ width: 132 }}
+                  value={fovMode2D}
+                  onChange={(e) => setFovMode2D(e.target.value as "color" | "selected" | "wireframe" | "off")}
+                  title={lang === "fa" ? "حالت نمایش مخروط دید دوربین‌ها (FOV)" : "Camera FOV cone display mode"}
+                >
+                  <option value="color">{lang === "fa" ? "🎥 FOV: رنگی" : "🎥 FOV: Color"}</option>
+                  <option value="selected">{lang === "fa" ? "🎥 FOV: انتخابی" : "🎥 FOV: Selected"}</option>
+                  <option value="wireframe">{lang === "fa" ? "🎥 FOV: خطی" : "🎥 FOV: Wire"}</option>
+                  <option value="off">{lang === "fa" ? "🎥 FOV: خاموش" : "🎥 FOV: Off"}</option>
+                </select>
+              )}
               <button
                 className={`btn ${touchMode ? "active" : ""}`}
                 onClick={() => setTouchMode((v) => !v)}
@@ -5123,50 +5138,140 @@ export default function App() {
                     );
                   })}
 
-                  {editorMode === "diagram" && activePage.shapes.map((s) => {
-                    if (!s.fov?.enabled) return null;
-                    const layer = activePage.layers.find((l) => l.id === s.layer_id);
-                    if (layer && !layer.visible) return null;
-                    const st = s.stencil_id ? stencilMap.get(s.stencil_id) : undefined;
-                    const lens = getCameraLensOrigin(s, st);
-                    const cx = lens.x;
-                    const cy = lens.y;
-                    const r = Math.max(24, Math.min(500, s.fov.range_meters * 12));
-                    const half = ((s.fov.angle_deg * 0.5) * Math.PI) / 180;
-                    const hd = ((s.fov.heading_deg + (s.rotation_deg || 0)) * Math.PI) / 180;
-                    const x0 = cx + Math.cos(hd - half) * r;
-                    const y0 = cy + Math.sin(hd - half) * r;
-                    const x1 = cx + Math.cos(hd + half) * r;
-                    const y1 = cy + Math.sin(hd + half) * r;
-                    const fillCss = `rgba(${s.fov.color_rgba[0]},${s.fov.color_rgba[1]},${s.fov.color_rgba[2]},${(
-                      s.fov.color_rgba[3] / 255
-                    ).toFixed(3)})`;
-                    if (s.fov.angle_deg >= 359) {
+                  {editorMode === "diagram" && fovMode2D !== "off" && (() => {
+                    const FOV_PALETTE_2D = [
+                      [34, 211, 238],  // cyan
+                      [16, 185, 129],  // emerald
+                      [245, 158, 11],  // amber
+                      [168, 85, 247],  // violet
+                      [244, 63, 94],   // rose
+                      [59, 130, 246],  // blue
+                      [132, 204, 22],  // lime
+                      [236, 72, 153],  // pink
+                      [20, 184, 166],  // teal
+                      [249, 115, 22],  // orange
+                      [99, 102, 241],  // indigo
+                      [234, 179, 8],   // yellow
+                    ];
+                    let camIdx = 0;
+                    return activePage.shapes.map((s) => {
+                      if (!s.fov?.enabled) return null;
+                      const layer = activePage.layers.find((l) => l.id === s.layer_id);
+                      if (layer && !layer.visible) return null;
+                      const pal = FOV_PALETTE_2D[camIdx % FOV_PALETTE_2D.length];
+                      camIdx += 1;
+                      const isSel = selectedIds.has(s.id);
+                      if (fovMode2D === "selected" && !isSel) return null;
+                      const st = s.stencil_id ? stencilMap.get(s.stencil_id) : undefined;
+                      const lens = getCameraLensOrigin(s, st);
+                      const cx = lens.x;
+                      const cy = lens.y;
+                      const r = Math.max(24, Math.min(500, s.fov.range_meters * 12));
+                      const rMid = r * 0.5;
+                      const half = ((s.fov.angle_deg * 0.5) * Math.PI) / 180;
+                      const hd = ((s.fov.heading_deg + (s.rotation_deg || 0)) * Math.PI) / 180;
+                      const isWire = fovMode2D === "wireframe";
+                      const rgb = pal;
+                      const fillAlpha = isWire ? 0 : (isSel ? 0.24 : 0.14);
+                      const fillCss = isWire ? "none" : `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${fillAlpha.toFixed(3)})`;
+                      const strokeCss = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${isSel ? "0.95" : "0.78"})`;
+                      const dash = isWire ? "5 4" : undefined;
+                      const badgeText = `${Math.round(s.fov.angle_deg)}° · ${Number(s.fov.range_meters).toFixed(0)}m`;
+
+                      if (s.fov.angle_deg >= 359) {
+                        return (
+                          <g key={`fov-${s.id}`} pointerEvents="none">
+                            <circle
+                              cx={cx}
+                              cy={cy}
+                              r={r}
+                              fill={fillCss}
+                              stroke={strokeCss}
+                              strokeWidth={isSel ? 1.6 : 1.1}
+                              strokeDasharray={dash}
+                            />
+                            <circle
+                              cx={cx}
+                              cy={cy}
+                              r={rMid}
+                              fill="none"
+                              stroke={strokeCss}
+                              strokeWidth={0.8}
+                              strokeDasharray="3 4"
+                              opacity={0.65}
+                            />
+                            <text
+                              x={cx}
+                              y={cy - rMid - 4}
+                              textAnchor="middle"
+                              fontSize={9}
+                              fontWeight={600}
+                              fill={strokeCss}
+                              style={{ paintOrder: "stroke", stroke: "rgba(10,14,22,0.85)", strokeWidth: 2.5 }}
+                            >
+                              {badgeText}
+                            </text>
+                          </g>
+                        );
+                      }
+
+                      const x0 = cx + Math.cos(hd - half) * r;
+                      const y0 = cy + Math.sin(hd - half) * r;
+                      const x1 = cx + Math.cos(hd + half) * r;
+                      const y1 = cy + Math.sin(hd + half) * r;
+                      const xm0 = cx + Math.cos(hd - half) * rMid;
+                      const ym0 = cy + Math.sin(hd - half) * rMid;
+                      const xm1 = cx + Math.cos(hd + half) * rMid;
+                      const ym1 = cy + Math.sin(hd + half) * rMid;
+                      const ax = cx + Math.cos(hd) * r;
+                      const ay = cy + Math.sin(hd) * r;
+                      const lx = cx + Math.cos(hd) * (r * 0.62);
+                      const ly = cy + Math.sin(hd) * (r * 0.62);
+                      const large = s.fov.angle_deg > 180 ? 1 : 0;
+
                       return (
-                        <circle
-                          key={`fov-${s.id}`}
-                          cx={cx}
-                          cy={cy}
-                          r={r}
-                          fill={fillCss}
-                          stroke="#00E5E5"
-                          strokeWidth={1}
-                          pointerEvents="none"
-                        />
+                        <g key={`fov-${s.id}`} pointerEvents="none">
+                          <path
+                            d={`M ${cx} ${cy} L ${x0} ${y0} A ${r} ${r} 0 ${large} 1 ${x1} ${y1} Z`}
+                            fill={fillCss}
+                            stroke={strokeCss}
+                            strokeWidth={isSel ? 1.6 : 1.1}
+                            strokeDasharray={dash}
+                          />
+                          <path
+                            d={`M ${xm0} ${ym0} A ${rMid} ${rMid} 0 ${large} 1 ${xm1} ${ym1}`}
+                            fill="none"
+                            stroke={strokeCss}
+                            strokeWidth={0.8}
+                            strokeDasharray="3 4"
+                            opacity={0.6}
+                          />
+                          <line
+                            x1={cx}
+                            y1={cy}
+                            x2={ax}
+                            y2={ay}
+                            stroke={strokeCss}
+                            strokeWidth={0.75}
+                            strokeDasharray="2 4"
+                            opacity={0.55}
+                          />
+                          <text
+                            x={lx}
+                            y={ly}
+                            textAnchor="middle"
+                            dominantBaseline="central"
+                            fontSize={9}
+                            fontWeight={600}
+                            fill={strokeCss}
+                            style={{ paintOrder: "stroke", stroke: "rgba(10,14,22,0.85)", strokeWidth: 2.5 }}
+                          >
+                            {badgeText}
+                          </text>
+                        </g>
                       );
-                    }
-                    const large = s.fov.angle_deg > 180 ? 1 : 0;
-                    return (
-                      <path
-                        key={`fov-${s.id}`}
-                        d={`M ${cx} ${cy} L ${x0} ${y0} A ${r} ${r} 0 ${large} 1 ${x1} ${y1} Z`}
-                        fill={fillCss}
-                        stroke="#00E5E5"
-                        strokeWidth={1}
-                        pointerEvents="none"
-                      />
-                    );
-                  })}
+                    });
+                  })()}
 
                   {activePage.connectors.map((conn) => {
                     const pts = effectiveRoutes.get(conn.id) ?? [];
