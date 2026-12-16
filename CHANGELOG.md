@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.31.0] - 2026-12-16
+
+### Changed
+- **English Default on First Install**: New installations now start in English (`en`, LTR) by default (with Latin digits), while Persian (`fa`, RTL) remains one click away in Settings and existing user preferences are preserved.
+- **Refined Design System & Craft Polish**: Upgraded OLED dark and crisp light color tokens with WCAG AA contrast, language-aware typography (`Exo 2` for English, `Vazirmatn` for Persian) with `tabular-nums` on all numeric readouts, visible `:focus-visible` keyboard rings, palette-themed scrollbars and selection surfaces, tighter 4px/8px layout rhythm, tactile button micro-interactions, and full `prefers-reduced-motion` support.
+
 ## [1.30.0] - 2026-12-15
 
 ### Added
