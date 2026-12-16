@@ -110,10 +110,10 @@ interface PersistedSettings {
 }
 
 const DEFAULT_SETTINGS: PersistedSettings = {
-  lang: "fa",
+  lang: "en",
   themeMode: "dark",
   themeStyle: "gradient",
-  persianDigits: true,
+  persianDigits: false,
   grid: {
     visible: true,
     snap_enabled: true,
@@ -129,10 +129,10 @@ function loadSettings(): PersistedSettings {
     if (!raw) return DEFAULT_SETTINGS;
     const p = JSON.parse(raw) as Partial<PersistedSettings>;
     return {
-      lang: p.lang === "en" ? "en" : "fa",
+      lang: p.lang === "fa" ? "fa" : "en",
       themeMode: p.themeMode === "light" ? "light" : "dark",
       themeStyle: p.themeStyle === "simple" ? "simple" : "gradient",
-      persianDigits: typeof p.persianDigits === "boolean" ? p.persianDigits : true,
+      persianDigits: typeof p.persianDigits === "boolean" ? p.persianDigits : p.lang === "fa",
       grid: {
         visible: p.grid?.visible ?? true,
         snap_enabled: p.grid?.snap_enabled ?? true,

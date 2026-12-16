@@ -28,32 +28,52 @@
 }
 
 :root {
-  --bg: #050609;
-  --panel: #0b0e16;
-  --panel-alt: #121622;
-  --border: rgba(148, 163, 184, 0.2);
-  --text: #f4f7fb;
+  color-scheme: dark;
+  --bg: #07090f;
+  --panel: #0d111a;
+  --panel-alt: #151b28;
+  --surface: #111622;
+  --surface-hover: #1b2336;
+  --border: rgba(148, 163, 184, 0.16);
+  --border-strong: rgba(148, 163, 184, 0.28);
+  --text: #f8fafc;
+  --text-secondary: #cbd5e1;
   --muted: #94a3b8;
   --accent: #168bff;
-  --cyan: #00e5e5;
+  --accent-hover: #389eff;
+  --ring: #38bdf8;
+  --cyan: #06b6d4;
   --violet: #8b5cf6;
   --magenta: #d946ef;
+  --warning: #f59e0b;
   --danger: #ef4444;
   --success: #22c55e;
-  --titlebar-bg: #0b0e16;
-  --titlebar-gradient: linear-gradient(135deg, #1a1026 0%, #11162c 52%, #0a1f28 100%);
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --ease-ui: cubic-bezier(0.22, 1, 0.36, 1);
+  --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.24);
+  --titlebar-bg: #0d111a;
+  --titlebar-gradient: linear-gradient(135deg, #161026 0%, #10162b 52%, #0a1c26 100%);
   --brand-gradient: linear-gradient(90deg, #d946ef 0%, #8b5cf6 48%, #00e5e5 100%);
 }
 
 [data-theme="light"] {
-  --bg: #f4f7fb;
+  color-scheme: light;
+  --bg: #f4f6fa;
   --panel: #ffffff;
-  --panel-alt: #eef2f8;
-  --border: rgba(15, 23, 42, 0.14);
-  --text: #0b1220;
+  --panel-alt: #eef2f7;
+  --surface: #f8fafc;
+  --surface-hover: #e2e8f0;
+  --border: rgba(15, 23, 42, 0.12);
+  --border-strong: rgba(15, 23, 42, 0.22);
+  --text: #0f172a;
+  --text-secondary: #334155;
   --muted: #475569;
+  --ring: #0284c7;
+  --shadow-popover: 0 12px 28px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.08);
   --titlebar-bg: #ffffff;
-  --titlebar-gradient: linear-gradient(135deg, #f8eeff 0%, #eef4ff 52%, #e6fbfb 100%);
+  --titlebar-gradient: linear-gradient(135deg, #f6f0ff 0%, #eef4ff 52%, #e8fafc 100%);
 }
 
 * {
@@ -3835,5 +3855,195 @@ body,
   .max-cmd-panel {
     width: 264px;
     min-width: 248px;
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * Nodera v1.31.0 — Design System Craft Polish
+ * (UI/UX Pro Max + Taste Layout Rhythm + Impeccable Craft Floor)
+ * ═══════════════════════════════════════════════════════════════════════════ */
+
+/* Language-aware typography: Exo 2 leads for English LTR, Vazirmatn leads for Persian RTL */
+html[lang="en"],
+html[lang="en"] body,
+html[lang="en"] #root {
+  font-family: "Exo 2", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+html[lang="fa"],
+html[lang="fa"] body,
+html[lang="fa"] #root {
+  font-family: "Vazirmatn", "Exo 2", system-ui, sans-serif;
+  line-height: 1.5;
+}
+
+/* Themed browser surfaces (selection, caret, scrollbars) */
+::selection {
+  background: rgba(22, 139, 255, 0.28);
+  color: var(--text);
+}
+
+input,
+textarea,
+select {
+  caret-color: var(--accent);
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.24);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.42);
+}
+
+/* Accessible keyboard focus rings on all interactive controls */
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[role="tab"]:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* Tabular numerals for jitter-free coordinates, dimensions, zoom & cable lengths */
+.statusbar,
+.status-item,
+.zoom-readout,
+.coord-readout,
+input[type="number"],
+.menu-shortcut,
+.bom-table td,
+.max-rollout input[type="number"] {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Balanced titlebar & toolbar rhythm (4px/8px grid, equal edges) */
+.titlebar {
+  height: 42px;
+  padding: 0 12px;
+  gap: 10px;
+}
+
+.toolbar {
+  height: 40px;
+  padding: 0 12px;
+  gap: 8px;
+}
+
+.brand-pill {
+  letter-spacing: -0.015em;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+/* Crisp micro-interactions & tactile button states */
+.btn,
+.menu-trigger,
+.menu-item,
+.max-create-btn,
+.max-subtab,
+.max-cmd-tab {
+  transition: background-color 150ms var(--ease-ui), border-color 150ms var(--ease-ui),
+    color 150ms var(--ease-ui), transform 120ms var(--ease-ui), box-shadow 150ms var(--ease-ui);
+}
+
+.btn:not(:disabled):active,
+.max-create-btn:not(:disabled):active,
+.menu-trigger:not(:disabled):active {
+  transform: translateY(0.5px);
+}
+
+.btn:disabled,
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.42;
+}
+
+/* Refined popover elevation & hairline borders */
+.menu-dropdown {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-popover);
+  border-radius: var(--radius-md);
+  padding: 6px;
+}
+
+/* Crisp 3D Command Panel & Rollout spacing */
+.max-cmd-panel {
+  border-color: var(--border);
+}
+
+.max-rollout {
+  background: var(--surface);
+  border-color: var(--border);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  gap: 8px;
+}
+
+.max-rollout-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  letter-spacing: 0.03em;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.max-create-btn {
+  background: var(--panel-alt);
+  border-color: var(--border);
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  min-height: 32px;
+}
+
+.max-create-btn:hover {
+  background: var(--surface-hover);
+  border-color: var(--accent);
+}
+
+.max-create-btn.active {
+  background: rgba(22, 139, 255, 0.16);
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+/* Responsive polish for laptop & compact displays */
+@media (max-width: 1024px) {
+  .titlebar {
+    padding: 0 8px;
+    gap: 6px;
+  }
+  .toolbar {
+    padding: 0 8px;
+    gap: 6px;
+  }
+  .doc-title-bar {
+    max-width: 160px;
+  }
+}
+
+/* Respect OS reduced-motion preference */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
