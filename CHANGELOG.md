@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.32.1] - 2026-12-16
+
+### Fixed
+- **3D Equipment Visual Scale Rendering**: Passed `equipVisualScale` into the main WebGL viewport `render()` call, PNG export renders, and React effect dependency arrays so changing the `3D Equip Scale` selector (`1×`–`5×`) immediately resizes all 3D equipment models on screen.
+
 ## [1.32.0] - 2026-12-16
 
 ### Added

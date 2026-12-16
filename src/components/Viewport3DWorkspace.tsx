@@ -364,12 +364,14 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
       transparentBg,
       nodeTextures,
       importedPlan2d,
+      equipVisualScale,
     );
   }, [
     camOverride,
     camera,
     canvasSize,
     displayMode,
+    equipVisualScale,
     exposure,
     importedPlan2d,
     isDark,
@@ -730,6 +732,7 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
         transparentBg,
         nodeTextures,
         importedPlan2d,
+        equipVisualScale,
       );
       const dataUrl = canvas.toDataURL("image/png");
       canvas.width = prevW;
@@ -749,6 +752,7 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
         transparentBg,
         nodeTextures,
         importedPlan2d,
+        equipVisualScale,
       );
       const a = document.createElement("a");
       a.href = dataUrl;
@@ -762,6 +766,7 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
       camOverride,
       camera,
       displayMode,
+      equipVisualScale,
       exposure,
       importedPlan2d,
       isDark,
