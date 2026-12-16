@@ -158,13 +158,15 @@ impl DeviceMeta {
                 status: "Online".into(),
                 ..Self::default()
             },
-            EquipmentKind::Switch8Poe | EquipmentKind::Switch16 | EquipmentKind::Switch48L3 => Self {
-                label: name.into(),
-                ip: "192.168.1.5".into(),
-                model: "Managed Switch".into(),
-                status: "Online".into(),
-                ..Self::default()
-            },
+            EquipmentKind::Switch8Poe | EquipmentKind::Switch16 | EquipmentKind::Switch48L3 => {
+                Self {
+                    label: name.into(),
+                    ip: "192.168.1.5".into(),
+                    model: "Managed Switch".into(),
+                    status: "Online".into(),
+                    ..Self::default()
+                }
+            }
             EquipmentKind::FirewallNgfw => Self {
                 label: name.into(),
                 ip: "192.168.1.1".into(),

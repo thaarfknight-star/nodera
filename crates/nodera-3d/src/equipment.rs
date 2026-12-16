@@ -544,12 +544,36 @@ impl ColoredMeshBuilder {
     fn push_rack_cabinet(&mut self, w: f32, h: f32, d: f32, num_units: usize) {
         let half_h = h * 0.5;
         // Bottom plinth & top cap
-        self.push_box(Vec3::new(0.0, -half_h + 0.04, 0.0), w, 0.08, d, CHASSIS_DARK);
+        self.push_box(
+            Vec3::new(0.0, -half_h + 0.04, 0.0),
+            w,
+            0.08,
+            d,
+            CHASSIS_DARK,
+        );
         self.push_box(Vec3::new(0.0, half_h - 0.04, 0.0), w, 0.08, d, CHASSIS_DARK);
         // Side & rear panels
-        self.push_box(Vec3::new(-w * 0.47, 0.0, 0.0), 0.035, h - 0.12, d - 0.02, CHASSIS_SLATE);
-        self.push_box(Vec3::new(w * 0.47, 0.0, 0.0), 0.035, h - 0.12, d - 0.02, CHASSIS_SLATE);
-        self.push_box(Vec3::new(0.0, 0.0, -d * 0.47), w - 0.06, h - 0.12, 0.035, CHASSIS_DARK);
+        self.push_box(
+            Vec3::new(-w * 0.47, 0.0, 0.0),
+            0.035,
+            h - 0.12,
+            d - 0.02,
+            CHASSIS_SLATE,
+        );
+        self.push_box(
+            Vec3::new(w * 0.47, 0.0, 0.0),
+            0.035,
+            h - 0.12,
+            d - 0.02,
+            CHASSIS_SLATE,
+        );
+        self.push_box(
+            Vec3::new(0.0, 0.0, -d * 0.47),
+            w - 0.06,
+            h - 0.12,
+            0.035,
+            CHASSIS_DARK,
+        );
         // Front vertical steel frame rails
         for sx in [-1.0_f32, 1.0_f32] {
             self.push_box(
@@ -628,14 +652,32 @@ pub fn generate_equipment_mesh(kind: EquipmentKind) -> MeshData {
             // Dark rear cooling collar
             b.push_box(Vec3::new(0.0, 0.0, -0.05), 0.108, 0.104, 0.04, CHASSIS_DARK);
             // Top weather sun hood
-            b.push_box(Vec3::new(0.0, 0.058, 0.08), 0.125, 0.016, 0.27, CHASSIS_WHITE);
+            b.push_box(
+                Vec3::new(0.0, 0.058, 0.08),
+                0.125,
+                0.016,
+                0.27,
+                CHASSIS_WHITE,
+            );
             // Front black bezel + IR ring + coated blue glass lens
-            b.push_box(Vec3::new(0.0, 0.0, 0.145), 0.095, 0.092, 0.016, CHASSIS_DARK);
+            b.push_box(
+                Vec3::new(0.0, 0.0, 0.145),
+                0.095,
+                0.092,
+                0.016,
+                CHASSIS_DARK,
+            );
             b.push_cyl_z(Vec3::new(0.0, 0.0, 0.156), 0.036, 0.012, 16, IR_RING);
             b.push_cyl_z(Vec3::new(0.0, 0.0, 0.162), 0.024, 0.012, 16, LENS_GLASS);
             b.push_cyl_z(Vec3::new(0.0, 0.0, 0.167), 0.013, 0.005, 12, LENS_BLUE);
             // Active status LED
-            b.push_box(Vec3::new(0.035, -0.032, 0.155), 0.012, 0.008, 0.006, LED_GREEN);
+            b.push_box(
+                Vec3::new(0.035, -0.032, 0.155),
+                0.012,
+                0.008,
+                0.006,
+                LED_GREEN,
+            );
         }
         EquipmentKind::CameraDome => {
             // White ceiling flange + dark collar + smoked glass dome + visible inner lens
@@ -646,8 +688,20 @@ pub fn generate_equipment_mesh(kind: EquipmentKind) -> MeshData {
         }
         EquipmentKind::CameraPtz => {
             // Wall gooseneck bracket + white PTZ turret housing + dark band + lower speed dome
-            b.push_box(Vec3::new(0.0, 0.14, -0.19), 0.14, 0.18, 0.035, CHASSIS_WHITE);
-            b.push_box(Vec3::new(0.0, 0.16, -0.09), 0.07, 0.065, 0.18, CHASSIS_WHITE);
+            b.push_box(
+                Vec3::new(0.0, 0.14, -0.19),
+                0.14,
+                0.18,
+                0.035,
+                CHASSIS_WHITE,
+            );
+            b.push_box(
+                Vec3::new(0.0, 0.16, -0.09),
+                0.07,
+                0.065,
+                0.18,
+                CHASSIS_WHITE,
+            );
             b.push_cyl(Vec3::new(0.0, 0.04, 0.02), 0.125, 0.16, 20, CHASSIS_WHITE);
             b.push_cyl(Vec3::new(0.0, -0.035, 0.02), 0.128, 0.03, 20, CHASSIS_DARK);
             b.push_sphere(Vec3::new(0.0, -0.095, 0.02), 0.112, 10, 18, LENS_GLASS);
@@ -673,7 +727,13 @@ pub fn generate_equipment_mesh(kind: EquipmentKind) -> MeshData {
             b.push_box(Vec3::new(0.0, 0.0, -0.26), 0.14, 0.14, 0.04, CHASSIS_GRAY);
             b.push_box(Vec3::new(0.0, 0.0, -0.16), 0.06, 0.06, 0.16, CHASSIS_GRAY);
             b.push_box(Vec3::new(0.0, 0.0, 0.06), 0.14, 0.125, 0.34, CHASSIS_WHITE);
-            b.push_box(Vec3::new(0.0, 0.072, 0.10), 0.165, 0.018, 0.38, CHASSIS_SLATE);
+            b.push_box(
+                Vec3::new(0.0, 0.072, 0.10),
+                0.165,
+                0.018,
+                0.38,
+                CHASSIS_SLATE,
+            );
             b.push_box(Vec3::new(0.0, 0.0, 0.235), 0.13, 0.115, 0.018, CHASSIS_DARK);
             // Main telephoto lens + twin high-power IR illuminators
             b.push_cyl_z(Vec3::new(0.0, 0.015, 0.255), 0.032, 0.03, 16, LENS_GLASS);
@@ -684,8 +744,20 @@ pub fn generate_equipment_mesh(kind: EquipmentKind) -> MeshData {
         EquipmentKind::CameraBox => {
             // Classic studio/C-mount box camera with protruding black telephoto barrel
             b.push_box(Vec3::new(0.0, -0.08, -0.05), 0.08, 0.02, 0.12, CHASSIS_GRAY);
-            b.push_box(Vec3::new(0.0, -0.045, -0.04), 0.03, 0.06, 0.03, CHASSIS_GRAY);
-            b.push_box(Vec3::new(0.0, 0.02, -0.02), 0.095, 0.085, 0.18, CHASSIS_STEEL);
+            b.push_box(
+                Vec3::new(0.0, -0.045, -0.04),
+                0.03,
+                0.06,
+                0.03,
+                CHASSIS_GRAY,
+            );
+            b.push_box(
+                Vec3::new(0.0, 0.02, -0.02),
+                0.095,
+                0.085,
+                0.18,
+                CHASSIS_STEEL,
+            );
             b.push_box(Vec3::new(0.0, 0.02, 0.075), 0.09, 0.08, 0.015, CHASSIS_DARK);
             b.push_cyl_z(Vec3::new(0.0, 0.02, 0.125), 0.032, 0.09, 16, CHASSIS_DARK);
             b.push_cyl_z(Vec3::new(0.0, 0.02, 0.172), 0.024, 0.008, 16, LENS_BLUE);
@@ -706,8 +778,20 @@ pub fn generate_equipment_mesh(kind: EquipmentKind) -> MeshData {
         EquipmentKind::NvrBox => {
             // 1.5U Black NVR chassis + front blue status bar + LCD display + drive bay slots + LEDs
             b.push_rack_chassis(0.44, 0.085, 0.34, FIBER_BLUE);
-            b.push_box(Vec3::new(-0.12, 0.0, 0.176), 0.12, 0.042, 0.008, SCREEN_BLUE);
-            b.push_box(Vec3::new(0.06, 0.0, 0.176), 0.18, 0.046, 0.006, CHASSIS_DARK);
+            b.push_box(
+                Vec3::new(-0.12, 0.0, 0.176),
+                0.12,
+                0.042,
+                0.008,
+                SCREEN_BLUE,
+            );
+            b.push_box(
+                Vec3::new(0.06, 0.0, 0.176),
+                0.18,
+                0.046,
+                0.006,
+                CHASSIS_DARK,
+            );
             for i in 0..4 {
                 b.push_box(
                     Vec3::new(-0.01 + i as f32 * 0.045, 0.0, 0.181),
@@ -751,47 +835,193 @@ pub fn generate_equipment_mesh(kind: EquipmentKind) -> MeshData {
         // ═══════════════════════════════════════════════════════════════════
         EquipmentKind::Switch8Poe => {
             b.push_rack_chassis(0.32, 0.048, 0.22, LED_CYAN);
-            b.push_port_blocks(-0.11, 0.024, 8, -0.004, 0.116, 0.016, 0.014, PORT_RJ45, Some(LED_GREEN));
-            b.push_port_blocks(0.10, 0.024, 2, -0.004, 0.116, 0.017, 0.015, PORT_SFP, Some(LED_AMBER));
+            b.push_port_blocks(
+                -0.11,
+                0.024,
+                8,
+                -0.004,
+                0.116,
+                0.016,
+                0.014,
+                PORT_RJ45,
+                Some(LED_GREEN),
+            );
+            b.push_port_blocks(
+                0.10,
+                0.024,
+                2,
+                -0.004,
+                0.116,
+                0.017,
+                0.015,
+                PORT_SFP,
+                Some(LED_AMBER),
+            );
         }
         EquipmentKind::Switch16 => {
             b.push_rack_chassis(0.44, 0.048, 0.26, FIBER_BLUE);
-            b.push_port_blocks(-0.18, 0.022, 8, -0.004, 0.136, 0.015, 0.014, PORT_RJ45, Some(LED_GREEN));
-            b.push_port_blocks(0.01, 0.022, 8, -0.004, 0.136, 0.015, 0.014, PORT_RJ45, Some(LED_GREEN));
+            b.push_port_blocks(
+                -0.18,
+                0.022,
+                8,
+                -0.004,
+                0.136,
+                0.015,
+                0.014,
+                PORT_RJ45,
+                Some(LED_GREEN),
+            );
+            b.push_port_blocks(
+                0.01,
+                0.022,
+                8,
+                -0.004,
+                0.136,
+                0.015,
+                0.014,
+                PORT_RJ45,
+                Some(LED_GREEN),
+            );
         }
         EquipmentKind::Switch24 => {
             // 1U 24-Port PoE+ Switch: 3 banks of RJ45 + 4 SFP+ uplinks + PoE status LEDs
             b.push_rack_chassis(0.48, 0.052, 0.30, LED_CYAN);
-            b.push_port_blocks(-0.20, 0.021, 6, 0.006, 0.156, 0.014, 0.012, PORT_RJ45, Some(LED_GREEN));
-            b.push_port_blocks(-0.20, 0.021, 6, -0.011, 0.156, 0.014, 0.012, PORT_GOLD, None);
-            b.push_port_blocks(-0.05, 0.021, 6, 0.006, 0.156, 0.014, 0.012, PORT_RJ45, Some(LED_GREEN));
-            b.push_port_blocks(-0.05, 0.021, 6, -0.011, 0.156, 0.014, 0.012, PORT_GOLD, None);
+            b.push_port_blocks(
+                -0.20,
+                0.021,
+                6,
+                0.006,
+                0.156,
+                0.014,
+                0.012,
+                PORT_RJ45,
+                Some(LED_GREEN),
+            );
+            b.push_port_blocks(
+                -0.20, 0.021, 6, -0.011, 0.156, 0.014, 0.012, PORT_GOLD, None,
+            );
+            b.push_port_blocks(
+                -0.05,
+                0.021,
+                6,
+                0.006,
+                0.156,
+                0.014,
+                0.012,
+                PORT_RJ45,
+                Some(LED_GREEN),
+            );
+            b.push_port_blocks(
+                -0.05, 0.021, 6, -0.011, 0.156, 0.014, 0.012, PORT_GOLD, None,
+            );
             // 4x SFP+ uplink cages on right
-            b.push_port_blocks(0.11, 0.026, 4, -0.002, 0.156, 0.018, 0.016, PORT_SFP, Some(LED_AMBER));
+            b.push_port_blocks(
+                0.11,
+                0.026,
+                4,
+                -0.002,
+                0.156,
+                0.018,
+                0.016,
+                PORT_SFP,
+                Some(LED_AMBER),
+            );
         }
         EquipmentKind::Switch48L3 => {
             // 2U Core L3 48-Port Switch with blue console + 4x 10G SFP+ + dense RJ45 banks
             b.push_rack_chassis(0.48, 0.088, 0.38, FIBER_BLUE);
             for row_y in [0.018_f32, -0.014_f32] {
-                b.push_port_blocks(-0.20, 0.019, 12, row_y, 0.196, 0.013, 0.014, PORT_RJ45, Some(LED_GREEN));
+                b.push_port_blocks(
+                    -0.20,
+                    0.019,
+                    12,
+                    row_y,
+                    0.196,
+                    0.013,
+                    0.014,
+                    PORT_RJ45,
+                    Some(LED_GREEN),
+                );
             }
             // Blue console port + 4x SFP+ uplinks
-            b.push_box(Vec3::new(0.055, 0.0, 0.196), 0.018, 0.018, 0.008, FIBER_BLUE);
-            b.push_port_blocks(0.095, 0.028, 4, 0.0, 0.196, 0.020, 0.022, PORT_SFP, Some(LED_CYAN));
+            b.push_box(
+                Vec3::new(0.055, 0.0, 0.196),
+                0.018,
+                0.018,
+                0.008,
+                FIBER_BLUE,
+            );
+            b.push_port_blocks(
+                0.095,
+                0.028,
+                4,
+                0.0,
+                0.196,
+                0.020,
+                0.022,
+                PORT_SFP,
+                Some(LED_CYAN),
+            );
         }
         EquipmentKind::RouterEnterprise => {
             b.push_rack_chassis(0.48, 0.056, 0.34, FIBER_BLUE);
             // WAN / LAN / Console / SFP front layout
-            b.push_box(Vec3::new(-0.18, 0.0, 0.176), 0.022, 0.018, 0.008, FIBER_BLUE);
-            b.push_port_blocks(-0.12, 0.032, 4, 0.0, 0.176, 0.020, 0.018, PORT_GOLD, Some(LED_GREEN));
-            b.push_port_blocks(0.05, 0.032, 4, 0.0, 0.176, 0.022, 0.018, PORT_SFP, Some(LED_CYAN));
+            b.push_box(
+                Vec3::new(-0.18, 0.0, 0.176),
+                0.022,
+                0.018,
+                0.008,
+                FIBER_BLUE,
+            );
+            b.push_port_blocks(
+                -0.12,
+                0.032,
+                4,
+                0.0,
+                0.176,
+                0.020,
+                0.018,
+                PORT_GOLD,
+                Some(LED_GREEN),
+            );
+            b.push_port_blocks(
+                0.05,
+                0.032,
+                4,
+                0.0,
+                0.176,
+                0.022,
+                0.018,
+                PORT_SFP,
+                Some(LED_CYAN),
+            );
         }
         EquipmentKind::FirewallNgfw => {
             // Red/Orange-accented NGFW Security Appliance
             b.push_rack_chassis(0.48, 0.056, 0.36, LED_RED);
             b.push_box(Vec3::new(-0.17, 0.0, 0.186), 0.07, 0.028, 0.008, LED_RED);
-            b.push_port_blocks(-0.08, 0.028, 8, 0.0, 0.186, 0.018, 0.016, PORT_RJ45, Some(LED_AMBER));
-            b.push_port_blocks(0.16, 0.028, 2, 0.0, 0.186, 0.020, 0.018, PORT_SFP, Some(LED_GREEN));
+            b.push_port_blocks(
+                -0.08,
+                0.028,
+                8,
+                0.0,
+                0.186,
+                0.018,
+                0.016,
+                PORT_RJ45,
+                Some(LED_AMBER),
+            );
+            b.push_port_blocks(
+                0.16,
+                0.028,
+                2,
+                0.0,
+                0.186,
+                0.020,
+                0.018,
+                PORT_SFP,
+                Some(LED_GREEN),
+            );
         }
         EquipmentKind::ModemIsp => {
             // Sleek dark ISP Gateway/Modem with vertical cyan/green LED bar
@@ -809,13 +1039,45 @@ pub fn generate_equipment_mesh(kind: EquipmentKind) -> MeshData {
         }
         EquipmentKind::LoadBalancer => {
             b.push_rack_chassis(0.48, 0.058, 0.38, TEAL_ACCENT);
-            b.push_box(Vec3::new(-0.15, 0.0, 0.196), 0.11, 0.030, 0.008, SCREEN_BLUE);
-            b.push_port_blocks(-0.03, 0.030, 6, 0.0, 0.196, 0.020, 0.018, PORT_SFP, Some(TEAL_ACCENT));
+            b.push_box(
+                Vec3::new(-0.15, 0.0, 0.196),
+                0.11,
+                0.030,
+                0.008,
+                SCREEN_BLUE,
+            );
+            b.push_port_blocks(
+                -0.03,
+                0.030,
+                6,
+                0.0,
+                0.196,
+                0.020,
+                0.018,
+                PORT_SFP,
+                Some(TEAL_ACCENT),
+            );
         }
         EquipmentKind::WirelessController => {
             b.push_rack_chassis(0.48, 0.056, 0.34, PURPLE_ACCENT);
-            b.push_box(Vec3::new(-0.16, 0.0, 0.176), 0.08, 0.026, 0.008, PURPLE_ACCENT);
-            b.push_port_blocks(-0.06, 0.028, 8, 0.0, 0.176, 0.018, 0.016, PORT_RJ45, Some(LED_CYAN));
+            b.push_box(
+                Vec3::new(-0.16, 0.0, 0.176),
+                0.08,
+                0.026,
+                0.008,
+                PURPLE_ACCENT,
+            );
+            b.push_port_blocks(
+                -0.06,
+                0.028,
+                8,
+                0.0,
+                0.176,
+                0.018,
+                0.016,
+                PORT_RJ45,
+                Some(LED_CYAN),
+            );
         }
 
         // ═══════════════════════════════════════════════════════════════════
@@ -824,8 +1086,28 @@ pub fn generate_equipment_mesh(kind: EquipmentKind) -> MeshData {
         EquipmentKind::FiberOlt16 => {
             // 1U GPON OLT with 16 green SC/APC PON ports + 4x 10G SFP+ uplinks
             b.push_rack_chassis(0.48, 0.058, 0.34, FIBER_GREEN);
-            b.push_port_blocks(-0.20, 0.020, 16, -0.002, 0.176, 0.013, 0.016, FIBER_GREEN, Some(LED_GREEN));
-            b.push_port_blocks(0.13, 0.024, 4, -0.002, 0.176, 0.017, 0.016, PORT_SFP, Some(FIBER_YELLOW));
+            b.push_port_blocks(
+                -0.20,
+                0.020,
+                16,
+                -0.002,
+                0.176,
+                0.013,
+                0.016,
+                FIBER_GREEN,
+                Some(LED_GREEN),
+            );
+            b.push_port_blocks(
+                0.13,
+                0.024,
+                4,
+                -0.002,
+                0.176,
+                0.017,
+                0.016,
+                PORT_SFP,
+                Some(FIBER_YELLOW),
+            );
         }
         EquipmentKind::FiberOnt4p => {
             // White GPON ONT / ONU desktop modem with green fiber port & status LEDs
@@ -841,18 +1123,46 @@ pub fn generate_equipment_mesh(kind: EquipmentKind) -> MeshData {
                 );
             }
             // Green SC/APC fiber input port on side/back
-            b.push_box(Vec3::new(-0.06, 0.0, -0.074), 0.022, 0.018, 0.012, FIBER_GREEN);
+            b.push_box(
+                Vec3::new(-0.06, 0.0, -0.074),
+                0.022,
+                0.018,
+                0.012,
+                FIBER_GREEN,
+            );
         }
         EquipmentKind::FiberOdf24 => {
             // 1U 24-Port Fiber ODF with yellow OS2 accent + 12 duplex blue LC/SC adapters
             b.push_rack_chassis(0.48, 0.054, 0.32, FIBER_YELLOW);
-            b.push_port_blocks(-0.19, 0.032, 12, -0.002, 0.166, 0.022, 0.018, FIBER_BLUE, Some(FIBER_YELLOW));
+            b.push_port_blocks(
+                -0.19,
+                0.032,
+                12,
+                -0.002,
+                0.166,
+                0.022,
+                0.018,
+                FIBER_BLUE,
+                Some(FIBER_YELLOW),
+            );
         }
         EquipmentKind::FiberOdf48 => {
             // 2U 48-Port High-Density Fiber ODF with dual rows of blue/green adapters
             b.push_rack_chassis(0.48, 0.092, 0.34, FIBER_YELLOW);
-            b.push_port_blocks(-0.19, 0.032, 12, 0.018, 0.176, 0.022, 0.018, FIBER_BLUE, None);
-            b.push_port_blocks(-0.19, 0.032, 12, -0.016, 0.176, 0.022, 0.018, FIBER_GREEN, None);
+            b.push_port_blocks(
+                -0.19, 0.032, 12, 0.018, 0.176, 0.022, 0.018, FIBER_BLUE, None,
+            );
+            b.push_port_blocks(
+                -0.19,
+                0.032,
+                12,
+                -0.016,
+                0.176,
+                0.022,
+                0.018,
+                FIBER_GREEN,
+                None,
+            );
         }
         EquipmentKind::FiberSpliceClosure => {
             // IP68 Black cylindrical dome splice closure with yellow waterproof clamp & cable glands
@@ -884,27 +1194,77 @@ pub fn generate_equipment_mesh(kind: EquipmentKind) -> MeshData {
             // Compact metallic/yellow PLC 1:8 optical splitter cassette with green SC/APC ports
             b.push_box(Vec3::ZERO, 0.18, 0.036, 0.12, CHASSIS_STEEL);
             b.push_box(Vec3::new(0.0, 0.019, 0.0), 0.16, 0.005, 0.08, FIBER_YELLOW);
-            b.push_port_blocks(-0.065, 0.018, 8, 0.0, 0.063, 0.012, 0.014, FIBER_GREEN, None);
+            b.push_port_blocks(
+                -0.065,
+                0.018,
+                8,
+                0.0,
+                0.063,
+                0.012,
+                0.014,
+                FIBER_GREEN,
+                None,
+            );
         }
         EquipmentKind::FiberMediaConverter => {
             // Compact dark transceiver box: SFP fiber cage + RJ45 port + 6 LEDs
             b.push_box(Vec3::ZERO, 0.12, 0.036, 0.15, CHASSIS_DARK);
             b.push_box(Vec3::new(-0.025, 0.0, 0.078), 0.032, 0.018, 0.008, PORT_SFP);
             b.push_box(Vec3::new(0.028, 0.0, 0.078), 0.022, 0.018, 0.008, PORT_GOLD);
-            b.push_box(Vec3::new(-0.025, 0.014, 0.078), 0.028, 0.004, 0.004, FIBER_YELLOW);
-            b.push_box(Vec3::new(0.028, 0.014, 0.078), 0.020, 0.004, 0.004, LED_GREEN);
+            b.push_box(
+                Vec3::new(-0.025, 0.014, 0.078),
+                0.028,
+                0.004,
+                0.004,
+                FIBER_YELLOW,
+            );
+            b.push_box(
+                Vec3::new(0.028, 0.014, 0.078),
+                0.020,
+                0.004,
+                0.004,
+                LED_GREEN,
+            );
         }
         EquipmentKind::FiberCoreSwitch => {
             // 1U 24-Port 10G SFP+ Fiber Aggregation Switch (yellow fiber stripe + 24 silver SFP+ cages)
             b.push_rack_chassis(0.48, 0.058, 0.38, FIBER_YELLOW);
-            b.push_port_blocks(-0.20, 0.030, 12, 0.008, 0.196, 0.021, 0.013, PORT_SFP, Some(LED_CYAN));
-            b.push_port_blocks(-0.20, 0.030, 12, -0.011, 0.196, 0.021, 0.013, PORT_SFP, None);
-            b.push_port_blocks(0.165, 0.026, 2, 0.0, 0.196, 0.020, 0.024, FIBER_YELLOW, Some(LED_GREEN));
+            b.push_port_blocks(
+                -0.20,
+                0.030,
+                12,
+                0.008,
+                0.196,
+                0.021,
+                0.013,
+                PORT_SFP,
+                Some(LED_CYAN),
+            );
+            b.push_port_blocks(
+                -0.20, 0.030, 12, -0.011, 0.196, 0.021, 0.013, PORT_SFP, None,
+            );
+            b.push_port_blocks(
+                0.165,
+                0.026,
+                2,
+                0.0,
+                0.196,
+                0.020,
+                0.024,
+                FIBER_YELLOW,
+                Some(LED_GREEN),
+            );
         }
         EquipmentKind::FiberWallOutlet => {
             // White wall rosette ATB with green SC/APC shutter
             b.push_box(Vec3::ZERO, 0.095, 0.095, 0.028, CHASSIS_WHITE);
-            b.push_box(Vec3::new(0.0, -0.02, 0.016), 0.026, 0.018, 0.008, FIBER_GREEN);
+            b.push_box(
+                Vec3::new(0.0, -0.02, 0.016),
+                0.026,
+                0.018,
+                0.008,
+                FIBER_GREEN,
+            );
         }
 
         // ═══════════════════════════════════════════════════════════════════
@@ -916,20 +1276,48 @@ pub fn generate_equipment_mesh(kind: EquipmentKind) -> MeshData {
         EquipmentKind::Rack19U42 => b.push_rack_cabinet(0.62, 2.00, 0.82, 6),
         EquipmentKind::PatchPanel24 => {
             b.push_rack_chassis(0.48, 0.048, 0.12, CHASSIS_STEEL);
-            b.push_port_blocks(-0.20, 0.035, 12, 0.0, 0.066, 0.026, 0.018, PORT_RJ45, Some(CHASSIS_WHITE));
+            b.push_port_blocks(
+                -0.20,
+                0.035,
+                12,
+                0.0,
+                0.066,
+                0.026,
+                0.018,
+                PORT_RJ45,
+                Some(CHASSIS_WHITE),
+            );
         }
         EquipmentKind::Ups2u => {
             // 2U Rack-Mount Online UPS with glowing blue LCD & battery bar
             b.push_rack_chassis(0.48, 0.092, 0.52, LED_GREEN);
-            b.push_box(Vec3::new(-0.14, 0.0, 0.266), 0.11, 0.048, 0.008, SCREEN_BLUE);
-            b.push_box(Vec3::new(0.06, 0.0, 0.266), 0.22, 0.056, 0.006, CHASSIS_DARK);
+            b.push_box(
+                Vec3::new(-0.14, 0.0, 0.266),
+                0.11,
+                0.048,
+                0.008,
+                SCREEN_BLUE,
+            );
+            b.push_box(
+                Vec3::new(0.06, 0.0, 0.266),
+                0.22,
+                0.056,
+                0.006,
+                CHASSIS_DARK,
+            );
             b.push_box(Vec3::new(0.19, 0.0, 0.267), 0.022, 0.022, 0.008, LED_GREEN);
         }
         EquipmentKind::UpsTower => {
             // Floor Tower UPS with front LCD screen, grille & green power bar
             b.push_box(Vec3::ZERO, 0.24, 0.48, 0.52, CHASSIS_DARK);
             b.push_box(Vec3::new(0.0, 0.12, 0.265), 0.14, 0.085, 0.012, SCREEN_BLUE);
-            b.push_box(Vec3::new(0.0, -0.08, 0.264), 0.18, 0.22, 0.008, CHASSIS_SLATE);
+            b.push_box(
+                Vec3::new(0.0, -0.08, 0.264),
+                0.18,
+                0.22,
+                0.008,
+                CHASSIS_SLATE,
+            );
             b.push_box(Vec3::new(0.0, 0.19, 0.266), 0.10, 0.012, 0.006, LED_GREEN);
         }
         EquipmentKind::CableManager1u => {
@@ -1018,17 +1406,41 @@ pub fn generate_equipment_mesh(kind: EquipmentKind) -> MeshData {
         EquipmentKind::AcCardReader => {
             b.push_box(Vec3::ZERO, 0.055, 0.145, 0.024, CHASSIS_DARK);
             b.push_box(Vec3::new(0.0, 0.045, 0.014), 0.036, 0.008, 0.004, LED_CYAN);
-            b.push_box(Vec3::new(0.0, -0.015, 0.014), 0.034, 0.048, 0.004, CHASSIS_SLATE);
+            b.push_box(
+                Vec3::new(0.0, -0.015, 0.014),
+                0.034,
+                0.048,
+                0.004,
+                CHASSIS_SLATE,
+            );
         }
         EquipmentKind::AcFingerprint => {
             b.push_box(Vec3::ZERO, 0.11, 0.18, 0.042, CHASSIS_DARK);
-            b.push_box(Vec3::new(0.0, 0.04, 0.023), 0.075, 0.055, 0.004, SCREEN_BLUE);
+            b.push_box(
+                Vec3::new(0.0, 0.04, 0.023),
+                0.075,
+                0.055,
+                0.004,
+                SCREEN_BLUE,
+            );
             b.push_box(Vec3::new(0.0, -0.04, 0.023), 0.038, 0.044, 0.006, LED_GREEN);
         }
         EquipmentKind::AcFace => {
             b.push_box(Vec3::ZERO, 0.10, 0.22, 0.036, CHASSIS_DARK);
-            b.push_box(Vec3::new(0.0, -0.015, 0.020), 0.082, 0.13, 0.004, SCREEN_BLUE);
-            b.push_cyl_z(Vec3::new(-0.018, 0.075, 0.020), 0.010, 0.008, 12, LENS_GLASS);
+            b.push_box(
+                Vec3::new(0.0, -0.015, 0.020),
+                0.082,
+                0.13,
+                0.004,
+                SCREEN_BLUE,
+            );
+            b.push_cyl_z(
+                Vec3::new(-0.018, 0.075, 0.020),
+                0.010,
+                0.008,
+                12,
+                LENS_GLASS,
+            );
             b.push_cyl_z(Vec3::new(0.018, 0.075, 0.020), 0.010, 0.008, 12, LENS_GLASS);
         }
         EquipmentKind::AcDoorCtrl => {
@@ -1038,7 +1450,13 @@ pub fn generate_equipment_mesh(kind: EquipmentKind) -> MeshData {
         }
         EquipmentKind::AcMaglock => {
             b.push_box(Vec3::ZERO, 0.26, 0.055, 0.045, CHASSIS_STEEL);
-            b.push_box(Vec3::new(0.0, -0.032, 0.0), 0.24, 0.014, 0.038, CHASSIS_DARK);
+            b.push_box(
+                Vec3::new(0.0, -0.032, 0.0),
+                0.24,
+                0.014,
+                0.038,
+                CHASSIS_DARK,
+            );
             b.push_box(Vec3::new(0.10, 0.0, 0.025), 0.016, 0.010, 0.004, LED_RED);
         }
         EquipmentKind::AcExitBtn => {
@@ -1047,25 +1465,61 @@ pub fn generate_equipment_mesh(kind: EquipmentKind) -> MeshData {
         }
         EquipmentKind::AcAlarmPanel => {
             b.push_box(Vec3::ZERO, 0.22, 0.16, 0.038, CHASSIS_WHITE);
-            b.push_box(Vec3::new(0.0, 0.032, 0.021), 0.15, 0.050, 0.004, SCREEN_BLUE);
-            b.push_box(Vec3::new(0.0, -0.035, 0.021), 0.14, 0.055, 0.006, CHASSIS_SLATE);
+            b.push_box(
+                Vec3::new(0.0, 0.032, 0.021),
+                0.15,
+                0.050,
+                0.004,
+                SCREEN_BLUE,
+            );
+            b.push_box(
+                Vec3::new(0.0, -0.035, 0.021),
+                0.14,
+                0.055,
+                0.006,
+                CHASSIS_SLATE,
+            );
             b.push_box(Vec3::new(0.08, 0.055, 0.021), 0.014, 0.014, 0.004, LED_RED);
         }
         EquipmentKind::AcPir => {
             b.push_box(Vec3::ZERO, 0.072, 0.12, 0.052, CHASSIS_WHITE);
-            b.push_box(Vec3::new(0.0, -0.008, 0.028), 0.052, 0.068, 0.008, CHASSIS_STEEL);
+            b.push_box(
+                Vec3::new(0.0, -0.008, 0.028),
+                0.052,
+                0.068,
+                0.008,
+                CHASSIS_STEEL,
+            );
             b.push_box(Vec3::new(0.0, 0.038, 0.028), 0.014, 0.008, 0.004, LED_RED);
         }
         EquipmentKind::AcSiren => {
             b.push_box(Vec3::ZERO, 0.14, 0.22, 0.065, CHASSIS_WHITE);
             b.push_box(Vec3::new(0.0, -0.05, 0.038), 0.09, 0.065, 0.030, LED_RED);
-            b.push_box(Vec3::new(0.0, 0.045, 0.035), 0.10, 0.075, 0.008, CHASSIS_SLATE);
+            b.push_box(
+                Vec3::new(0.0, 0.045, 0.035),
+                0.10,
+                0.075,
+                0.008,
+                CHASSIS_SLATE,
+            );
         }
         EquipmentKind::AcIntercom => {
             b.push_box(Vec3::ZERO, 0.11, 0.22, 0.038, CHASSIS_STEEL);
             b.push_cyl_z(Vec3::new(0.0, 0.068, 0.021), 0.016, 0.008, 12, LENS_GLASS);
-            b.push_box(Vec3::new(0.0, 0.0, 0.021), 0.075, 0.055, 0.004, CHASSIS_DARK);
-            b.push_box(Vec3::new(0.0, -0.068, 0.022), 0.046, 0.026, 0.008, FIBER_BLUE);
+            b.push_box(
+                Vec3::new(0.0, 0.0, 0.021),
+                0.075,
+                0.055,
+                0.004,
+                CHASSIS_DARK,
+            );
+            b.push_box(
+                Vec3::new(0.0, -0.068, 0.022),
+                0.046,
+                0.026,
+                0.008,
+                FIBER_BLUE,
+            );
         }
 
         // ═══════════════════════════════════════════════════════════════════
@@ -1077,8 +1531,20 @@ pub fn generate_equipment_mesh(kind: EquipmentKind) -> MeshData {
             for row_y in [0.020_f32, -0.018_f32] {
                 for i in 0..4 {
                     let x = -0.17 + i as f32 * 0.105;
-                    b.push_box(Vec3::new(x, row_y, 0.346), 0.092, 0.030, 0.008, CHASSIS_SLATE);
-                    b.push_box(Vec3::new(x - 0.036, row_y, 0.351), 0.010, 0.006, 0.003, LED_GREEN);
+                    b.push_box(
+                        Vec3::new(x, row_y, 0.346),
+                        0.092,
+                        0.030,
+                        0.008,
+                        CHASSIS_SLATE,
+                    );
+                    b.push_box(
+                        Vec3::new(x - 0.036, row_y, 0.351),
+                        0.010,
+                        0.006,
+                        0.003,
+                        LED_GREEN,
+                    );
                 }
             }
         }
@@ -1086,7 +1552,13 @@ pub fn generate_equipment_mesh(kind: EquipmentKind) -> MeshData {
             b.push_box(Vec3::ZERO, 0.24, 0.54, 0.56, CHASSIS_DARK);
             b.push_box(Vec3::new(0.0, 0.0, 0.284), 0.21, 0.49, 0.010, CHASSIS_SLATE);
             for i in 0..4 {
-                b.push_box(Vec3::new(0.0, 0.14 - i as f32 * 0.07, 0.291), 0.17, 0.048, 0.006, CHASSIS_DARK);
+                b.push_box(
+                    Vec3::new(0.0, 0.14 - i as f32 * 0.07, 0.291),
+                    0.17,
+                    0.048,
+                    0.006,
+                    CHASSIS_DARK,
+                );
             }
             b.push_box(Vec3::new(0.07, 0.21, 0.292), 0.018, 0.018, 0.005, LED_CYAN);
         }
@@ -1095,7 +1567,13 @@ pub fn generate_equipment_mesh(kind: EquipmentKind) -> MeshData {
             b.push_box(Vec3::ZERO, 0.22, 0.18, 0.24, CHASSIS_DARK);
             for i in 0..4 {
                 let x = -0.068 + i as f32 * 0.045;
-                b.push_box(Vec3::new(x, -0.005, 0.123), 0.036, 0.135, 0.008, CHASSIS_SLATE);
+                b.push_box(
+                    Vec3::new(x, -0.005, 0.123),
+                    0.036,
+                    0.135,
+                    0.008,
+                    CHASSIS_SLATE,
+                );
                 b.push_box(Vec3::new(x, 0.070, 0.124), 0.012, 0.006, 0.004, LED_GREEN);
             }
         }
@@ -1103,16 +1581,46 @@ pub fn generate_equipment_mesh(kind: EquipmentKind) -> MeshData {
             // 2U 12-Bay SAN Array
             b.push_rack_chassis(0.48, 0.094, 0.64, LED_AMBER);
             for row_y in [0.022_f32, -0.018_f32] {
-                b.push_port_blocks(-0.19, 0.075, 6, row_y, 0.326, 0.064, 0.028, CHASSIS_SLATE, Some(LED_AMBER));
+                b.push_port_blocks(
+                    -0.19,
+                    0.075,
+                    6,
+                    row_y,
+                    0.326,
+                    0.064,
+                    0.028,
+                    CHASSIS_SLATE,
+                    Some(LED_AMBER),
+                );
             }
         }
         EquipmentKind::ServerDb => {
             b.push_rack_chassis(0.48, 0.092, 0.68, LED_CYAN);
-            b.push_port_blocks(-0.18, 0.045, 8, 0.0, 0.346, 0.034, 0.056, CHASSIS_SLATE, Some(LED_CYAN));
+            b.push_port_blocks(
+                -0.18,
+                0.045,
+                8,
+                0.0,
+                0.346,
+                0.034,
+                0.056,
+                CHASSIS_SLATE,
+                Some(LED_CYAN),
+            );
         }
         EquipmentKind::ServerVm => {
             b.push_rack_chassis(0.48, 0.092, 0.68, PURPLE_ACCENT);
-            b.push_port_blocks(-0.18, 0.045, 8, 0.0, 0.346, 0.034, 0.056, CHASSIS_SLATE, Some(PURPLE_ACCENT));
+            b.push_port_blocks(
+                -0.18,
+                0.045,
+                8,
+                0.0,
+                0.346,
+                0.034,
+                0.056,
+                CHASSIS_SLATE,
+                Some(PURPLE_ACCENT),
+            );
         }
         EquipmentKind::ServerCloud => {
             // Stylized 3D Cloud Cluster emblem
@@ -1133,31 +1641,91 @@ pub fn generate_equipment_mesh(kind: EquipmentKind) -> MeshData {
             }
             // Monitor base, neck, bezel & glowing display
             b.push_box(Vec3::new(0.0, 0.04, -0.18), 0.24, 0.018, 0.16, CHASSIS_DARK);
-            b.push_box(Vec3::new(0.0, 0.18, -0.19), 0.065, 0.28, 0.045, CHASSIS_DARK);
+            b.push_box(
+                Vec3::new(0.0, 0.18, -0.19),
+                0.065,
+                0.28,
+                0.045,
+                CHASSIS_DARK,
+            );
             b.push_box(Vec3::new(0.0, 0.35, -0.15), 0.68, 0.39, 0.038, CHASSIS_DARK);
             b.push_box(Vec3::new(0.0, 0.35, -0.128), 0.63, 0.34, 0.008, SCREEN_BLUE);
             // Keyboard & mouse
-            b.push_box(Vec3::new(-0.06, 0.036, 0.12), 0.42, 0.016, 0.14, CHASSIS_SLATE);
-            b.push_box(Vec3::new(0.26, 0.036, 0.12), 0.065, 0.022, 0.10, CHASSIS_SLATE);
+            b.push_box(
+                Vec3::new(-0.06, 0.036, 0.12),
+                0.42,
+                0.016,
+                0.14,
+                CHASSIS_SLATE,
+            );
+            b.push_box(
+                Vec3::new(0.26, 0.036, 0.12),
+                0.065,
+                0.022,
+                0.10,
+                CHASSIS_SLATE,
+            );
         }
         EquipmentKind::EndpointPc => {
             // Desktop monitor + mini tower PC + keyboard
-            b.push_box(Vec3::new(-0.10, 0.02, -0.05), 0.22, 0.018, 0.14, CHASSIS_DARK);
-            b.push_box(Vec3::new(-0.10, 0.15, -0.06), 0.05, 0.24, 0.04, CHASSIS_DARK);
-            b.push_box(Vec3::new(-0.10, 0.29, -0.04), 0.56, 0.34, 0.035, CHASSIS_DARK);
-            b.push_box(Vec3::new(-0.10, 0.29, -0.02), 0.52, 0.30, 0.008, SCREEN_BLUE);
+            b.push_box(
+                Vec3::new(-0.10, 0.02, -0.05),
+                0.22,
+                0.018,
+                0.14,
+                CHASSIS_DARK,
+            );
+            b.push_box(
+                Vec3::new(-0.10, 0.15, -0.06),
+                0.05,
+                0.24,
+                0.04,
+                CHASSIS_DARK,
+            );
+            b.push_box(
+                Vec3::new(-0.10, 0.29, -0.04),
+                0.56,
+                0.34,
+                0.035,
+                CHASSIS_DARK,
+            );
+            b.push_box(
+                Vec3::new(-0.10, 0.29, -0.02),
+                0.52,
+                0.30,
+                0.008,
+                SCREEN_BLUE,
+            );
             // Side PC Tower
             b.push_box(Vec3::new(0.32, 0.20, -0.02), 0.18, 0.40, 0.38, CHASSIS_DARK);
             b.push_box(Vec3::new(0.32, 0.34, 0.172), 0.025, 0.010, 0.004, LED_CYAN);
             // Keyboard
-            b.push_box(Vec3::new(-0.10, 0.015, 0.18), 0.38, 0.016, 0.13, CHASSIS_SLATE);
+            b.push_box(
+                Vec3::new(-0.10, 0.015, 0.18),
+                0.38,
+                0.016,
+                0.13,
+                CHASSIS_SLATE,
+            );
         }
         EquipmentKind::EndpointLaptop => {
             // Open laptop: aluminum base + dark keyboard deck + upright glowing display
             b.push_box(Vec3::new(0.0, 0.01, 0.0), 0.35, 0.016, 0.24, CHASSIS_STEEL);
             b.push_box(Vec3::new(0.0, 0.020, 0.01), 0.31, 0.006, 0.14, CHASSIS_DARK);
-            b.push_box(Vec3::new(0.0, 0.135, -0.115), 0.35, 0.23, 0.014, CHASSIS_STEEL);
-            b.push_box(Vec3::new(0.0, 0.135, -0.106), 0.32, 0.20, 0.006, SCREEN_BLUE);
+            b.push_box(
+                Vec3::new(0.0, 0.135, -0.115),
+                0.35,
+                0.23,
+                0.014,
+                CHASSIS_STEEL,
+            );
+            b.push_box(
+                Vec3::new(0.0, 0.135, -0.106),
+                0.32,
+                0.20,
+                0.006,
+                SCREEN_BLUE,
+            );
         }
         EquipmentKind::EndpointMobile => {
             // Smartphone / Tablet slab with illuminated screen
@@ -1174,10 +1742,28 @@ pub fn generate_equipment_mesh(kind: EquipmentKind) -> MeshData {
         EquipmentKind::EndpointIpPhone => {
             // VoIP Desk Phone with display, keypad & curved handset
             b.push_box(Vec3::ZERO, 0.20, 0.075, 0.18, CHASSIS_DARK);
-            b.push_box(Vec3::new(0.03, 0.044, -0.02), 0.10, 0.012, 0.07, SCREEN_BLUE);
-            b.push_box(Vec3::new(0.03, 0.042, 0.048), 0.09, 0.010, 0.055, CHASSIS_SLATE);
+            b.push_box(
+                Vec3::new(0.03, 0.044, -0.02),
+                0.10,
+                0.012,
+                0.07,
+                SCREEN_BLUE,
+            );
+            b.push_box(
+                Vec3::new(0.03, 0.042, 0.048),
+                0.09,
+                0.010,
+                0.055,
+                CHASSIS_SLATE,
+            );
             // Handset resting on left cradle
-            b.push_box(Vec3::new(-0.068, 0.056, 0.0), 0.044, 0.036, 0.19, CHASSIS_SLATE);
+            b.push_box(
+                Vec3::new(-0.068, 0.056, 0.0),
+                0.044,
+                0.036,
+                0.19,
+                CHASSIS_SLATE,
+            );
         }
         EquipmentKind::EndpointIot => {
             // Compact smart IoT sensor puck/gateway with antenna & teal LED
@@ -1224,7 +1810,8 @@ mod tests {
             );
             // Verify serde JSON roundtrip
             let json = serde_json::to_string(&kind).expect("serialize EquipmentKind");
-            let back: EquipmentKind = serde_json::from_str(&json).expect("deserialize EquipmentKind");
+            let back: EquipmentKind =
+                serde_json::from_str(&json).expect("deserialize EquipmentKind");
             assert_eq!(kind, back);
             // Verify stencil ID roundtrip
             let sid = kind.to_stencil_id();
