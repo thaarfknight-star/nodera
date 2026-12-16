@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/media/social-preview.png" alt="Nodera Preview" width="100%" />
+</p>
+
 <h1 align="center">NODERA</h1>
 
 <p align="center">
