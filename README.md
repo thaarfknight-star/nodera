@@ -150,3 +150,12 @@ Dual-licensed under **MIT** or **Apache-2.0**, at your option (`MIT OR Apache-2.
 ### Signed Auto-Updates (`tauri-plugin-updater`)
 
 Generate a Tauri updater keypair with `npx tauri signer generate -w ~/.tauri/nodera.key`, paste the generated public key into `crates/nodera-app/tauri.conf.json` (`plugins.updater.pubkey`), and add `TAURI_SIGNING_PRIVATE_KEY` (and optional `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`) to GitHub Actions Secrets.
+
+---
+
+## More Open-Source Apps by Me
+
+| App | Description |
+| --- | --- |
+| **[Notera](https://github.com/thaarfknight-star/notera)** | Fast, 100% offline-first encrypted OneNote alternative for Windows with Surface Pen & SQLite FTS5 |
+| **[Nexora](https://github.com/thaarfknight-star/nexora)** | Open-source floating Dynamic Island & adaptive desktop HUD for Windows 10/11 (Rust + Tauri v2) |
