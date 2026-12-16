@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.32.0] - 2026-12-16
+
+### Added
+- **3D Cable Types Parity with Map Mode**: All 12 Map cable types (`Cat6 PoE`, `Cat6`, `Cat6A`, `Cat5e`, `Fiber SM`, `Fiber MM`, `Power`, `Coaxial`, `Console`, `USB`, `Wi-Fi`, `Wireless PtP`) are now available in the 3D toolbar with matching color-coded 3D polylines, dashed wireless/manual lines, and inline `Type · X.Xm` badges.
+- **2D Map Mode FOV Cone Modes**: Added the 4-mode FOV cone selector (`FOV: Color`, `FOV: Selected`, `FOV: Wire`, `FOV: Off`) to 2D Map mode with a 12-color distinct per-camera palette, mid-range distance arcs, optical center axis, 360° Fisheye concentric rings, and `FOV° · Range` badges.
+- **Adjustable 3D Equipment Visual Scale**: Added a `3D Equip Scale` multiplier (`1×`, `2×`, `2.5×` default, `3.5×`, `5×`) in the 3D viewport toolbar so cameras, switches, racks, and monitors are clearly visible at architectural scale without altering saved coordinates or cable endpoints.
+
 ## [1.31.0] - 2026-12-16
 
 ### Changed
