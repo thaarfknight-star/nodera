@@ -1805,7 +1805,7 @@ mod tests {
                 "{kind:?} vertex colors length mismatch"
             );
             assert!(
-                !mesh.indices.is_empty() && mesh.indices.len() % 3 == 0,
+                !mesh.indices.is_empty() && mesh.indices.len().is_multiple_of(3),
                 "{kind:?} invalid triangle indices"
             );
             // Verify stencil ID roundtrip
