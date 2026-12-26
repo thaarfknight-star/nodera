@@ -115,6 +115,8 @@ export interface EquipmentMeta {
   wireless_security?: string;
   show_coverage?: boolean;
   coverage_radius_meters?: number | null;
+  is_main_switch?: boolean;
+  parent_switch_id?: number | null;
 }
 
 export interface FovConfig {

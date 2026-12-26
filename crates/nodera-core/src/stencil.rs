@@ -220,6 +220,10 @@ pub struct EquipmentMeta {
     pub show_coverage: bool,
     #[serde(default)]
     pub coverage_radius_meters: Option<u16>,
+    #[serde(default)]
+    pub is_main_switch: bool,
+    #[serde(default)]
+    pub parent_switch_id: Option<u64>,
 }
 
 /// Complete data-driven stencil definition.

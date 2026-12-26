@@ -18,6 +18,10 @@ pub struct DeviceMeta {
     pub range_m: f32,
     /// Vertical tilt in degrees (negative = looking downward)
     pub tilt_deg: f32,
+    #[serde(default)]
+    pub is_main_switch: bool,
+    #[serde(default)]
+    pub parent_switch_id: Option<u64>,
 }
 
 impl Default for DeviceMeta {
@@ -30,6 +34,8 @@ impl Default for DeviceMeta {
             fov_deg: 78.0,
             range_m: 12.0,
             tilt_deg: -18.0,
+            is_main_switch: false,
+            parent_switch_id: None,
         }
     }
 }
@@ -45,6 +51,7 @@ impl DeviceMeta {
                 fov_deg: 78.0,
                 range_m: 14.0,
                 tilt_deg: -15.0,
+                ..Self::default()
             },
             EquipmentKind::CameraDome => Self {
                 label: name.into(),
@@ -54,6 +61,7 @@ impl DeviceMeta {
                 fov_deg: 95.0,
                 range_m: 10.0,
                 tilt_deg: -25.0,
+                ..Self::default()
             },
             EquipmentKind::CameraPtz => Self {
                 label: name.into(),
@@ -63,6 +71,7 @@ impl DeviceMeta {
                 fov_deg: 62.0,
                 range_m: 22.0,
                 tilt_deg: -12.0,
+                ..Self::default()
             },
             EquipmentKind::CameraFisheye => Self {
                 label: name.into(),
@@ -72,6 +81,7 @@ impl DeviceMeta {
                 fov_deg: 360.0,
                 range_m: 9.0,
                 tilt_deg: -90.0,
+                ..Self::default()
             },
             EquipmentKind::Rack19U42 => Self {
                 label: name.into(),
@@ -95,6 +105,7 @@ impl DeviceMeta {
                 fov_deg: 92.0,
                 range_m: 12.0,
                 tilt_deg: -22.0,
+                ..Self::default()
             },
             EquipmentKind::CameraLpr => Self {
                 label: name.into(),
@@ -104,6 +115,7 @@ impl DeviceMeta {
                 fov_deg: 42.0,
                 range_m: 28.0,
                 tilt_deg: -10.0,
+                ..Self::default()
             },
             EquipmentKind::CameraBox => Self {
                 label: name.into(),
@@ -113,6 +125,7 @@ impl DeviceMeta {
                 fov_deg: 68.0,
                 range_m: 16.0,
                 tilt_deg: -14.0,
+                ..Self::default()
             },
             EquipmentKind::CameraWireless => Self {
                 label: name.into(),
@@ -122,6 +135,7 @@ impl DeviceMeta {
                 fov_deg: 84.0,
                 range_m: 12.0,
                 tilt_deg: -16.0,
+                ..Self::default()
             },
             EquipmentKind::NvrBox => Self {
                 label: name.into(),

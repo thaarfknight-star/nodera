@@ -9,7 +9,7 @@ import { ConnectedPortVisual, getCameraLensOrigin, StencilRenderer } from "./com
 import { ChangelogChangesView, WhatsNewModal } from "./components/WhatsNewModal";
 import { markVersionSeen, parseRemoteReleaseNotes, shouldShowWhatsNew } from "./data/changelog";
 import { CadEntitiesRenderer, renderSingleCadEntity } from "./components/CadEntitiesRenderer";
-import { DraftingWorkspace } from "./components/DraftingWorkspace";
+import { DraftingWorkspace, type CadSwitchTopologyItem } from "./components/DraftingWorkspace";
 import { Viewport3DWorkspace } from "./components/Viewport3DWorkspace";
 import type { ExternalScene3D, SavedPlan2D } from "./three/types";
 import { FloorPlanImage } from "./components/FloorPlanImage";
@@ -236,6 +236,23 @@ function stripFloorPlansForIpc(page: Page): Page {
     floor_plan: null,
     layers: page.layers.map((l) => (l.floor_plan ? { ...l, floor_plan: null } : l)),
   };
+}
+
+function isSwitchShape(s: Shape): boolean {
+  const sid = (s.stencil_id || "").toLowerCase();
+  if (sid.includes("switch")) return true;
+  const role = String(s.meta?.device_role || "").toLowerCase();
+  return role.includes("switch");
+}
+
+function isCameraShape(s: Shape): boolean {
+  const sid = (s.stencil_id || "").toLowerCase();
+  if (sid.includes("camera") || sid.includes("cctv_cam") || sid.startsWith("cam_")) return true;
+  return Boolean(s.fov);
+}
+
+function shapeDisplayLabel(s: Shape): string {
+  return (s.meta?.display_name || s.text || s.stencil_id || `#${s.id}`).trim();
 }
 
 export default function App() {
@@ -3860,6 +3877,66 @@ export default function App() {
         <DraftingWorkspace
           lang={lang}
           themeMode={themeMode}
+          switchTopology={activePage.shapes
+            .filter((s) => isSwitchShape(s))
+            .sort((a, b) => Number(Boolean(b.meta?.is_main_switch)) - Number(Boolean(a.meta?.is_main_switch)))
+            .map((sw): CadSwitchTopologyItem => {
+              const connectedSwitches: { id: number; name: string; isMain: boolean; cableType: string }[] = [];
+              const connectedCameras: { id: number; name: string; cableType: string }[] = [];
+              const connectedOthers: { id: number; name: string; cableType: string }[] = [];
+              const seen = new Set<number>();
+              for (const conn of activePage.connectors) {
+                const otherId =
+                  conn.from.shape_id === sw.id ? conn.to.shape_id : conn.to.shape_id === sw.id ? conn.from.shape_id : null;
+                if (otherId == null || seen.has(otherId)) continue;
+                const other = activePage.shapes.find((x) => x.id === otherId);
+                if (!other) continue;
+                seen.add(otherId);
+                const ct = conn.cable_type || conn.media || "Cat6";
+                if (isSwitchShape(other)) {
+                  connectedSwitches.push({ id: other.id, name: shapeDisplayLabel(other), isMain: Boolean(other.meta?.is_main_switch), cableType: String(ct) });
+                } else if (isCameraShape(other)) {
+                  connectedCameras.push({ id: other.id, name: shapeDisplayLabel(other), cableType: String(ct) });
+                } else {
+                  connectedOthers.push({ id: other.id, name: shapeDisplayLabel(other), cableType: String(ct) });
+                }
+              }
+              const parentSw = sw.meta?.parent_switch_id
+                ? activePage.shapes.find((x) => x.id === sw.meta?.parent_switch_id) ?? null
+                : null;
+              const childSwitches = activePage.shapes
+                .filter((x) => isSwitchShape(x) && x.id !== sw.id && x.meta?.parent_switch_id === sw.id)
+                .map((x) => ({ id: x.id, name: shapeDisplayLabel(x) }));
+              return {
+                id: sw.id,
+                name: shapeDisplayLabel(sw),
+                isMainSwitch: Boolean(sw.meta?.is_main_switch),
+                parentSwitchId: sw.meta?.parent_switch_id ?? null,
+                parentSwitchName: parentSw ? shapeDisplayLabel(parentSw) : null,
+                connectedSwitches,
+                connectedCameras,
+                connectedOthers,
+                childSwitches,
+              };
+            })}
+          onToggleMainSwitch={(switchId, isMain) => {
+            mutateActivePage((p) => ({
+              ...p,
+              shapes: p.shapes.map((s) =>
+                s.id === switchId
+                  ? { ...s, meta: { ...s.meta, is_main_switch: isMain, parent_switch_id: isMain ? null : (s.meta?.parent_switch_id ?? null) } }
+                  : s
+              ),
+            }));
+          }}
+          onSetParentSwitch={(switchId, parentSwitchId) => {
+            mutateActivePage((p) => ({
+              ...p,
+              shapes: p.shapes.map((s) =>
+                s.id === switchId ? { ...s, meta: { ...s.meta, parent_switch_id: parentSwitchId } } : s
+              ),
+            }));
+          }}
           onSendToNetwork={(payload) => {
             const fp = {
               name: payload.name,
@@ -5569,6 +5646,85 @@ export default function App() {
                             setSelectedConnId(cid);
                           }}
                         />
+                        {isSwitchShape(shape) && (shape.meta?.is_main_switch || shape.meta?.parent_switch_id || isSel) && (() => {
+                          const isMain = Boolean(shape.meta?.is_main_switch);
+                          const parentSw = shape.meta?.parent_switch_id
+                            ? activePage.shapes.find((x) => x.id === shape.meta?.parent_switch_id) ?? null
+                            : null;
+                          let cSw = 0;
+                          let cCam = 0;
+                          const seen = new Set<number>();
+                          for (const c of activePage.connectors) {
+                            const oid = c.from.shape_id === shape.id ? c.to.shape_id : c.to.shape_id === shape.id ? c.from.shape_id : null;
+                            if (oid == null || seen.has(oid)) continue;
+                            seen.add(oid);
+                            const o = activePage.shapes.find((x) => x.id === oid);
+                            if (!o) continue;
+                            if (isSwitchShape(o)) cSw += 1;
+                            else if (isCameraShape(o)) cCam += 1;
+                          }
+                          const cx = shape.rect.x + shape.rect.w * 0.5;
+                          const topY = shape.rect.y - 8;
+                          const badge1 = isMain ? (lang === "fa" ? "★ سوئیچ مادر" : "★ MAIN SWITCH") : null;
+                          const parts2: string[] = [];
+                          if (parentSw) parts2.push(`↑ ${shapeDisplayLabel(parentSw)}`);
+                          if (isSel || isMain) parts2.push(`🔀 ${cSw} · 📷 ${cCam}`);
+                          const badge2 = parts2.join("  ");
+                          const w1 = badge1 ? Math.max(76, badge1.length * 6.5 + 14) : 0;
+                          const w2 = badge2 ? Math.max(76, badge2.length * 6.0 + 14) : 0;
+                          return (
+                            <g pointerEvents="none">
+                              {badge1 && (
+                                <g>
+                                  <rect
+                                    x={cx - w1 / 2}
+                                    y={topY - (badge2 ? 32 : 16)}
+                                    width={w1}
+                                    height={15}
+                                    rx={4}
+                                    fill="rgba(120, 53, 15, 0.92)"
+                                    stroke="#FBBF24"
+                                    strokeWidth={1.1}
+                                  />
+                                  <text
+                                    x={cx}
+                                    y={topY - (badge2 ? 21.5 : 5.5)}
+                                    textAnchor="middle"
+                                    fontSize={9}
+                                    fontWeight={700}
+                                    fill="#FDE68A"
+                                  >
+                                    {badge1}
+                                  </text>
+                                </g>
+                              )}
+                              {badge2 && (
+                                <g>
+                                  <rect
+                                    x={cx - w2 / 2}
+                                    y={topY - 15}
+                                    width={w2}
+                                    height={14}
+                                    rx={4}
+                                    fill="rgba(15, 23, 42, 0.88)"
+                                    stroke={isSel ? "#38BDF8" : "#64748B"}
+                                    strokeWidth={0.9}
+                                  />
+                                  <text
+                                    x={cx}
+                                    y={topY - 5}
+                                    textAnchor="middle"
+                                    fontSize={8.5}
+                                    fontWeight={600}
+                                    fill="#7DD3FC"
+                                  >
+                                    {badge2}
+                                  </text>
+                                </g>
+                              )}
+                            </g>
+                          );
+                        })()}
                       </g>
                     );
                   })}
@@ -6200,6 +6356,227 @@ export default function App() {
                         }}
                       />
                     </div>
+                    {isSwitchShape(singleSelectedShape) && (() => {
+                      const otherSwitches = activePage.shapes
+                        .filter((s) => isSwitchShape(s) && s.id !== singleSelectedShape.id)
+                        .sort((a, b) => Number(Boolean(b.meta?.is_main_switch)) - Number(Boolean(a.meta?.is_main_switch)));
+                      const connectedSwitches: { shape: Shape; cableType: string; lengthM: number | null }[] = [];
+                      const connectedCameras: { shape: Shape; cableType: string; lengthM: number | null }[] = [];
+                      const connectedOthers: { shape: Shape; cableType: string; lengthM: number | null }[] = [];
+                      const seen = new Set<number>();
+                      for (const conn of activePage.connectors) {
+                        const otherId =
+                          conn.from.shape_id === singleSelectedShape.id
+                            ? conn.to.shape_id
+                            : conn.to.shape_id === singleSelectedShape.id
+                              ? conn.from.shape_id
+                              : null;
+                        if (otherId == null || seen.has(otherId)) continue;
+                        const other = activePage.shapes.find((x) => x.id === otherId);
+                        if (!other) continue;
+                        seen.add(otherId);
+                        const item = {
+                          shape: other,
+                          cableType: String(conn.cable_type || conn.media || "Cat6"),
+                          lengthM: conn.length_meters ?? null,
+                        };
+                        if (isSwitchShape(other)) connectedSwitches.push(item);
+                        else if (isCameraShape(other)) connectedCameras.push(item);
+                        else connectedOthers.push(item);
+                      }
+                      const childSwitches = activePage.shapes.filter(
+                        (s) => isSwitchShape(s) && s.id !== singleSelectedShape.id && s.meta?.parent_switch_id === singleSelectedShape.id,
+                      );
+                      return (
+                        <div
+                          className="prop-section"
+                          style={{
+                            marginTop: 8,
+                            padding: 8,
+                            borderRadius: 8,
+                            border: singleSelectedShape.meta?.is_main_switch ? "1px solid #F59E0B" : "1px solid var(--border)",
+                            background: "var(--panel-alt, rgba(15,23,42,0.35))",
+                          }}
+                        >
+                          <div className="prop-title" style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                            <span>🔀 {lang === "fa" ? "اتصالات سوئیچ و سوئیچ مادر" : "Switch Topology & Main Switch"}</span>
+                            {singleSelectedShape.meta?.is_main_switch && (
+                              <span style={{ fontSize: 10, padding: "1px 6px", borderRadius: 99, background: "rgba(245,158,11,0.2)", color: "#FBBF24", border: "1px solid rgba(245,158,11,0.45)" }}>
+                                ★ {lang === "fa" ? "مادر" : "MAIN"}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="prop-row">
+                            <span>{lang === "fa" ? "سوئیچ مادر / اصلی" : "Main / Core Switch"}</span>
+                            <input
+                              type="checkbox"
+                              checked={Boolean(singleSelectedShape.meta?.is_main_switch)}
+                              onChange={(e) => {
+                                const isMain = e.target.checked;
+                                mutateActivePage((p) => ({
+                                  ...p,
+                                  shapes: p.shapes.map((s) =>
+                                    s.id === singleSelectedShape.id
+                                      ? {
+                                          ...s,
+                                          meta: {
+                                            ...s.meta,
+                                            is_main_switch: isMain,
+                                            parent_switch_id: isMain ? null : (s.meta?.parent_switch_id ?? null),
+                                          },
+                                        }
+                                      : s
+                                  ),
+                                }));
+                              }}
+                            />
+                          </div>
+
+                          <div className="prop-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 4 }}>
+                            <span style={{ fontSize: 11, color: "var(--muted)" }}>
+                              {lang === "fa" ? "سوئیچ مادر / بالادستی:" : "Parent / Main Switch:"}
+                            </span>
+                            <select
+                              className="select"
+                              value={singleSelectedShape.meta?.parent_switch_id ?? ""}
+                              onChange={(e) => {
+                                const parentId = e.target.value ? Number(e.target.value) : null;
+                                mutateActivePage((p) => ({
+                                  ...p,
+                                  shapes: p.shapes.map((s) =>
+                                    s.id === singleSelectedShape.id
+                                      ? { ...s, meta: { ...s.meta, parent_switch_id: parentId } }
+                                      : s
+                                  ),
+                                }));
+                              }}
+                            >
+                              <option value="">{lang === "fa" ? "— بدون سوئیچ مادر (مستقل) —" : "— None (Standalone) —"}</option>
+                              {otherSwitches.map((sw) => (
+                                <option key={sw.id} value={sw.id}>
+                                  {sw.meta?.is_main_switch ? "★ " : ""}
+                                  {shapeDisplayLabel(sw)}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 6, fontSize: 11 }}>
+                            <div style={{ fontWeight: 600, color: "var(--muted)" }}>
+                              🔀 {lang === "fa" ? `سوئیچ‌های متصل (${connectedSwitches.length})` : `Connected Switches (${connectedSwitches.length})`}
+                            </div>
+                            {connectedSwitches.length === 0 ? (
+                              <div style={{ fontSize: 10.5, color: "var(--muted)", opacity: 0.8 }}>
+                                {lang === "fa" ? "هیچ سوئیچی متصل نیست" : "No connected switches"}
+                              </div>
+                            ) : (
+                              connectedSwitches.map(({ shape: o, cableType, lengthM }) => (
+                                <button
+                                  key={o.id}
+                                  type="button"
+                                  className="btn"
+                                  style={{ justifyContent: "space-between", fontSize: 10.5, padding: "3px 6px", textAlign: "start" }}
+                                  onClick={() => {
+                                    setSelectedConnId(null);
+                                    setSelectedIds(new Set([o.id]));
+                                  }}
+                                >
+                                  <span>
+                                    {o.meta?.is_main_switch ? "★ " : ""}
+                                    {shapeDisplayLabel(o)}
+                                    {singleSelectedShape.meta?.parent_switch_id === o.id ? (lang === "fa" ? " (مادر)" : " (Parent)") : ""}
+                                  </span>
+                                  <span style={{ color: "var(--muted)", fontVariantNumeric: "tabular-nums" }}>
+                                    {cableType}{lengthM != null ? ` · ${lengthM.toFixed(1)}m` : ""}
+                                  </span>
+                                </button>
+                              ))
+                            )}
+                          </div>
+
+                          <div style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 6, fontSize: 11 }}>
+                            <div style={{ fontWeight: 600, color: "var(--muted)" }}>
+                              📷 {lang === "fa" ? `دوربین‌های متصل (${connectedCameras.length})` : `Connected Cameras (${connectedCameras.length})`}
+                            </div>
+                            {connectedCameras.length === 0 ? (
+                              <div style={{ fontSize: 10.5, color: "var(--muted)", opacity: 0.8 }}>
+                                {lang === "fa" ? "هیچ دوربینی متصل نیست" : "No connected cameras"}
+                              </div>
+                            ) : (
+                              <div style={{ display: "flex", flexDirection: "column", gap: 3, maxHeight: 140, overflowY: "auto" }}>
+                                {connectedCameras.map(({ shape: cam, cableType, lengthM }) => (
+                                  <button
+                                    key={cam.id}
+                                    type="button"
+                                    className="btn"
+                                    style={{ justifyContent: "space-between", fontSize: 10.5, padding: "3px 6px", textAlign: "start" }}
+                                    onClick={() => {
+                                      setSelectedConnId(null);
+                                      setSelectedIds(new Set([cam.id]));
+                                    }}
+                                  >
+                                    <span>{shapeDisplayLabel(cam)}</span>
+                                    <span style={{ color: "var(--muted)", fontVariantNumeric: "tabular-nums" }}>
+                                      {cableType}{lengthM != null ? ` · ${lengthM.toFixed(1)}m` : ""}
+                                    </span>
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+
+                          {childSwitches.length > 0 && (
+                            <div style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 6, fontSize: 11 }}>
+                              <div style={{ fontWeight: 600, color: "var(--muted)" }}>
+                                ↓ {lang === "fa" ? `سوئیچ‌های زیرمجموعه (${childSwitches.length})` : `Child Switches (${childSwitches.length})`}
+                              </div>
+                              <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                                {childSwitches.map((ch) => (
+                                  <button
+                                    key={ch.id}
+                                    type="button"
+                                    className="btn"
+                                    style={{ fontSize: 10.5, padding: "2px 6px" }}
+                                    onClick={() => {
+                                      setSelectedConnId(null);
+                                      setSelectedIds(new Set([ch.id]));
+                                    }}
+                                  >
+                                    {shapeDisplayLabel(ch)}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {connectedOthers.length > 0 && (
+                            <div style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 6, fontSize: 11 }}>
+                              <div style={{ fontWeight: 600, color: "var(--muted)" }}>
+                                🖥 {lang === "fa" ? `سایر تجهیزات متصل (${connectedOthers.length})` : `Other Connected Devices (${connectedOthers.length})`}
+                              </div>
+                              {connectedOthers.map(({ shape: dev, cableType, lengthM }) => (
+                                <button
+                                  key={dev.id}
+                                  type="button"
+                                  className="btn"
+                                  style={{ justifyContent: "space-between", fontSize: 10.5, padding: "3px 6px", textAlign: "start" }}
+                                  onClick={() => {
+                                    setSelectedConnId(null);
+                                    setSelectedIds(new Set([dev.id]));
+                                  }}
+                                >
+                                  <span>{shapeDisplayLabel(dev)}</span>
+                                  <span style={{ color: "var(--muted)", fontVariantNumeric: "tabular-nums" }}>
+                                    {cableType}{lengthM != null ? ` · ${lengthM.toFixed(1)}m` : ""}
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                     {singleSelectedShape.fov ? (
                       <>
                         <div className="prop-row">
