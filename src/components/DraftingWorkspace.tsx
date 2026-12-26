@@ -35,12 +35,27 @@ export interface CadToNetworkPayload {
   pixelsPerMeter: number;
 }
 
+export interface CadSwitchTopologyItem {
+  id: number;
+  name: string;
+  isMainSwitch: boolean;
+  parentSwitchId: number | null;
+  parentSwitchName: string | null;
+  connectedSwitches: { id: number; name: string; isMain: boolean; cableType: string }[];
+  connectedCameras: { id: number; name: string; cableType: string }[];
+  connectedOthers: { id: number; name: string; cableType: string }[];
+  childSwitches: { id: number; name: string }[];
+}
+
 interface DraftingWorkspaceProps {
   lang: "fa" | "en";
   themeMode: "dark" | "light";
   onSendToNetwork?: (payload: CadToNetworkPayload) => void;
   onLayerAdded?: (layerName: string) => void;
   onLayerDeleted?: (layerName: string) => void;
+  switchTopology?: CadSwitchTopologyItem[];
+  onToggleMainSwitch?: (switchId: number, isMain: boolean) => void;
+  onSetParentSwitch?: (switchId: number, parentSwitchId: number | null) => void;
 }
 
 interface Camera {
@@ -186,7 +201,7 @@ function drawArrowhead(
   ctx.fill();
 }
 
-export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, themeMode, onSendToNetwork, onLayerAdded, onLayerDeleted }) => {
+export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, themeMode, onSendToNetwork, onLayerAdded, onLayerDeleted, switchTopology = [], onToggleMainSwitch, onSetParentSwitch }) => {
   const isFa = lang === "fa";
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const cliInputRef = useRef<HTMLInputElement | null>(null);
@@ -205,7 +220,7 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, them
     modify: true,
     annotate: true,
   });
-  const [sidePanel, setSidePanel] = useState<"layers" | "properties" | "dimstyle" | "blocks" | "none">(
+  const [sidePanel, setSidePanel] = useState<"layers" | "properties" | "dimstyle" | "blocks" | "switches" | "none">(
     "layers",
   );
   const [viewMenuOpen, setViewMenuOpen] = useState<boolean>(false);
@@ -3069,8 +3084,14 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, them
     { id: "level_datum", cmd: "LEVEL_DATUM", icon: "▽", fa: "نماد تراز", en: "Level", keyHint: "LEVEL" },
   ];
 
-  const inspectorTab: "inspector" | "blocks" | "dimstyle" =
-    sidePanel === "blocks" ? "blocks" : sidePanel === "dimstyle" ? "dimstyle" : "inspector";
+  const inspectorTab: "inspector" | "blocks" | "dimstyle" | "switches" =
+    sidePanel === "blocks"
+      ? "blocks"
+      : sidePanel === "dimstyle"
+        ? "dimstyle"
+        : sidePanel === "switches"
+          ? "switches"
+          : "inspector";
 
   return (
     <div className={`cad-studio-shell ${isCanvasDark ? "canvas-dark" : "canvas-light"}`}>
@@ -3614,6 +3635,13 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, them
               >
                 {isFa ? "اندازه" : "DimStyle"}
               </button>
+              <button
+                className={`cad-insp-tab ${inspectorTab === "switches" ? "active" : ""}`}
+                onClick={() => setSidePanel("switches")}
+                title={isFa ? "اتصالات سوئیچ‌ها و سوئیچ مادر" : "Switch Topology & Main Switch"}
+              >
+                🔀 {isFa ? `سوئیچ (${switchTopology.length})` : `Switches (${switchTopology.length})`}
+              </button>
               <button className="cad-insp-close" onClick={() => setSidePanel("none")} title={isFa ? "بستن پنل" : "Close Dock"}>
                 ✕
               </button>
@@ -3829,6 +3857,95 @@ export const DraftingWorkspace: React.FC<DraftingWorkspaceProps> = ({ lang, them
                     <option value="grid">GRID</option>
                   </select>
                 </div>
+              </div>
+            )}
+
+            {inspectorTab === "switches" && (
+              <div style={{ padding: 10, display: "flex", flexDirection: "column", gap: 8, overflowY: "auto", flex: 1 }}>
+                <div style={{ fontWeight: 700, fontSize: 12 }}>
+                  🔀 {isFa ? "توپولوژی سوئیچ‌ها و سوئیچ مادر" : "Switch Topology & Main Switch"}
+                </div>
+                {switchTopology.length === 0 ? (
+                  <div style={{ fontSize: 11.5, color: "var(--muted)" }}>
+                    {isFa ? "هنوز سوئیچی در نقشه تعریف نشده است." : "No switches found in the project yet."}
+                  </div>
+                ) : (
+                  switchTopology.map((sw) => (
+                    <div
+                      key={sw.id}
+                      style={{
+                        padding: 8,
+                        borderRadius: 8,
+                        background: "var(--panel-alt)",
+                        border: sw.isMainSwitch ? "1px solid #F59E0B" : "1px solid var(--border)",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 6,
+                        fontSize: 11,
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontWeight: 700 }}>
+                        <span>{sw.isMainSwitch ? "★ " : ""}{sw.name}</span>
+                        {sw.isMainSwitch && (
+                          <span style={{ fontSize: 10, padding: "1px 6px", borderRadius: 99, background: "rgba(245,158,11,0.2)", color: "#FBBF24" }}>
+                            {isFa ? "سوئیچ مادر" : "MAIN"}
+                          </span>
+                        )}
+                      </div>
+                      {onToggleMainSwitch && (
+                        <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+                          <input
+                            type="checkbox"
+                            checked={sw.isMainSwitch}
+                            onChange={(e) => onToggleMainSwitch(sw.id, e.target.checked)}
+                          />
+                          <span>{isFa ? "سوئیچ مادر / اصلی" : "Main / Core Switch"}</span>
+                        </label>
+                      )}
+                      {onSetParentSwitch && (
+                        <label style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                          <span style={{ color: "var(--muted)", fontSize: 10.5 }}>{isFa ? "سوئیچ مادر / بالادستی:" : "Parent Switch:"}</span>
+                          <select
+                            className="select"
+                            value={sw.parentSwitchId ?? ""}
+                            onChange={(e) => onSetParentSwitch(sw.id, e.target.value ? Number(e.target.value) : null)}
+                          >
+                            <option value="">{isFa ? "— مستقل —" : "— Standalone —"}</option>
+                            {switchTopology
+                              .filter((o) => o.id !== sw.id)
+                              .map((o) => (
+                                <option key={o.id} value={o.id}>
+                                  {o.isMainSwitch ? "★ " : ""}{o.name}
+                                </option>
+                              ))}
+                          </select>
+                        </label>
+                      )}
+                      <div style={{ color: "var(--muted)" }}>
+                        🔀 {isFa ? "سوئیچ‌های متصل" : "Switches"} ({sw.connectedSwitches.length}):{" "}
+                        <span style={{ color: "var(--text)" }}>
+                          {sw.connectedSwitches.length > 0
+                            ? sw.connectedSwitches.map((x) => `${x.isMain ? "★ " : ""}${x.name}`).join("، ")
+                            : (isFa ? "—" : "None")}
+                        </span>
+                      </div>
+                      <div style={{ color: "var(--muted)" }}>
+                        📷 {isFa ? "دوربین‌های متصل" : "Cameras"} ({sw.connectedCameras.length}):{" "}
+                        <span style={{ color: "var(--text)" }}>
+                          {sw.connectedCameras.length > 0
+                            ? sw.connectedCameras.map((x) => x.name).join("، ")
+                            : (isFa ? "—" : "None")}
+                        </span>
+                      </div>
+                      {sw.childSwitches.length > 0 && (
+                        <div style={{ color: "var(--muted)" }}>
+                          ↓ {isFa ? "زیرمجموعه‌ها" : "Children"}:{" "}
+                          <span style={{ color: "var(--text)" }}>{sw.childSwitches.map((c) => c.name).join("، ")}</span>
+                        </div>
+                      )}
+                    </div>
+                  ))
+                )}
               </div>
             )}
 

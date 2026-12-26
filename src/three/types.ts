@@ -250,6 +250,8 @@ export interface DeviceMeta {
   fov_deg: number;
   range_m: number;
   tilt_deg: number;
+  is_main_switch?: boolean;
+  parent_switch_id?: number | null;
 }
 
 export interface CoverageCell {
@@ -320,6 +322,17 @@ export function isCameraNode(n: SceneNode): boolean {
       n.kind.equip === "camera_lpr" ||
       n.kind.equip === "camera_box" ||
       n.kind.equip === "camera_wireless")
+  );
+}
+
+export function isSwitchNode(n: SceneNode): boolean {
+  return (
+    n.kind.kind === "equipment" &&
+    (n.kind.equip === "switch8_poe" ||
+      n.kind.equip === "switch16" ||
+      n.kind.equip === "switch24" ||
+      n.kind.equip === "switch48_l3" ||
+      n.kind.equip === "fiber_core_switch")
   );
 }
 

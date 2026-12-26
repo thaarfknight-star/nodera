@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   computeViewProjMatrix,
   isCameraNode,
+  isSwitchNode,
   mat4Identity,
   presetOrbitForView,
   projectToScreen,
@@ -2092,6 +2093,80 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
                     );
                   })}
 
+              {/* 2b. Floating 3D Switch Badges (Main/Core Switch + Selected Switch Topology) */}
+              {scene.nodes
+                .filter((n) => n.visible && isSwitchNode(n) && (n.meta?.is_main_switch || n.id === selectedId || n.meta?.parent_switch_id))
+                .map((sw) => {
+                  const sp = projectToScreen(
+                    { x: sw.position.x, y: sw.position.y + 0.55 * equipVisualScale, z: sw.position.z },
+                    vpMatrixRef.current,
+                    canvasSize.w,
+                    canvasSize.h,
+                  );
+                  if (!sp.visible) return null;
+                  const swName = sw.meta?.label || sw.name;
+                  const isMain = Boolean(sw.meta?.is_main_switch);
+                  const parentNode = sw.meta?.parent_switch_id
+                    ? scene.nodes.find((n) => n.id === sw.meta?.parent_switch_id)
+                    : null;
+                  let connSw = 0;
+                  let connCam = 0;
+                  for (const cab of scene.cables) {
+                    const otherId = cab.from_id === sw.id ? cab.to_id : cab.to_id === sw.id ? cab.from_id : null;
+                    if (otherId == null) continue;
+                    const other = scene.nodes.find((n) => n.id === otherId);
+                    if (!other) continue;
+                    if (isSwitchNode(other)) connSw += 1;
+                    else if (isCameraNode(other)) connCam += 1;
+                  }
+                  const isSelSw = sw.id === selectedId;
+                  const titleText = isMain
+                    ? `${isFa ? "★ سوئیچ مادر" : "★ MAIN"} · ${swName}`
+                    : swName;
+                  const subParts: string[] = [];
+                  if (parentNode) subParts.push(`↑ ${parentNode.meta?.label || parentNode.name}`);
+                  if (isSelSw || isMain) subParts.push(`🔀 ${connSw} · 📷 ${connCam}`);
+                  const subText = subParts.join("  ");
+                  const boxW = Math.max(92, Math.min(220, Math.max(titleText.length, subText.length) * 6.4 + 18));
+                  const boxH = subText ? 30 : 18;
+                  return (
+                    <g key={`sw-badge-3d-${sw.id}`} pointerEvents="none">
+                      <rect
+                        x={sp.x - boxW / 2}
+                        y={sp.y - boxH - 6}
+                        width={boxW}
+                        height={boxH}
+                        rx={6}
+                        fill={isMain ? "rgba(120, 53, 15, 0.90)" : "rgba(15, 23, 42, 0.88)"}
+                        stroke={isMain ? "#FBBF24" : isSelSw ? "#38BDF8" : "#64748B"}
+                        strokeWidth={isSelSw || isMain ? 1.4 : 1}
+                      />
+                      <text
+                        x={sp.x}
+                        y={sp.y - boxH + 6}
+                        textAnchor="middle"
+                        fontSize={9.5}
+                        fontWeight={700}
+                        fill={isMain ? "#FDE68A" : "#F8FAFC"}
+                      >
+                        {titleText}
+                      </text>
+                      {subText && (
+                        <text
+                          x={sp.x}
+                          y={sp.y - boxH + 19}
+                          textAnchor="middle"
+                          fontSize={8.5}
+                          fontWeight={600}
+                          fill={isMain ? "#FEF3C7" : "#7DD3FC"}
+                        >
+                          {subText}
+                        </text>
+                      )}
+                    </g>
+                  );
+                })}
+
               {/* 3. Interactive 3D Cable Runs (Direct Mouse-Drag Waypoints + Drag-to-Insert +) */}
               {scene.cables.map((cab) => {
                 const activePts3d =
@@ -3367,6 +3442,198 @@ export const Viewport3DWorkspace: React.FC<Viewport3DWorkspaceProps> = ({ lang, 
                     </label>
                   </>
                 )}
+                {scene && isSwitchNode(selectedNode) && (() => {
+                  const allSwitches3d = scene.nodes
+                    .filter((n) => isSwitchNode(n) && n.id !== selectedNode.id)
+                    .sort((a, b) => Number(Boolean(b.meta?.is_main_switch)) - Number(Boolean(a.meta?.is_main_switch)));
+                  const connectedSwitches: { node: SceneNode; cableType: string; lengthM: number }[] = [];
+                  const connectedCameras: { node: SceneNode; cableType: string; lengthM: number }[] = [];
+                  const connectedOthers: { node: SceneNode; cableType: string; lengthM: number }[] = [];
+                  const seenIds = new Set<number>();
+                  for (const cab of scene.cables) {
+                    const otherId = cab.from_id === selectedNode.id ? cab.to_id : cab.to_id === selectedNode.id ? cab.from_id : null;
+                    if (otherId == null || seenIds.has(otherId)) continue;
+                    const other = scene.nodes.find((n) => n.id === otherId);
+                    if (!other) continue;
+                    seenIds.add(otherId);
+                    const entry = { node: other, cableType: cab.cable_type || "Cat6", lengthM: cab.length_m };
+                    if (isSwitchNode(other)) connectedSwitches.push(entry);
+                    else if (isCameraNode(other)) connectedCameras.push(entry);
+                    else connectedOthers.push(entry);
+                  }
+                  const childSwitches = scene.nodes.filter(
+                    (n) => isSwitchNode(n) && n.id !== selectedNode.id && n.meta?.parent_switch_id === selectedNode.id,
+                  );
+                  return (
+                    <div
+                      style={{
+                        marginTop: 6,
+                        padding: 8,
+                        borderRadius: 8,
+                        background: "var(--panel-alt)",
+                        border: selectedNode.meta?.is_main_switch ? "1px solid #F59E0B" : "1px solid var(--border)",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 7,
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontWeight: 700, fontSize: 11.5 }}>
+                        <span>🔀 {isFa ? "اتصالات سوئیچ و سوئیچ مادر" : "Switch Topology & Main Switch"}</span>
+                        {selectedNode.meta?.is_main_switch && (
+                          <span style={{ fontSize: 10, padding: "1px 6px", borderRadius: 99, background: "rgba(245,158,11,0.2)", color: "#FBBF24", border: "1px solid rgba(245,158,11,0.45)" }}>
+                            ★ {isFa ? "سوئیچ مادر" : "MAIN"}
+                          </span>
+                        )}
+                      </div>
+
+                      <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, cursor: "pointer" }}>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(selectedNode.meta?.is_main_switch)}
+                          onChange={(e) =>
+                            void invoke("n3d_update_meta", {
+                              id: selectedNode.id,
+                              meta: {
+                                ...selectedNode.meta,
+                                is_main_switch: e.target.checked,
+                                parent_switch_id: e.target.checked ? null : (selectedNode.meta?.parent_switch_id ?? null),
+                              },
+                            }).then(() => refreshScene())
+                          }
+                        />
+                        <span>{isFa ? "تنظیم به‌عنوان سوئیچ مادر / اصلی" : "Set as Main / Core Switch"}</span>
+                      </label>
+
+                      <label style={{ display: "flex", flexDirection: "column", gap: 3, fontSize: 11 }}>
+                        <span style={{ color: "var(--muted)" }}>{isFa ? "سوئیچ مادر / بالادستی:" : "Parent / Main Switch:"}</span>
+                        <select
+                          className="select"
+                          value={selectedNode.meta?.parent_switch_id ?? ""}
+                          onChange={(e) => {
+                            const val = e.target.value ? Number(e.target.value) : null;
+                            void invoke("n3d_update_meta", {
+                              id: selectedNode.id,
+                              meta: { ...selectedNode.meta, parent_switch_id: val },
+                            }).then(() => refreshScene());
+                          }}
+                        >
+                          <option value="">{isFa ? "— بدون سوئیچ مادر (مستقل) —" : "— None (Standalone) —"}</option>
+                          {allSwitches3d.map((sw) => (
+                            <option key={sw.id} value={sw.id}>
+                              {sw.meta?.is_main_switch ? "★ " : ""}
+                              {sw.meta?.label || sw.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <div style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 11 }}>
+                        <div style={{ fontWeight: 600, color: "var(--muted)" }}>
+                          🔀 {isFa ? `سوئیچ‌های متصل (${connectedSwitches.length})` : `Connected Switches (${connectedSwitches.length})`}
+                        </div>
+                        {connectedSwitches.length === 0 ? (
+                          <div style={{ fontSize: 10.5, color: "var(--muted)", opacity: 0.8 }}>
+                            {isFa ? "هیچ سوئیچی با کابل متصل نیست" : "No switches connected via cable"}
+                          </div>
+                        ) : (
+                          <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                            {connectedSwitches.map(({ node: other, cableType, lengthM }) => (
+                              <button
+                                key={other.id}
+                                type="button"
+                                className="btn"
+                                style={{ justifyContent: "space-between", fontSize: 10.5, padding: "3px 6px", textAlign: "start" }}
+                                onClick={() => setSelectedId(other.id)}
+                              >
+                                <span>
+                                  {other.meta?.is_main_switch ? "★ " : ""}
+                                  {other.meta?.label || other.name}
+                                  {selectedNode.meta?.parent_switch_id === other.id ? (isFa ? " (مادر)" : " (Parent)") : ""}
+                                </span>
+                                <span style={{ color: "var(--muted)", fontVariantNumeric: "tabular-nums" }}>
+                                  {cableType} · {lengthM.toFixed(1)}m
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      <div style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 11 }}>
+                        <div style={{ fontWeight: 600, color: "var(--muted)" }}>
+                          📷 {isFa ? `دوربین‌های متصل (${connectedCameras.length})` : `Connected Cameras (${connectedCameras.length})`}
+                        </div>
+                        {connectedCameras.length === 0 ? (
+                          <div style={{ fontSize: 10.5, color: "var(--muted)", opacity: 0.8 }}>
+                            {isFa ? "هیچ دوربینی متصل نیست" : "No cameras connected"}
+                          </div>
+                        ) : (
+                          <div style={{ display: "flex", flexDirection: "column", gap: 3, maxHeight: 130, overflowY: "auto" }}>
+                            {connectedCameras.map(({ node: cam, cableType, lengthM }) => (
+                              <button
+                                key={cam.id}
+                                type="button"
+                                className="btn"
+                                style={{ justifyContent: "space-between", fontSize: 10.5, padding: "3px 6px", textAlign: "start" }}
+                                onClick={() => setSelectedId(cam.id)}
+                              >
+                                <span>{cam.meta?.label || cam.name}</span>
+                                <span style={{ color: "var(--muted)", fontVariantNumeric: "tabular-nums" }}>
+                                  {cableType} · {lengthM.toFixed(1)}m
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {childSwitches.length > 0 && (
+                        <div style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 11 }}>
+                          <div style={{ fontWeight: 600, color: "var(--muted)" }}>
+                            ↓ {isFa ? `سوئیچ‌های زیرمجموعه (${childSwitches.length})` : `Child Switches (${childSwitches.length})`}
+                          </div>
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                            {childSwitches.map((ch) => (
+                              <button
+                                key={ch.id}
+                                type="button"
+                                className="btn"
+                                style={{ fontSize: 10.5, padding: "2px 6px" }}
+                                onClick={() => setSelectedId(ch.id)}
+                              >
+                                {ch.meta?.label || ch.name}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {connectedOthers.length > 0 && (
+                        <div style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 11 }}>
+                          <div style={{ fontWeight: 600, color: "var(--muted)" }}>
+                            🖥 {isFa ? `سایر تجهیزات متصل (${connectedOthers.length})` : `Other Connected Devices (${connectedOthers.length})`}
+                          </div>
+                          <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                            {connectedOthers.map(({ node: dev, cableType, lengthM }) => (
+                              <button
+                                key={dev.id}
+                                type="button"
+                                className="btn"
+                                style={{ justifyContent: "space-between", fontSize: 10.5, padding: "3px 6px", textAlign: "start" }}
+                                onClick={() => setSelectedId(dev.id)}
+                              >
+                                <span>{dev.meta?.label || dev.name}</span>
+                                <span style={{ color: "var(--muted)", fontVariantNumeric: "tabular-nums" }}>
+                                  {cableType} · {lengthM.toFixed(1)}m
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
 
               <div style={{ borderTop: "1px solid var(--border)", paddingTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>

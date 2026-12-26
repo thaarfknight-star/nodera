@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.33.0] - 2026-12-26
+
+### Added
+- **Switch Connections Inspector & Main/Parent Switch Across All Modes**: Selecting any switch in **2D Map**, **2D Network**, or **3D Viewport** now displays all connected **Switches**, **Cameras**, **Child Switches**, and **Other Devices** (with cable type, length, and 1-click selection), plus controls to designate a switch as the **Main / Core Switch (`★ MAIN`)** and assign its **Parent / Uplink Switch (`↑ Parent`)**.
+- **On-Canvas & 3D Floating Switch Badges**: Switches marked as Main/Core Switch display a gold `★ MAIN` badge across Map, Network, and 3D views alongside parent uplink and live connected switch/camera counts.
+- **CAD / Drafting Mode Switch Topology Tab**: Added a dedicated `Switches` tab to the Technical Drafting right inspector dock so Main Switch status, parent hierarchy, and connected switches/cameras remain visible and editable in CAD mode as well.
+
 ## [1.32.1] - 2026-12-16
 
 ### Fixed
