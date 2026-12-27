@@ -1809,6 +1809,8 @@ pub fn run() {
             n3d_export_gltf,
             n3d_export_scene_json,
             n3d_import_scene_json,
+            nai_analyze_vector_plan,
+            nai_analyze_raster_plan,
             import_vsdx_dialog,
             export_vsdx_dialog,
             export_diagram_dialog,
@@ -1836,6 +1838,16 @@ pub fn run() {
         log_startup_message("FATAL", &details);
         show_native_error_dialog("Nodera Startup Error", &details);
     }
+}
+
+#[tauri::command]
+fn nai_analyze_vector_plan(input: nodera_ai::VectorFloorPlanInput) -> nodera_ai::FloorPlanAnalysis {
+    nodera_ai::analyze_vector_plan(&input)
+}
+
+#[tauri::command]
+fn nai_analyze_raster_plan(input: nodera_ai::RasterFloorPlanInput) -> nodera_ai::FloorPlanAnalysis {
+    nodera_ai::analyze_raster_plan(&input)
 }
 
 #[cfg(test)]

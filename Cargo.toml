@@ -6,6 +6,7 @@ members = [
   "crates/nodera-3d",
     "crates/nodera-render",
     "crates/nodera-io",
+    "crates/nodera-ai",
     "crates/nodera-installer-core",
     "crates/nodera-setup",
     "crates/nodera-app",

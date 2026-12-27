@@ -1,0 +1,11 @@
+[package]
+name = "nodera-ai"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Pure-Rust, offline, CPU-only floor-plan geometry analysis, CCTV DORI placement, and network BOM engine for Nodera."
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
