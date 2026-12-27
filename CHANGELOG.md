@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.34.1] - 2026-12-27
+
+### Fixed
+- **AI Auto-Placed Camera FOV Heading Direction**: Fixed a double-rotation bug when applying AI-generated cameras to the 2D Map (`rotation_deg` + `fov.heading_deg` were both set to `cam.yaw_deg`, doubling the angle and pointing FOV cones outward into walls). Cameras now set `rotation_deg: 0` with normalized `fov.heading_deg` so every FOV cone aims accurately into its room.
+- **Corner Candidate Forward Wall-Clearance Check**: Added a 1.2m forward line-of-sight probe on corner/wall camera candidates in `crates/nodera-ai` so candidate headings never graze adjacent walls.
+
 ## [1.34.0] - 2026-12-27
 
 ### Added
