@@ -20,6 +20,32 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.34.0",
+    date: "2026-12-27",
+    title: {
+      fa: "هوش مصنوعی محلی طراحی خودکار دوربین، شبکه و لیست تجهیزات (۱۰۰٪ آفلاین و بدون GPU)",
+      en: "100% Offline Local AI CCTV & Network Auto-Designer (Zero-GPU Pure Rust)",
+    },
+    features: {
+      fa: [
+        "تحلیل خودکار نقشه‌های برداری و تصویری (DWG، DXF، PDF، PNG/JPG/WEBP/SVG) با استخراج دیوارها، ستون‌ها، درها و تشخیص نوع فضاها بر اساس استاندارد IEC 62676-4 DORI",
+        "بهینه‌ساز حداقل تعداد دوربین با پرتویابی موانع (Visibility Polygon)، انتخاب خودکار نوع دوربین (Bullet/Dome/Turret/Fisheye/LPR/PTZ)، زوایای Yaw/Tilt و نقشه حرارتی پوشش و نقاط کور",
+        "محاسبه خودکار شبکه و BOM دوزبانه: خوشه‌بندی سوئیچ‌های PoE با محدودیت ۹۰ متر Cat6 و ۲۰٪ پورت رزرو، سوئیچ مادر SW-CORE-01 (★ MAIN) با آپلینک فیبر نوری، Wi-Fi AP اختیاری، محاسبه NVR، هارد، UPS و رک + خروجی CSV",
+        "رابط کاربری دوحالته (⚡ طراحی تک‌کلیک + 🧭 ویزارد مرحله‌به‌مرحله) با انتخاب خودکار یا دستی اتاق سرور روی نقشه و اعمال مستقیم و ۱۰۰٪ قابل ادیت در نقشه ۲بعدی و نمای سه‌بعدی (3D)",
+      ],
+      en: [
+        "Automatic vector & raster floor-plan analysis (DWG, DXF, PDF, PNG/JPG/WEBP/SVG) extracting walls, columns, doors, space types, and IEC 62676-4 DORI targets",
+        "Minimum-camera placement optimizer with wall/column visibility raycasting, Set-Cover + redundancy pruning, auto camera types & yaw/tilt angles, and DORI/blind-spot heatmap",
+        "Automatic network topology & bilingual BOM solver: PoE switch clustering (90m Cat6, 20% spare, watt budget), Main Switch (★ MAIN) with FiberSM uplinks, optional Wi-Fi 6 APs, NVR/HDD/UPS/Rack sizing & CSV export",
+        "Dual-mode AI Auto-Designer UI (⚡ 1-Click Auto + 🧭 Step-by-Step Wizard) with Auto/Manual Server Room picker and direct editable apply to 2D Map & 3D Scene",
+      ],
+    },
+    fixes: {
+      fa: [],
+      en: [],
+    },
+  },
+  {
     version: "1.29.0",
     date: "2026-12-15",
     title: {
