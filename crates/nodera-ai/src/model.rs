@@ -139,17 +139,14 @@ pub struct DetectedZone {
     pub is_server_room_candidate: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
 pub enum ServerRoomMode {
+    #[default]
     AutoSuggest,
-    UserSpecified { point: Point2 },
-}
-
-impl Default for ServerRoomMode {
-    fn default() -> Self {
-        Self::AutoSuggest
-    }
+    UserSpecified {
+        point: Point2,
+    },
 }
 
 /// Raw vector primitive fed from DXF, DWG, SVG, or Nodera CAD documents.
