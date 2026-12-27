@@ -325,3 +325,179 @@ pub struct CameraPlacementPlan {
     pub total_poe_watts: f64,
     pub total_bitrate_mbps: f64,
 }
+
+// ============================================================================
+// Phase 3: Automatic Network Topology & BOM Solver
+// ============================================================================
+
+fn default_retention_days() -> u32 {
+    30
+}
+fn default_max_cat6_run() -> f64 {
+    90.0
+}
+fn default_spare_port_percent() -> f64 {
+    20.0
+}
+fn default_ups_backup_minutes() -> u32 {
+    30
+}
+fn default_ups_power_factor() -> f64 {
+    0.7
+}
+fn default_ups_safety_margin() -> f64 {
+    1.25
+}
+fn default_wifi_range() -> f64 {
+    16.0
+}
+fn default_cable_slack() -> f64 {
+    1.20
+}
+fn default_hdd_drive_tb() -> u32 {
+    8
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NetworkBomConfig {
+    #[serde(default = "default_retention_days")]
+    pub retention_days: u32,
+    #[serde(default = "default_max_cat6_run")]
+    pub max_cat6_run_m: f64,
+    #[serde(default = "default_spare_port_percent")]
+    pub spare_port_percent: f64,
+    #[serde(default = "default_ups_backup_minutes")]
+    pub ups_backup_minutes: u32,
+    #[serde(default = "default_ups_power_factor")]
+    pub ups_power_factor: f64,
+    #[serde(default = "default_ups_safety_margin")]
+    pub ups_safety_margin: f64,
+    #[serde(default)]
+    pub include_wifi_aps: bool,
+    #[serde(default = "default_wifi_range")]
+    pub wifi_target_range_m: f64,
+    #[serde(default = "default_cable_slack")]
+    pub cable_slack_factor: f64,
+    #[serde(default = "default_hdd_drive_tb")]
+    pub hdd_drive_tb: u32,
+}
+
+impl Default for NetworkBomConfig {
+    fn default() -> Self {
+        Self {
+            retention_days: default_retention_days(),
+            max_cat6_run_m: default_max_cat6_run(),
+            spare_port_percent: default_spare_port_percent(),
+            ups_backup_minutes: default_ups_backup_minutes(),
+            ups_power_factor: default_ups_power_factor(),
+            ups_safety_margin: default_ups_safety_margin(),
+            include_wifi_aps: false,
+            wifi_target_range_m: default_wifi_range(),
+            cable_slack_factor: default_cable_slack(),
+            hdd_drive_tb: default_hdd_drive_tb(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlacedSwitch {
+    pub id: u32,
+    pub label: String,
+    pub is_main: bool,
+    pub position: Point2,
+    pub mount_height_m: f64,
+    pub port_count: u16,
+    pub used_ports: u16,
+    pub spare_ports: u16,
+    pub poe_budget_watts: f64,
+    pub poe_used_watts: f64,
+    pub uplink_type: String,
+    pub parent_switch_id: Option<u32>,
+    pub connected_camera_ids: Vec<u32>,
+    pub connected_ap_ids: Vec<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlacedAccessPoint {
+    pub id: u32,
+    pub label: String,
+    pub position: Point2,
+    pub mount_height_m: f64,
+    pub zone_id: Option<u32>,
+    pub poe_watts: f64,
+    pub effective_radius_m: f64,
+    pub switch_id: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlacedCableRun {
+    pub id: u32,
+    pub from_label: String,
+    pub to_label: String,
+    pub cable_type: String,
+    pub waypoints: Vec<Point2>,
+    pub length_m: f64,
+    pub exceeds_cat6_limit: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NvrSpec {
+    pub channels: u16,
+    pub used_channels: u16,
+    pub total_bitrate_mbps: f64,
+    pub retention_days: u32,
+    pub required_storage_tb: f64,
+    pub recommended_hdd_count: u16,
+    pub hdd_drive_tb: u32,
+    pub total_installed_tb: u32,
+    pub power_watts: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UpsSpec {
+    pub total_load_watts: f64,
+    pub recommended_va: u32,
+    pub backup_minutes: u32,
+    pub rack_units: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RackSpec {
+    pub server_room_position: Point2,
+    pub server_room_source: String,
+    pub used_u: u16,
+    pub recommended_rack_u: u16,
+    pub patch_panels: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BomLineItem {
+    pub category: String,
+    pub item_en: String,
+    pub item_fa: String,
+    pub spec: String,
+    pub quantity: u32,
+    pub unit: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NetworkBomPlan {
+    pub server_room_position: Point2,
+    pub switches: Vec<PlacedSwitch>,
+    pub access_points: Vec<PlacedAccessPoint>,
+    pub cables: Vec<PlacedCableRun>,
+    pub nvr: NvrSpec,
+    pub ups: UpsSpec,
+    pub rack: RackSpec,
+    pub total_cat6_m: f64,
+    pub total_fiber_sm_m: f64,
+    pub bom: Vec<BomLineItem>,
+}
+
+/// Complete 1-Click end-to-end AI design bundle (Geometry + Cameras + Network/BOM).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FullAiDesignPlan {
+    pub analysis: FloorPlanAnalysis,
+    pub cameras: CameraPlacementPlan,
+    pub network_bom: NetworkBomPlan,
+}
