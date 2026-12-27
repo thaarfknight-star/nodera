@@ -131,7 +131,8 @@ fn binarize_floor_plan(luma: &[u8]) -> (Vec<bool>, u8) {
     let mut w_b = 0.0f64;
     let mut sum_b = 0.0f64;
     let mut best_var = -1.0f64;
-    let mut best_t = 128u8;
+    let mut best_t_lo = 128usize;
+    let mut best_t_hi = 128usize;
 
     for (t, &count) in hist.iter().enumerate() {
         w_b += count as f64;
@@ -147,16 +148,20 @@ fn binarize_floor_plan(luma: &[u8]) -> (Vec<bool>, u8) {
         let m_f = (sum_all as f64 - sum_b) / w_f;
         let diff = m_b - m_f;
         let between = w_b * w_f * diff * diff;
-        if between > best_var {
+        if between > best_var + 1e-6 {
             best_var = between;
-            best_t = t as u8;
+            best_t_lo = t;
+            best_t_hi = t;
+        } else if (between - best_var).abs() <= 1e-6 {
+            best_t_hi = t;
         }
     }
 
+    let best_t = ((best_t_lo + best_t_hi) / 2) as u8;
     let mask = if dark_background {
         luma.iter().map(|&p| p > best_t).collect()
     } else {
-        luma.iter().map(|&p| p < best_t).collect()
+        luma.iter().map(|&p| p <= best_t).collect()
     };
     (mask, best_t)
 }

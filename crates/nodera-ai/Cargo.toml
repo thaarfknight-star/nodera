@@ -8,4 +8,3 @@ description = "Pure-Rust, offline, CPU-only floor-plan geometry analysis, CCTV D
 
 [dependencies]
 serde = { workspace = true }
-serde_json = { workspace = true }
