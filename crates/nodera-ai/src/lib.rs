@@ -4,11 +4,14 @@
 //! and automatic space/zone classification with IEC 62676-4 DORI targets and
 //! user-selectable Monitoring / Server Room placement (`AutoSuggest` or `UserSpecified`).
 
+pub mod camera_optimizer;
 pub mod model;
 pub mod raster_parser;
 pub mod vector_parser;
+pub mod visibility;
 pub mod zone_classifier;
 
+pub use camera_optimizer::optimize_camera_placement;
 pub use model::*;
 pub use raster_parser::analyze_raster_plan;
 pub use vector_parser::analyze_vector_plan;
@@ -134,5 +137,108 @@ mod tests {
             !analysis.zones.is_empty(),
             "expected at least 1 interior zone"
         );
+    }
+
+    #[test]
+    fn visibility_respects_wall_and_column_occlusion_and_dori_ppm() {
+        let walls = vec![WallSegment {
+            id: 1,
+            start: Point2::new(5.0, 0.0),
+            end: Point2::new(5.0, 10.0),
+            thickness_m: 0.2,
+            is_exterior: false,
+        }];
+        let columns = vec![ColumnObstacle {
+            id: 1,
+            center: Point2::new(2.5, 5.0),
+            width_m: 0.8,
+            depth_m: 0.8,
+        }];
+
+        // Wall blocks line of sight between x=1 and x=8.
+        assert!(!visibility::has_line_of_sight(
+            Point2::new(1.0, 5.0),
+            Point2::new(8.0, 5.0),
+            &walls,
+            &columns,
+        ));
+        // Column blocks line of sight between (1,5) and (4,5).
+        assert!(!visibility::has_line_of_sight(
+            Point2::new(1.0, 5.0),
+            Point2::new(4.0, 5.0),
+            &walls,
+            &columns,
+        ));
+        // Clear line of sight along y=2.
+        assert!(visibility::has_line_of_sight(
+            Point2::new(1.0, 2.0),
+            Point2::new(4.0, 2.0),
+            &walls,
+            &columns,
+        ));
+
+        // 4MP (2560px) Bullet (78 deg FOV) at 4m achieves Identification (>=250 px/m).
+        let prof = visibility::CameraProfile::for_kind(RecommendedCameraKind::Bullet, 3.0, 2560);
+        let ppm_near = visibility::camera_ppm_at_point(
+            Point2::new(0.5, 2.0),
+            0.0,
+            prof,
+            Point2::new(4.0, 2.0),
+            &walls,
+            &columns,
+        );
+        assert!(
+            ppm_near >= DoriLevel::Identification.target_ppm(),
+            "expected >= 250 px/m at 3.5m, got {ppm_near}"
+        );
+    }
+
+    #[test]
+    fn optimizer_places_minimum_cameras_with_high_coverage_and_heatmap() {
+        let segments = vec![
+            seg(0.0, 0.0, 20.0, 0.0, "A-WALL"),
+            seg(0.0, 0.0, 0.0, 12.0, "A-WALL"),
+            seg(20.0, 0.0, 20.0, 12.0, "A-WALL"),
+            seg(0.0, 12.0, 9.4, 12.0, "A-WALL"),
+            seg(10.6, 12.0, 20.0, 12.0, "A-WALL"),
+            seg(0.0, 8.0, 8.0, 8.0, "A-WALL"),
+            seg(9.2, 8.0, 20.0, 8.0, "A-WALL"),
+            seg(12.0, 0.0, 12.0, 8.0, "A-WALL"),
+            seg(6.0, 4.0, 6.6, 4.0, "A-COLUMN"),
+        ];
+
+        let analysis = analyze_vector_plan(&VectorFloorPlanInput {
+            segments,
+            unit_to_meters: 1.0,
+            server_room_mode: ServerRoomMode::AutoSuggest,
+        });
+
+        let plan = optimize_camera_placement(&analysis, &CameraOptimizerConfig::default());
+        assert!(
+            plan.total_cameras >= 2,
+            "expected at least 2 cameras for multi-room plan"
+        );
+        assert!(
+            plan.total_cameras <= 10,
+            "expected minimum optimized camera count, got {}",
+            plan.total_cameras
+        );
+        assert!(
+            plan.coverage_percent >= 85.0,
+            "expected >= 85% coverage, got {}%",
+            plan.coverage_percent
+        );
+        assert!(
+            plan.door_coverage_percent >= 90.0,
+            "expected >= 90% doorway coverage, got {}%",
+            plan.door_coverage_percent
+        );
+        assert!(!plan.heatmap.cells.is_empty());
+        assert!(plan.total_poe_watts > 0.0);
+        assert!(plan.total_bitrate_mbps > 0.0);
+        for cam in &plan.cameras {
+            assert!(cam.visibility_polygon.len() >= 3);
+            assert!(cam.tilt_deg < 0.0);
+        }
     }
 }
