@@ -400,9 +400,14 @@ fn generate_candidates(
                 continue;
             }
             let base_yaw = (cy - pt.y).atan2(cx - pt.x).to_degrees();
-            // Evaluate primary aim + slight ±25° sweep for corridors and irregular rooms.
-            for delta in [0.0, -25.0, 25.0] {
+            // Evaluate primary inward aim + modest ±12° sweep, rejecting any aim blocked by a nearby wall.
+            for delta in [0.0, -12.0, 12.0] {
                 let yaw = normalize_deg(base_yaw + delta);
+                let rad = yaw.to_radians();
+                let probe = Point2::new(pt.x + rad.cos() * 1.2, pt.y + rad.sin() * 1.2);
+                if !has_line_of_sight(pt, probe, &analysis.walls, &analysis.columns) {
+                    continue;
+                }
                 cands.push(CandidateCamera {
                     pos: pt,
                     yaw_deg: yaw,

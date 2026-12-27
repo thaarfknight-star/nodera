@@ -20,6 +20,28 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.34.1",
+    date: "2026-12-27",
+    title: {
+      fa: "اصلاح جهت مخروط دید (FOV) دوربین‌های جانمایی‌شده توسط هوش مصنوعی",
+      en: "Fix AI Auto-Placed Camera FOV Heading Direction",
+    },
+    features: {
+      fa: [],
+      en: [],
+    },
+    fixes: {
+      fa: [
+        "رفع خطای دو برابر شدن زاویه چرخش دوربین‌ها هنگام اعمال طرح هوش مصنوعی روی نقشه ۲بعدی (تنظیم rotation_deg روی 0 و اعمال دقیق زاویه روی heading_deg) تا تمام مخروط‌های FOV دقیقاً به سمت داخل اتاق‌ها و راهروها قرار بگیرند",
+        "افزودن بررسی خط دید ۱.۲ متری روبه‌جلو در بهینه‌ساز هوش مصنوعی تا هیچ کاندیدای گوشه‌ای به سمت دیوار مجاور جهت‌گیری نکند",
+      ],
+      en: [
+        "Fixed double-rotation bug when applying AI-placed cameras to 2D Map (`rotation_deg: 0` with normalized `fov.heading_deg`) so every camera FOV cone points cleanly inside its room",
+        "Added 1.2m forward line-of-sight wall-clearance check for corner camera candidates in `nodera-ai`",
+      ],
+    },
+  },
+  {
     version: "1.34.0",
     date: "2026-12-27",
     title: {

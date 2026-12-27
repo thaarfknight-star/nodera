@@ -1340,7 +1340,7 @@ export default function App() {
             kind: "Stencil",
             stencil_id: camStencil(cam.kind),
             rect: { x: pos.x - size / 2, y: pos.y - size / 2, w: size, h: size },
-            rotation_deg: cam.yaw_deg,
+            rotation_deg: 0,
             layer_id: defaultLayerId,
             group_id: null,
             text: cam.label,
@@ -1355,7 +1355,7 @@ export default function App() {
               enabled: true,
               angle_deg: cam.fov_deg,
               range_meters: cam.range_m,
-              heading_deg: cam.yaw_deg,
+              heading_deg: Math.round((((cam.yaw_deg % 360) + 360) % 360) * 10) / 10,
               color_rgba: [0, 210, 230, 58],
             },
           });
