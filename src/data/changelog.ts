@@ -20,6 +20,30 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.34.2",
+    date: "2026-12-27",
+    title: {
+      fa: "نمایش کامل تغییرات نسخه قبل از آپدیت در پنجره به‌روزرسانی",
+      en: "Show Full Bilingual Changelog Before Updating",
+    },
+    features: {
+      fa: [
+        "استخراج خودکار عنوان، ویژگی‌های جدید و رفع باگ‌های دوزبانه (فارسی و انگلیسی) در فید به‌روزرسانی (latest.json) تا پیش از دانلود و نصب نسخه جدید، تمام تغییرات به‌صورت کامل نمایش داده شوند",
+      ],
+      en: [
+        "Automatically publish structured bilingual (FA/EN) title, new features, and bug fixes into the update feed (`latest.json`) so the pre-update modal displays the full changelog before downloading and installing",
+      ],
+    },
+    fixes: {
+      fa: [
+        "رفع خطای regex در پارسر سرتیترهای مارک‌داون در `parseRemoteReleaseNotes` برای استخراج دقیق بخش فارسی و انگلیسی یادداشت‌های انتشار",
+      ],
+      en: [
+        "Fixed multiline end-of-string regex anchor in `parseRemoteReleaseNotes` heading extraction so bilingual markdown sections parse reliably",
+      ],
+    },
+  },
+  {
     version: "1.34.1",
     date: "2026-12-27",
     title: {
@@ -1363,7 +1387,7 @@ function extractMarkedLangBlock(rawNotes: string, lang: ChangelogLang): string |
   const headingLabel = lang === "fa" ? "(?:فارسی|fa)" : "(?:english|en)";
   const otherLabel = lang === "fa" ? "(?:english|en)" : "(?:فارسی|fa)";
   const headingRe = new RegExp(
-    `^#{2,3}\\s+${headingLabel}\\s*$([\\s\\S]*?)(?=^#{2,3}\\s+${otherLabel}\\s*$|$)`,
+    `^#{2,3}\\s+${headingLabel}\\s*\\n([\\s\\S]*?)(?=^#{2,3}\\s+${otherLabel}\\s*(?:\\n|$)|(?![\\s\\S]))`,
     "im"
   );
   const headingMatch = rawNotes.match(headingRe);
