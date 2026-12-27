@@ -6,6 +6,7 @@
 
 pub mod camera_optimizer;
 pub mod model;
+pub mod network_bom;
 pub mod raster_parser;
 pub mod vector_parser;
 pub mod visibility;
@@ -13,8 +14,41 @@ pub mod zone_classifier;
 
 pub use camera_optimizer::optimize_camera_placement;
 pub use model::*;
+pub use network_bom::solve_network_and_bom;
 pub use raster_parser::analyze_raster_plan;
 pub use vector_parser::analyze_vector_plan;
+
+/// Run the full 1-Click AI design pipeline on a vector floor plan.
+pub fn run_full_vector_design(
+    input: &VectorFloorPlanInput,
+    cam_cfg: &CameraOptimizerConfig,
+    net_cfg: &NetworkBomConfig,
+) -> FullAiDesignPlan {
+    let analysis = analyze_vector_plan(input);
+    let cameras = optimize_camera_placement(&analysis, cam_cfg);
+    let network_bom = solve_network_and_bom(&analysis, &cameras, net_cfg);
+    FullAiDesignPlan {
+        analysis,
+        cameras,
+        network_bom,
+    }
+}
+
+/// Run the full 1-Click AI design pipeline on a raster floor plan.
+pub fn run_full_raster_design(
+    input: &RasterFloorPlanInput,
+    cam_cfg: &CameraOptimizerConfig,
+    net_cfg: &NetworkBomConfig,
+) -> FullAiDesignPlan {
+    let analysis = analyze_raster_plan(input);
+    let cameras = optimize_camera_placement(&analysis, cam_cfg);
+    let network_bom = solve_network_and_bom(&analysis, &cameras, net_cfg);
+    FullAiDesignPlan {
+        analysis,
+        cameras,
+        network_bom,
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -240,5 +274,60 @@ mod tests {
             assert!(cam.visibility_polygon.len() >= 3);
             assert!(cam.tilt_deg < 0.0);
         }
+    }
+
+    #[test]
+    fn network_bom_clusters_long_runs_with_fiber_uplinks_and_computes_bom() {
+        // Large 140m x 40m facility so far cameras exceed 90m Cat6 limit from server room at (5, 5).
+        let segments = vec![
+            seg(0.0, 0.0, 140.0, 0.0, "A-WALL"),
+            seg(0.0, 0.0, 0.0, 40.0, "A-WALL"),
+            seg(140.0, 0.0, 140.0, 40.0, "A-WALL"),
+            seg(0.0, 40.0, 69.0, 40.0, "A-WALL"),
+            seg(71.0, 40.0, 140.0, 40.0, "A-WALL"),
+            seg(70.0, 0.0, 70.0, 36.0, "A-WALL"),
+        ];
+
+        let full = run_full_vector_design(
+            &VectorFloorPlanInput {
+                segments,
+                unit_to_meters: 1.0,
+                server_room_mode: ServerRoomMode::UserSpecified {
+                    point: Point2::new(5.0, 5.0),
+                },
+            },
+            &CameraOptimizerConfig::default(),
+            &NetworkBomConfig {
+                include_wifi_aps: true,
+                ..NetworkBomConfig::default()
+            },
+        );
+
+        assert!(full.cameras.total_cameras >= 2);
+        // Must have Main Switch (`SW-CORE-01`, is_main = true) + at least 1 Access PoE Switch with FiberSM uplink.
+        assert!(
+            full.network_bom.switches.len() >= 2,
+            "expected core + access PoE switch for 140m building, got {}",
+            full.network_bom.switches.len()
+        );
+        assert!(full.network_bom.switches[0].is_main);
+        assert_eq!(full.network_bom.switches[0].label, "SW-CORE-01");
+        assert!(
+            full.network_bom.total_fiber_sm_m > 0.0,
+            "expected FiberSM backbone uplink"
+        );
+        assert!(
+            full.network_bom.total_cat6_m > 0.0,
+            "expected Cat6 camera runs"
+        );
+        assert!(
+            !full.network_bom.access_points.is_empty(),
+            "expected Wi-Fi APs when enabled"
+        );
+        assert!(full.network_bom.nvr.channels >= full.cameras.total_cameras as u16);
+        assert!(full.network_bom.nvr.recommended_hdd_count >= 1);
+        assert!(full.network_bom.ups.recommended_va >= 1000);
+        assert!(full.network_bom.rack.recommended_rack_u >= 6);
+        assert!(full.network_bom.bom.len() >= 5);
     }
 }

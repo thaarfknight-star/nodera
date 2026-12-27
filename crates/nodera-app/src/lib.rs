@@ -1812,6 +1812,9 @@ pub fn run() {
             nai_analyze_vector_plan,
             nai_analyze_raster_plan,
             nai_optimize_cameras,
+            nai_solve_network_bom,
+            nai_run_full_vector_design,
+            nai_run_full_raster_design,
             import_vsdx_dialog,
             export_vsdx_dialog,
             export_diagram_dialog,
@@ -1858,6 +1861,38 @@ fn nai_optimize_cameras(
 ) -> nodera_ai::CameraPlacementPlan {
     let cfg = config.unwrap_or_default();
     nodera_ai::optimize_camera_placement(&analysis, &cfg)
+}
+
+#[tauri::command]
+fn nai_solve_network_bom(
+    analysis: nodera_ai::FloorPlanAnalysis,
+    camera_plan: nodera_ai::CameraPlacementPlan,
+    config: Option<nodera_ai::NetworkBomConfig>,
+) -> nodera_ai::NetworkBomPlan {
+    let cfg = config.unwrap_or_default();
+    nodera_ai::solve_network_and_bom(&analysis, &camera_plan, &cfg)
+}
+
+#[tauri::command]
+fn nai_run_full_vector_design(
+    input: nodera_ai::VectorFloorPlanInput,
+    camera_config: Option<nodera_ai::CameraOptimizerConfig>,
+    network_config: Option<nodera_ai::NetworkBomConfig>,
+) -> nodera_ai::FullAiDesignPlan {
+    let cam_cfg = camera_config.unwrap_or_default();
+    let net_cfg = network_config.unwrap_or_default();
+    nodera_ai::run_full_vector_design(&input, &cam_cfg, &net_cfg)
+}
+
+#[tauri::command]
+fn nai_run_full_raster_design(
+    input: nodera_ai::RasterFloorPlanInput,
+    camera_config: Option<nodera_ai::CameraOptimizerConfig>,
+    network_config: Option<nodera_ai::NetworkBomConfig>,
+) -> nodera_ai::FullAiDesignPlan {
+    let cam_cfg = camera_config.unwrap_or_default();
+    let net_cfg = network_config.unwrap_or_default();
+    nodera_ai::run_full_raster_design(&input, &cam_cfg, &net_cfg)
 }
 
 #[cfg(test)]
