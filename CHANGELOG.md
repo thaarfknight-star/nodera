@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.34.0] - 2026-12-27
+
+### Added
+- **Local AI CCTV & Network Auto-Designer (`crates/nodera-ai`)**: Brand-new 100% offline, CPU-only, zero-GPU pure-Rust AI engine built from scratch for Nodera (`< 10 MB` binary target preserved).
+- **Floor-Plan Geometry & Automatic Zone Classification**: Supports vector (`DWG`, `DXF`, `CAD`, `SVG`) and raster (`PDF`, `PNG`, `JPG`, `WEBP`) floor plans; extracts walls, columns, and doors, classifies spaces (`Entrance`, `Corridor`, `Hall`, `Room`, `Parking`, `ServerRoom`), assigns **IEC 62676-4 DORI** targets, and supports both **AI Auto-Suggest** and **User-Specified** Monitoring/Server Room placement.
+- **Minimum-Camera Placement Optimizer & DORI Heatmap**: Uses 2D wall/column visibility raycasting, IEC 62676-4 PPM math, weighted Greedy Set-Cover, and redundancy pruning to compute the minimum camera count, optimal types (`Bullet`, `Dome`, `Turret`, `Fisheye360`, `LPR`, `PTZ`), yaw/tilt angles, clipped visibility polygons, and blind-spot heatmap.
+- **Automatic Network Topology & Bilingual BOM Solver**: Clusters PoE switches respecting 90m Cat6 runs, 20% spare ports, and PoE watt budgets; places `SW-CORE-01` (`★ MAIN`) in the Server Room with Single-Mode Fiber (`FiberSM`) uplinks, optional Wi-Fi 6 APs (with wall attenuation), NVR/HDD/UPS/Rack sizing, and full bilingual (`EN`/`FA`) BOM with CSV export.
+- **Dual-Mode AI Studio UI**: Accessible via `✨ AI Auto-Design` in the top bar with both **⚡ 1-Click Auto-Design** and **🧭 Step-by-Step Wizard**, live interactive preview, clickable server-room pin, per-camera toggles, and direct editable Apply to 2D Map + optional 3D scene sync.
+
 ## [1.33.0] - 2026-12-26
 
 ### Added
