@@ -25,6 +25,7 @@ nodera-cad = { path = "../nodera-cad" }
 nodera-3d = { path = "../nodera-3d" }
 nodera-render = { path = "../nodera-render" }
 nodera-io = { path = "../nodera-io" }
+nodera-ai = { path = "../nodera-ai" }
 nodera-installer-core = { path = "../nodera-installer-core" }
 serde = { workspace = true }
 serde_json = { workspace = true }
