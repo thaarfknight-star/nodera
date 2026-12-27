@@ -206,3 +206,122 @@ pub struct FloorPlanAnalysis {
     pub summary_en: String,
     pub summary_fa: String,
 }
+
+// ============================================================================
+// Phase 2: Camera Placement Optimizer & Coverage/Blind-Spot Heatmap
+// ============================================================================
+
+fn default_target_coverage() -> f64 {
+    95.0
+}
+fn default_mount_height() -> f64 {
+    3.0
+}
+fn default_resolution_px() -> u32 {
+    2560
+}
+fn default_sample_spacing() -> f64 {
+    1.2
+}
+fn default_heatmap_cell_size() -> f64 {
+    0.75
+}
+fn default_true() -> bool {
+    true
+}
+fn default_max_cameras() -> usize {
+    128
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CameraOptimizerConfig {
+    #[serde(default = "default_target_coverage")]
+    pub target_coverage_percent: f64,
+    #[serde(default = "default_mount_height")]
+    pub default_mount_height_m: f64,
+    #[serde(default = "default_resolution_px")]
+    pub default_resolution_px: u32,
+    #[serde(default = "default_sample_spacing")]
+    pub sample_spacing_m: f64,
+    #[serde(default = "default_heatmap_cell_size")]
+    pub heatmap_cell_size_m: f64,
+    #[serde(default = "default_true")]
+    pub enforce_door_identification: bool,
+    #[serde(default = "default_true")]
+    pub allow_fisheye_in_halls: bool,
+    #[serde(default = "default_max_cameras")]
+    pub max_cameras: usize,
+}
+
+impl Default for CameraOptimizerConfig {
+    fn default() -> Self {
+        Self {
+            target_coverage_percent: default_target_coverage(),
+            default_mount_height_m: default_mount_height(),
+            default_resolution_px: default_resolution_px(),
+            sample_spacing_m: default_sample_spacing(),
+            heatmap_cell_size_m: default_heatmap_cell_size(),
+            enforce_door_identification: true,
+            allow_fisheye_in_halls: true,
+            max_cameras: default_max_cameras(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlacedCamera {
+    pub id: u32,
+    pub label: String,
+    pub zone_id: Option<u32>,
+    pub zone_name_en: String,
+    pub zone_name_fa: String,
+    pub kind: RecommendedCameraKind,
+    pub position: Point2,
+    pub mount_height_m: f64,
+    pub yaw_deg: f64,
+    pub tilt_deg: f64,
+    pub fov_deg: f64,
+    pub range_m: f64,
+    pub resolution_px: u32,
+    pub target_dori: DoriLevel,
+    pub achieved_dori_at_median: DoriLevel,
+    pub poe_watts: f64,
+    pub bitrate_mbps: f64,
+    pub visibility_polygon: Vec<Point2>,
+    pub covered_area_m2: f64,
+    pub reason_en: String,
+    pub reason_fa: String,
+}
+
+/// Compact grid encoding DORI coverage per floor cell:
+/// `0` = Wall/Outside, `1` = BlindSpot, `2` = Detection, `3` = Observation,
+/// `4` = Recognition, `5` = Identification.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CoverageHeatmap {
+    pub origin: Point2,
+    pub cell_size_m: f64,
+    pub grid_w: u32,
+    pub grid_h: u32,
+    pub cells: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BlindSpotRegion {
+    pub id: u32,
+    pub center: Point2,
+    pub area_m2: f64,
+    pub zone_id: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CameraPlacementPlan {
+    pub cameras: Vec<PlacedCamera>,
+    pub total_cameras: usize,
+    pub coverage_percent: f64,
+    pub dori_compliance_percent: f64,
+    pub door_coverage_percent: f64,
+    pub heatmap: CoverageHeatmap,
+    pub blind_spots: Vec<BlindSpotRegion>,
+    pub total_poe_watts: f64,
+    pub total_bitrate_mbps: f64,
+}

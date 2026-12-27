@@ -1811,6 +1811,7 @@ pub fn run() {
             n3d_import_scene_json,
             nai_analyze_vector_plan,
             nai_analyze_raster_plan,
+            nai_optimize_cameras,
             import_vsdx_dialog,
             export_vsdx_dialog,
             export_diagram_dialog,
@@ -1848,6 +1849,15 @@ fn nai_analyze_vector_plan(input: nodera_ai::VectorFloorPlanInput) -> nodera_ai:
 #[tauri::command]
 fn nai_analyze_raster_plan(input: nodera_ai::RasterFloorPlanInput) -> nodera_ai::FloorPlanAnalysis {
     nodera_ai::analyze_raster_plan(&input)
+}
+
+#[tauri::command]
+fn nai_optimize_cameras(
+    analysis: nodera_ai::FloorPlanAnalysis,
+    config: Option<nodera_ai::CameraOptimizerConfig>,
+) -> nodera_ai::CameraPlacementPlan {
+    let cfg = config.unwrap_or_default();
+    nodera_ai::optimize_camera_placement(&analysis, &cfg)
 }
 
 #[cfg(test)]
