@@ -14,6 +14,8 @@ import { Viewport3DWorkspace } from "./components/Viewport3DWorkspace";
 import type { ExternalScene3D, SavedPlan2D } from "./three/types";
 import { FloorPlanImage } from "./components/FloorPlanImage";
 import { ZoomControls } from "./components/ZoomControls";
+import { AiAutoDesignerModal } from "./components/AiAutoDesignerModal";
+import type { AiFullDesignPlan, AiRecommendedCameraKind } from "./editor/aiTypes";
 import { clearCachedPdf, hasCachedPdf, renderPdfFloorPlanPage } from "./editor/pdfFloorPlan";
 import { renderDwgFloorPlan } from "./editor/dwgRenderer";
 import {
@@ -77,6 +79,7 @@ import type {
   PingResult,
   ConnectorKind,
   DocumentModel,
+  EquipmentMeta,
   FloorPlanUnderlay,
   GridConfig,
   LinkMedia,
@@ -280,6 +283,7 @@ export default function App() {
 
   const [isMaximized, setIsMaximized] = useState(false);
   const [showSettingsPage, setShowSettingsPage] = useState(false);
+  const [showAiModal, setShowAiModal] = useState(false);
   const [showFilePage, setShowFilePage] = useState(false);
   const [filePageTab, setFilePageTab] = useState<BackstageTab>("home");
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
@@ -1204,6 +1208,384 @@ export default function App() {
       return { ...h, present: { ...h.present, pages } };
     });
   }, []);
+
+
+  const handleApplyAiPlan = useCallback(
+    async (
+      plan: AiFullDesignPlan,
+      options: { syncTo3D: boolean; clearExisting: boolean }
+    ) => {
+      const fp =
+        activePage.floor_plan ??
+        activePage.layers.find((l) => l.visible && l.floor_plan)?.floor_plan ??
+        null;
+      const toWorld = (pt: { x: number; y: number }) => {
+        if (fp && plan.analysis.width_m > 0 && plan.analysis.depth_m > 0) {
+          return {
+            x: fp.x + (pt.x / plan.analysis.width_m) * fp.width,
+            y: fp.y + (pt.y / plan.analysis.depth_m) * fp.height,
+          };
+        }
+        const scale = cadScalePxPerM > 0 ? cadScalePxPerM : 40;
+        return { x: pt.x * scale, y: pt.y * scale };
+      };
+
+      const camStencil = (k: AiRecommendedCameraKind): string => {
+        switch (k) {
+          case "bullet":
+            return "cam_bullet";
+          case "dome":
+            return "cam_dome";
+          case "turret":
+            return "cam_turret";
+          case "fisheye360":
+            return "cam_fisheye";
+          case "lpr":
+            return "cam_lpr";
+          case "ptz":
+            return "cam_ptz";
+        }
+      };
+
+      const switchStencil = (ports: number): string => {
+        if (ports <= 8) return "switch_8p_poe";
+        if (ports <= 16) return "switch_16p";
+        if (ports <= 24) return "switch_24p_poe";
+        return "switch_48p_l3";
+      };
+
+      const rackStencil = (u: number): string => {
+        if (u <= 6) return "rack_6u_wall";
+        if (u <= 9) return "rack_9u_wall";
+        if (u <= 12) return "rack_12u_wall";
+        return "rack_42u_floor";
+      };
+
+      const baseStyle = {
+        fill: [24, 34, 52, 255] as [number, number, number, number],
+        stroke: [56, 189, 248, 255] as [number, number, number, number],
+        stroke_width: 1.5,
+        corner_radius: 6,
+        shadow: true,
+        text_color: [241, 245, 249, 255] as [number, number, number, number],
+        font_size: 11,
+        font_family: "Inter",
+        use_theme_colors: true,
+      };
+
+      const makeMeta = (name: string, extra: Partial<EquipmentMeta>): EquipmentMeta => ({
+        display_name: name,
+        ip_address: "",
+        mac_address: "",
+        model: "",
+        brand: "",
+        serial_number: "",
+        location: "",
+        vlan: "",
+        active: true,
+        rack_u_height: null,
+        power_watts: null,
+        notes: "",
+        ...extra,
+      });
+
+      mutateDoc((prev) => {
+        let nextId = prev.next_id;
+        const page = prev.pages[prev.active_page_index];
+        const defaultLayerId = page.layers[0]?.id ?? 1;
+        const newShapes: Shape[] = options.clearExisting ? [] : [...page.shapes];
+        const newConns: Connector[] = options.clearExisting ? [] : [...page.connectors];
+        const labelToShapeId = new Map<string, number>();
+
+        // 1. Switches (Main Switch first so parent_switch_id resolves cleanly)
+        const swIdMap = new Map<number, number>();
+        for (const sw of plan.network_bom.switches) {
+          const sid = nextId++;
+          swIdMap.set(sw.id, sid);
+          labelToShapeId.set(sw.label, sid);
+          const pos = toWorld(sw.position);
+          const w = 68;
+          const h = 36;
+          newShapes.push({
+            id: sid,
+            kind: "Stencil",
+            stencil_id: switchStencil(sw.port_count),
+            rect: { x: pos.x - w / 2, y: pos.y - h / 2, w, h },
+            rotation_deg: 0,
+            layer_id: defaultLayerId,
+            group_id: null,
+            text: sw.is_main ? `${sw.label} ★` : sw.label,
+            style: baseStyle,
+            meta: makeMeta(sw.label, {
+              model: `${sw.port_count}-Port PoE Switch (${sw.poe_budget_watts}W)`,
+              poe_budget_watts: sw.poe_budget_watts,
+              power_watts: sw.poe_used_watts,
+              is_main_switch: sw.is_main,
+              parent_switch_id:
+                sw.parent_switch_id != null ? (swIdMap.get(sw.parent_switch_id) ?? null) : null,
+              notes: `AI Auto-Placed | Used ${sw.used_ports}/${sw.port_count} ports`,
+            }),
+            fov: null,
+          });
+        }
+
+        // 2. Cameras
+        for (const cam of plan.cameras.cameras) {
+          const cid = nextId++;
+          labelToShapeId.set(cam.label, cid);
+          const pos = toWorld(cam.position);
+          const size = 40;
+          newShapes.push({
+            id: cid,
+            kind: "Stencil",
+            stencil_id: camStencil(cam.kind),
+            rect: { x: pos.x - size / 2, y: pos.y - size / 2, w: size, h: size },
+            rotation_deg: cam.yaw_deg,
+            layer_id: defaultLayerId,
+            group_id: null,
+            text: cam.label,
+            style: baseStyle,
+            meta: makeMeta(cam.label, {
+              model: `${cam.kind.toUpperCase()} (${cam.resolution_px}px)`,
+              location: lang === "fa" ? cam.zone_name_fa : cam.zone_name_en,
+              power_watts: cam.poe_watts,
+              notes: `DORI: ${cam.achieved_dori_at_median} | Tilt: ${cam.tilt_deg}° | H: ${cam.mount_height_m}m`,
+            }),
+            fov: {
+              enabled: true,
+              angle_deg: cam.fov_deg,
+              range_meters: cam.range_m,
+              heading_deg: cam.yaw_deg,
+              color_rgba: [0, 210, 230, 58],
+            },
+          });
+        }
+
+        // 3. Optional Wi-Fi Access Points
+        for (const ap of plan.network_bom.access_points) {
+          const aid = nextId++;
+          labelToShapeId.set(ap.label, aid);
+          const pos = toWorld(ap.position);
+          const size = 38;
+          newShapes.push({
+            id: aid,
+            kind: "Stencil",
+            stencil_id: "ap_ceiling",
+            rect: { x: pos.x - size / 2, y: pos.y - size / 2, w: size, h: size },
+            rotation_deg: 0,
+            layer_id: defaultLayerId,
+            group_id: null,
+            text: ap.label,
+            style: baseStyle,
+            meta: makeMeta(ap.label, {
+              model: "Wi-Fi 6 Ceiling AP",
+              power_watts: ap.poe_watts,
+              show_coverage: true,
+              coverage_radius_meters: ap.effective_radius_m,
+              notes: "AI Auto-Placed Wi-Fi 6 AP",
+            }),
+            fov: null,
+          });
+        }
+
+        // 4. Server Room NVR, UPS & Rack
+        const srvWorld = toWorld(plan.network_bom.server_room_position);
+        const nvrId = nextId++;
+        labelToShapeId.set("NVR-01", nvrId);
+        newShapes.push({
+          id: nvrId,
+          kind: "Stencil",
+          stencil_id: "nvr_16ch",
+          rect: { x: srvWorld.x + 48, y: srvWorld.y - 20, w: 62, h: 34 },
+          rotation_deg: 0,
+          layer_id: defaultLayerId,
+          group_id: null,
+          text: `NVR-${plan.network_bom.nvr.channels}CH`,
+          style: baseStyle,
+          meta: makeMeta(`NVR-${plan.network_bom.nvr.channels}CH`, {
+            model: `${plan.network_bom.nvr.channels}ch NVR (${plan.network_bom.nvr.recommended_hdd_count}x${plan.network_bom.nvr.hdd_drive_tb}TB)`,
+            power_watts: plan.network_bom.nvr.power_watts,
+            notes: `${plan.network_bom.nvr.retention_days}d retention, ${plan.network_bom.nvr.total_bitrate_mbps} Mbps`,
+          }),
+          fov: null,
+        });
+
+        const upsId = nextId++;
+        newShapes.push({
+          id: upsId,
+          kind: "Stencil",
+          stencil_id: "ups_2u",
+          rect: { x: srvWorld.x + 48, y: srvWorld.y + 24, w: 58, h: 34 },
+          rotation_deg: 0,
+          layer_id: defaultLayerId,
+          group_id: null,
+          text: `UPS-${plan.network_bom.ups.recommended_va}VA`,
+          style: baseStyle,
+          meta: makeMeta(`UPS-${plan.network_bom.ups.recommended_va}VA`, {
+            model: `Online UPS ${plan.network_bom.ups.recommended_va} VA`,
+            power_watts: plan.network_bom.ups.total_load_watts,
+            notes: `${plan.network_bom.ups.backup_minutes} min backup`,
+          }),
+          fov: null,
+        });
+
+        const rackId = nextId++;
+        newShapes.push({
+          id: rackId,
+          kind: "Stencil",
+          stencil_id: rackStencil(plan.network_bom.rack.recommended_rack_u),
+          rect: { x: srvWorld.x - 74, y: srvWorld.y - 28, w: 56, h: 56 },
+          rotation_deg: 0,
+          layer_id: defaultLayerId,
+          group_id: null,
+          text: `RACK-${plan.network_bom.rack.recommended_rack_u}U`,
+          style: baseStyle,
+          meta: makeMeta(`RACK-${plan.network_bom.rack.recommended_rack_u}U`, {
+            model: `${plan.network_bom.rack.recommended_rack_u}U Network Rack`,
+            rack_u_height: plan.network_bom.rack.recommended_rack_u,
+            notes: `${plan.network_bom.rack.used_u}U used, ${plan.network_bom.rack.patch_panels}x 24p Patch Panel`,
+          }),
+          fov: null,
+        });
+
+        // 5. Cables (Cat6 & FiberSM)
+        for (const cab of plan.network_bom.cables) {
+          const fromId = labelToShapeId.get(cab.from_label);
+          const toId = labelToShapeId.get(cab.to_label);
+          if (!fromId || !toId) continue;
+          const isFiber = cab.cable_type === "FiberSM";
+          newConns.push({
+            id: nextId++,
+            kind: "Orthogonal",
+            media: isFiber ? "Fiber" : "Utp",
+            cable_type: isFiber ? "FiberSM" : "Cat6",
+            show_cable_badge: true,
+            from: { shape_id: fromId, port_id: "p1" },
+            to: { shape_id: toId, port_id: "p1" },
+            label: `${cab.length_m}m`,
+            speed_label: isFiber ? "10G SFP+" : "1G PoE",
+            vlan: "",
+            length_meters: cab.length_m,
+            color: isFiber ? [245, 158, 11, 255] : [56, 189, 248, 255],
+            width: isFiber ? 2.4 : 1.7,
+            enabled: true,
+          });
+        }
+
+        // Core Switch -> NVR cable
+        const coreId = labelToShapeId.get("SW-CORE-01");
+        if (coreId) {
+          newConns.push({
+            id: nextId++,
+            kind: "Orthogonal",
+            media: "Utp",
+            cable_type: "Cat6",
+            show_cable_badge: true,
+            from: { shape_id: coreId, port_id: "p1" },
+            to: { shape_id: nvrId, port_id: "p1" },
+            label: "NVR Link",
+            speed_label: "1G",
+            vlan: "",
+            length_meters: 2.0,
+            color: [34, 197, 94, 255],
+            width: 2.0,
+            enabled: true,
+          });
+        }
+
+        return {
+          ...prev,
+          next_id: nextId,
+          pages: prev.pages.map((p, idx) =>
+            idx === prev.active_page_index
+              ? { ...p, shapes: newShapes, connectors: newConns }
+              : p
+          ),
+        };
+      });
+
+      // Optional 3D Scene Sync
+      if (options.syncTo3D) {
+        try {
+          const cx = plan.analysis.width_m * 0.5;
+          const cz = plan.analysis.depth_m * 0.5;
+          const defaultMat = {
+            name: "AI Default",
+            base_color: [0.85, 0.88, 0.92],
+            roughness: 0.45,
+            metallic: 0.25,
+            emissive: [0, 0, 0],
+            opacity: 1.0,
+          };
+          const map3dId = new Map<string, number>();
+
+          for (const sw of plan.network_bom.switches) {
+            const equip =
+              sw.port_count <= 8
+                ? "switch8_poe"
+                : sw.port_count <= 16
+                  ? "switch16"
+                  : sw.port_count <= 24
+                    ? "switch24"
+                    : "switch48_l3";
+            const node = await invoke<{ id: number }>("n3d_add_equipment", {
+              name: sw.label,
+              equip,
+              position: { x: sw.position.x - cx, y: sw.mount_height_m, z: sw.position.y - cz },
+              rotationDeg: { x: 0, y: 0, z: 0 },
+              material: defaultMat,
+            });
+            map3dId.set(sw.label, node.id);
+          }
+
+          for (const cam of plan.cameras.cameras) {
+            const equip =
+              cam.kind === "bullet"
+                ? "camera_bullet"
+                : cam.kind === "dome"
+                  ? "camera_dome"
+                  : cam.kind === "turret"
+                    ? "camera_turret"
+                    : cam.kind === "fisheye360"
+                      ? "camera_fisheye"
+                      : cam.kind === "lpr"
+                        ? "camera_lpr"
+                        : "camera_ptz";
+            const node = await invoke<{ id: number }>("n3d_add_equipment", {
+              name: cam.label,
+              equip,
+              position: { x: cam.position.x - cx, y: cam.mount_height_m, z: cam.position.y - cz },
+              rotationDeg: { x: 0, y: -cam.yaw_deg, z: 0 },
+              material: defaultMat,
+            });
+            map3dId.set(cam.label, node.id);
+          }
+
+          for (const cab of plan.network_bom.cables) {
+            const from3d = map3dId.get(cab.from_label);
+            const to3d = map3dId.get(cab.to_label);
+            if (from3d && to3d) {
+              await invoke("n3d_add_cable", {
+                fromId: from3d,
+                toId: to3d,
+                cableType: cab.cable_type,
+                trayY: 3.4,
+              });
+            }
+          }
+        } catch {
+          // Non-fatal if 3D backend is unavailable in browser preview
+        }
+      }
+
+      setStatusMsg(
+        lang === "fa"
+          ? `✅ طرح هوش مصنوعی اعمال شد: ${plan.cameras.total_cameras} دوربین، ${plan.network_bom.switches.length} سوئیچ و ${plan.network_bom.cables.length} کابل (کاملاً قابل ادیت)`
+          : `✅ AI Design Applied: ${plan.cameras.total_cameras} cameras, ${plan.network_bom.switches.length} switches & ${plan.network_bom.cables.length} cables (fully editable)`
+      );
+    },
+    [activePage, cadScalePxPerM, lang, mutateDoc]
+  );
 
   const handleImportFloorPlan = useCallback(async () => {
     setOpenMenu(null);
@@ -3494,6 +3876,17 @@ export default function App() {
             onClick={() => switchEditorMode("3d")}
           >
             {lang === "fa" ? "🧊 سه‌بعدی (3D)" : "🧊 3D"}
+          </button>
+          <button
+            className={`mode-pill ai-pill ${showAiModal ? "active" : ""}`}
+            onClick={() => setShowAiModal(true)}
+            title={
+              lang === "fa"
+                ? "هوش مصنوعی محلی طراحی دوربین و شبکه (۱۰۰٪ آفلاین)"
+                : "Local AI CCTV & Network Auto-Designer (100% Offline)"
+            }
+          >
+            {lang === "fa" ? "✨ طراحی هوشمند (AI)" : "✨ AI Auto-Design"}
           </button>
         </div>
 
@@ -7450,6 +7843,22 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {showAiModal && (
+        <AiAutoDesignerModal
+          lang={lang}
+          floorPlan={
+            activePage.floor_plan ??
+            activePage.layers.find((l) => l.visible && l.floor_plan)?.floor_plan ??
+            null
+          }
+          cadEntities={activePage.cad_entities ?? []}
+          cadScalePxPerM={cadScalePxPerM}
+          onClose={() => setShowAiModal(false)}
+          onImportFloorPlan={handleImportFloorPlan}
+          onApplyPlan={handleApplyAiPlan}
+        />
       )}
 
       {/* Post-Update & Settings Bilingual "What's New" Modal */}
