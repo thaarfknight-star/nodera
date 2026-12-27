@@ -44,9 +44,16 @@ pub fn analyze_raster_plan(input: &RasterFloorPlanInput) -> FloorPlanAnalysis {
     let h_runs = extract_horizontal_runs(&binary, w, h, min_wall_run_px);
     let v_runs = extract_vertical_runs(&binary, w, h, min_wall_run_px);
 
-    // Merge adjacent parallel scanline runs into thick wall centerlines (pixel coords).
-    let h_lines = merge_horizontal_runs(&h_runs);
-    let v_lines = merge_vertical_runs(&v_runs);
+    // Merge adjacent parallel scanline runs into thick wall centerlines (pixel coords),
+    // rejecting compact square/pillar blobs (len / thick < 2.2) so they remain for column detection.
+    let h_lines: Vec<_> = merge_horizontal_runs(&h_runs)
+        .into_iter()
+        .filter(|&(x0, x1, _, thick)| ((x1 - x0 + 1) as f64) >= thick * 2.2)
+        .collect();
+    let v_lines: Vec<_> = merge_vertical_runs(&v_runs)
+        .into_iter()
+        .filter(|&(y0, y1, _, thick)| ((y1 - y0 + 1) as f64) >= thick * 2.2)
+        .collect();
 
     // Determine meters_per_pixel (use known scale or auto-estimate from gap median ~1.0m).
     let (mpp, scale_conf) = match input.meters_per_pixel {
