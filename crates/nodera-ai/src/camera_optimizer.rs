@@ -17,7 +17,6 @@ use std::collections::VecDeque;
 #[derive(Debug, Clone)]
 struct TargetPoint {
     pos: Point2,
-    zone_id: Option<u32>,
     target_dori: DoriLevel,
     weight: f64,
     is_door: bool,
@@ -279,7 +278,6 @@ fn build_target_samples(
         let weight = if door.is_exterior { 5.0 } else { 3.0 };
         targets.push(TargetPoint {
             pos: door.center,
-            zone_id: find_zone_for_point(&analysis.zones, door.center),
             target_dori: dori,
             weight,
             is_door: true,
@@ -309,7 +307,6 @@ fn build_target_samples(
                 if !point_inside_column(pt, analysis) {
                     targets.push(TargetPoint {
                         pos: pt,
-                        zone_id: Some(zone.id),
                         target_dori: zone.target_dori,
                         weight,
                         is_door: false,
@@ -323,7 +320,6 @@ fn build_target_samples(
         if added_for_zone == 0 {
             targets.push(TargetPoint {
                 pos: zone.centroid,
-                zone_id: Some(zone.id),
                 target_dori: zone.target_dori,
                 weight,
                 is_door: false,
@@ -341,7 +337,6 @@ fn build_target_samples(
                 if !point_inside_column(pt, analysis) {
                     targets.push(TargetPoint {
                         pos: pt,
-                        zone_id: None,
                         target_dori: DoriLevel::Observation,
                         weight: 1.0,
                         is_door: false,
@@ -412,7 +407,6 @@ fn generate_candidates(
                     pos: pt,
                     yaw_deg: yaw,
                     profile: dir_profile,
-                    zone_id: Some(zone.id),
                     zone_name_en: zone.name_en.clone(),
                     zone_name_fa: zone.name_fa.clone(),
                     target_dori: zone.target_dori,
@@ -439,7 +433,6 @@ fn generate_candidates(
                 pos: zone.centroid,
                 yaw_deg: 0.0,
                 profile: fish_profile,
-                zone_id: Some(zone.id),
                 zone_name_en: zone.name_en.clone(),
                 zone_name_fa: zone.name_fa.clone(),
                 target_dori: zone.target_dori,
