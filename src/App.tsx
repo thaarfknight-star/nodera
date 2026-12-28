@@ -16,6 +16,9 @@ import { FloorPlanImage } from "./components/FloorPlanImage";
 import { ZoomControls } from "./components/ZoomControls";
 import { AiAutoDesignerModal } from "./components/AiAutoDesignerModal";
 import { EquipmentCalculatorModal } from "./components/EquipmentCalculatorModal";
+import { NoderaStartScreen, START_SCREEN_DISMISSED_KEY } from "./components/NoderaStartScreen";
+import type { EquipmentCalculationResult } from "./editor/equipmentCalculator";
+import { openBrandedPdfReport, PlacedFloorMapImage } from "./editor/brandedExport";
 import type { AiFullDesignPlan, AiRecommendedCameraKind } from "./editor/aiTypes";
 import { clearCachedPdf, hasCachedPdf, renderPdfFloorPlanPage } from "./editor/pdfFloorPlan";
 import { renderDwgFloorPlan } from "./editor/dwgRenderer";
@@ -286,6 +289,25 @@ export default function App() {
   const [showSettingsPage, setShowSettingsPage] = useState(false);
   const [showAiModal, setShowAiModal] = useState(false);
   const [showEquipmentCalcModal, setShowEquipmentCalcModal] = useState(false);
+  const [dontShowStartScreen, setDontShowStartScreen] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(START_SCREEN_DISMISSED_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [showStartScreen, setShowStartScreen] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(START_SCREEN_DISMISSED_KEY) !== "1";
+    } catch {
+      return true;
+    }
+  });
+  const [guidedFloorFlow, setGuidedFloorFlow] = useState<{
+    result: EquipmentCalculationResult;
+    floorIndex: number;
+    placedMaps: PlacedFloorMapImage[];
+  } | null>(null);
   const [showFilePage, setShowFilePage] = useState(false);
   const [filePageTab, setFilePageTab] = useState<BackstageTab>("home");
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
@@ -3916,6 +3938,13 @@ export default function App() {
             }
           >
             {lang === "fa" ? "🧮 محاسبه تجهیزات" : "🧮 Equipment Calc"}
+          </button>
+          <button
+            className={`mode-pill ${showStartScreen ? "active" : ""}`}
+            onClick={() => setShowStartScreen(true)}
+            title={lang === "fa" ? "صفحه‌ی شروع سریع Nodera" : "Nodera Quick Start Screen"}
+          >
+            {lang === "fa" ? "🏠 شروع" : "🏠 Start"}
           </button>
         </div>
 
@@ -7914,9 +7943,74 @@ export default function App() {
           }
           cadEntities={activePage.cad_entities ?? []}
           cadScalePxPerM={cadScalePxPerM}
-          onClose={() => setShowAiModal(false)}
+          onClose={() => {
+            setShowAiModal(false);
+            setGuidedFloorFlow(null);
+          }}
           onImportFloorPlan={handleImportFloorPlan}
           onApplyPlan={handleApplyAiPlan}
+          guidedFloorContext={
+            guidedFloorFlow && guidedFloorFlow.result.floors[guidedFloorFlow.floorIndex]
+              ? {
+                  floorIndex: guidedFloorFlow.floorIndex,
+                  totalFloors: guidedFloorFlow.result.floors.length,
+                  floorName:
+                    lang === "fa"
+                      ? guidedFloorFlow.result.floors[guidedFloorFlow.floorIndex].nameFa
+                      : guidedFloorFlow.result.floors[guidedFloorFlow.floorIndex].nameEn,
+                  targetCameraCount:
+                    guidedFloorFlow.result.floors[guidedFloorFlow.floorIndex].totalCameras,
+                  onNextFloor: () => {
+                    const currentFloor = guidedFloorFlow.result.floors[guidedFloorFlow.floorIndex];
+                    const activeFp =
+                      activePage.floor_plan ??
+                      activePage.layers.find((l) => l.visible && l.floor_plan)?.floor_plan ??
+                      null;
+                    const nextMaps = activeFp?.data_url
+                      ? [
+                          ...guidedFloorFlow.placedMaps,
+                          {
+                            floorName: lang === "fa" ? currentFloor.nameFa : currentFloor.nameEn,
+                            imageDataUrl: activeFp.data_url,
+                            summary:
+                              lang === "fa"
+                                ? `${currentFloor.totalCameras} دوربین · متراژ ${currentFloor.areaM2} مترمربع`
+                                : `${currentFloor.totalCameras} cameras · ${currentFloor.areaM2} m²`,
+                          },
+                        ]
+                      : guidedFloorFlow.placedMaps;
+                    setGuidedFloorFlow({
+                      ...guidedFloorFlow,
+                      floorIndex: guidedFloorFlow.floorIndex + 1,
+                      placedMaps: nextMaps,
+                    });
+                  },
+                  onFinishFlow: () => {
+                    const currentFloor = guidedFloorFlow.result.floors[guidedFloorFlow.floorIndex];
+                    const activeFp =
+                      activePage.floor_plan ??
+                      activePage.layers.find((l) => l.visible && l.floor_plan)?.floor_plan ??
+                      null;
+                    const finalMaps = activeFp?.data_url
+                      ? [
+                          ...guidedFloorFlow.placedMaps,
+                          {
+                            floorName: lang === "fa" ? currentFloor.nameFa : currentFloor.nameEn,
+                            imageDataUrl: activeFp.data_url,
+                            summary:
+                              lang === "fa"
+                                ? `${currentFloor.totalCameras} دوربین · متراژ ${currentFloor.areaM2} مترمربع`
+                                : `${currentFloor.totalCameras} cameras · ${currentFloor.areaM2} m²`,
+                          },
+                        ]
+                      : guidedFloorFlow.placedMaps;
+                    openBrandedPdfReport(guidedFloorFlow.result, lang, { placedMaps: finalMaps });
+                    setGuidedFloorFlow(null);
+                    setShowAiModal(false);
+                  },
+                }
+              : null
+          }
         />
       )}
 
@@ -7924,9 +8018,40 @@ export default function App() {
         <EquipmentCalculatorModal
           lang={lang}
           onClose={() => setShowEquipmentCalcModal(false)}
-          onProceedToFloorPlacement={() => {
+          onProceedToFloorPlacement={(calcResult) => {
             setShowEquipmentCalcModal(false);
+            setGuidedFloorFlow({
+              result: calcResult,
+              floorIndex: 0,
+              placedMaps: [],
+            });
             setShowAiModal(true);
+          }}
+        />
+      )}
+
+      {showStartScreen && (
+        <NoderaStartScreen
+          lang={lang}
+          dontShowAgain={dontShowStartScreen}
+          onToggleDontShowAgain={(next) => {
+            setDontShowStartScreen(next);
+            try {
+              window.localStorage.setItem(START_SCREEN_DISMISSED_KEY, next ? "1" : "0");
+            } catch {
+              // Ignore storage errors.
+            }
+          }}
+          onSelectEquipmentCalculator={() => {
+            setShowStartScreen(false);
+            setShowEquipmentCalcModal(true);
+          }}
+          onSelectMapPlacement={() => {
+            setShowStartScreen(false);
+            setShowAiModal(true);
+          }}
+          onSelectFreeDrafting={() => {
+            setShowStartScreen(false);
           }}
         />
       )}

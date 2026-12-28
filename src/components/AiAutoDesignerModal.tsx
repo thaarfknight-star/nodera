@@ -41,6 +41,14 @@ interface AiAutoDesignerModalProps {
     plan: AiFullDesignPlan,
     options: { syncTo3D: boolean; clearExisting: boolean }
   ) => Promise<void> | void;
+  guidedFloorContext?: {
+    floorIndex: number;
+    totalFloors: number;
+    floorName: string;
+    targetCameraCount: number;
+    onNextFloor: () => void;
+    onFinishFlow: () => void;
+  } | null;
 }
 
 type UiMode = "one_click" | "wizard";
@@ -146,6 +154,7 @@ export const AiAutoDesignerModal: React.FC<AiAutoDesignerModalProps> = ({
   onClose,
   onImportFloorPlan,
   onApplyPlan,
+  guidedFloorContext,
 }) => {
   const isFa = lang === "fa";
 
@@ -600,6 +609,64 @@ export const AiAutoDesignerModal: React.FC<AiAutoDesignerModalProps> = ({
           </div>
         </div>
 
+        {guidedFloorContext && (
+          <div
+            style={{
+              padding: "10px 18px",
+              background: "linear-gradient(90deg, rgba(6,182,212,0.16), rgba(139,92,246,0.16))",
+              borderBottom: "1px solid rgba(6,182,212,0.38)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: 10,
+              fontSize: 12.5,
+            }}
+          >
+            <div>
+              <strong>
+                🏢{" "}
+                {isFa
+                  ? `جانمایی طبقه‌به‌طبقه — طبقه ${guidedFloorContext.floorIndex + 1} از ${guidedFloorContext.totalFloors}: ${guidedFloorContext.floorName}`
+                  : `Floor-by-Floor Placement — Floor ${guidedFloorContext.floorIndex + 1} of ${guidedFloorContext.totalFloors}: ${guidedFloorContext.floorName}`}
+              </strong>
+              <span className="ai-muted" style={{ marginInlineStart: 10 }}>
+                {isFa
+                  ? `(برآورد لیست: ${guidedFloorContext.targetCameraCount} دوربین — آپلود نقشه ← تشخیص محدوده ← تأیید ← جانمایی)`
+                  : `(Estimated: ${guidedFloorContext.targetCameraCount} cameras — Upload → Detect Boundary → Confirm → Place)`}
+              </span>
+            </div>
+            <div style={{ display: "flex", gap: 8 }}>
+              <button
+                type="button"
+                className="ai-secondary-btn"
+                style={{ fontSize: 11.5, padding: "4px 10px" }}
+                onClick={onImportFloorPlan}
+              >
+                📁 {isFa ? "آپلود نقشه این طبقه" : "Upload This Floor Plan"}
+              </button>
+              {guidedFloorContext.floorIndex + 1 < guidedFloorContext.totalFloors ? (
+                <button
+                  type="button"
+                  className="ai-primary-btn"
+                  style={{ fontSize: 11.5, padding: "4px 10px" }}
+                  onClick={guidedFloorContext.onNextFloor}
+                >
+                  {isFa ? "طبقه بعد ←" : "Next Floor →"}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="ai-primary-btn"
+                  style={{ fontSize: 11.5, padding: "4px 10px" }}
+                  onClick={guidedFloorContext.onFinishFlow}
+                >
+                  ✓ {isFa ? "پایان و خروجی PDF با نقشه‌ها" : "Finish & Export PDF with Maps"}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
         <div className="ai-modal-body">
           {/* Left Controls Column */}
           <div className="ai-controls-col">
