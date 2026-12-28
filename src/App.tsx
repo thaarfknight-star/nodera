@@ -15,6 +15,7 @@ import type { ExternalScene3D, SavedPlan2D } from "./three/types";
 import { FloorPlanImage } from "./components/FloorPlanImage";
 import { ZoomControls } from "./components/ZoomControls";
 import { AiAutoDesignerModal } from "./components/AiAutoDesignerModal";
+import { EquipmentCalculatorModal } from "./components/EquipmentCalculatorModal";
 import type { AiFullDesignPlan, AiRecommendedCameraKind } from "./editor/aiTypes";
 import { clearCachedPdf, hasCachedPdf, renderPdfFloorPlanPage } from "./editor/pdfFloorPlan";
 import { renderDwgFloorPlan } from "./editor/dwgRenderer";
@@ -284,6 +285,7 @@ export default function App() {
   const [isMaximized, setIsMaximized] = useState(false);
   const [showSettingsPage, setShowSettingsPage] = useState(false);
   const [showAiModal, setShowAiModal] = useState(false);
+  const [showEquipmentCalcModal, setShowEquipmentCalcModal] = useState(false);
   const [showFilePage, setShowFilePage] = useState(false);
   const [filePageTab, setFilePageTab] = useState<BackstageTab>("home");
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
@@ -3903,6 +3905,17 @@ export default function App() {
             }
           >
             {lang === "fa" ? "✨ طراحی هوشمند (AI)" : "✨ AI Auto-Design"}
+          </button>
+          <button
+            className={`mode-pill ${showEquipmentCalcModal ? "active" : ""}`}
+            onClick={() => setShowEquipmentCalcModal(true)}
+            title={
+              lang === "fa"
+                ? "محاسبه‌ی مرحله‌ای لیست تجهیزات دوربین، NVR، هارد و PoE"
+                : "Step-by-step CCTV Equipment, NVR, HDD & PoE Calculator"
+            }
+          >
+            {lang === "fa" ? "🧮 محاسبه تجهیزات" : "🧮 Equipment Calc"}
           </button>
         </div>
 
@@ -7904,6 +7917,17 @@ export default function App() {
           onClose={() => setShowAiModal(false)}
           onImportFloorPlan={handleImportFloorPlan}
           onApplyPlan={handleApplyAiPlan}
+        />
+      )}
+
+      {showEquipmentCalcModal && (
+        <EquipmentCalculatorModal
+          lang={lang}
+          onClose={() => setShowEquipmentCalcModal(false)}
+          onProceedToFloorPlacement={() => {
+            setShowEquipmentCalcModal(false);
+            setShowAiModal(true);
+          }}
         />
       )}
 
