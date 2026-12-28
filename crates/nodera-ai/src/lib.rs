@@ -473,7 +473,7 @@ mod tests {
             seg(0.0, 10.0, 6.4, 10.0, "A-WALL"),
             seg(7.6, 10.0, 14.0, 10.0, "A-WALL"),
         ];
-        let full = run_full_auto_design(
+        let full = run_full_vector_design(
             &VectorFloorPlanInput {
                 segments,
                 unit_to_meters: 1.0,
