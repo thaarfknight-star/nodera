@@ -19,6 +19,7 @@ import {
   loadWizardDraft,
   saveWizardDraft,
 } from "../editor/equipmentCalculator";
+import { downloadBrandedExcel, openBrandedPdfReport } from "../editor/brandedExport";
 
 interface EquipmentCalculatorModalProps {
   lang: "en" | "fa";
@@ -101,6 +102,8 @@ export const EquipmentCalculatorModal: React.FC<EquipmentCalculatorModalProps> =
   const [showHelpTooltip, setShowHelpTooltip] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [savedToast, setSavedToast] = useState<string | null>(null);
+  const [exportBusy, setExportBusy] = useState(false);
+  const [declinedPlacement, setDeclinedPlacement] = useState(false);
 
   const [input, setInput] = useState<EquipmentWizardInput>(() => loadWizardDraft());
   const [config, setConfig] = useState<EquipmentCalculatorConfig>(() =>
@@ -341,6 +344,29 @@ export const EquipmentCalculatorModal: React.FC<EquipmentCalculatorModalProps> =
     setStep(1);
     setViewMode("wizard");
     setValidationError(null);
+  };
+
+  const handleExportExcel = async () => {
+    setExportBusy(true);
+    try {
+      const filename = await downloadBrandedExcel(result, lang);
+      setSavedToast(
+        isFa ? `فایل اکسل برند‌شده «${filename}» دانلود شد.` : `Branded Excel "${filename}" downloaded.`
+      );
+      window.setTimeout(() => setSavedToast(null), 3200);
+    } finally {
+      setExportBusy(false);
+    }
+  };
+
+  const handleExportPdf = () => {
+    openBrandedPdfReport(result, lang);
+    setSavedToast(
+      isFa
+        ? "پیش‌نمایش چاپ و ذخیره‌ی PDF برند‌شده Nodera باز شد."
+        : "Branded Nodera PDF print/save view opened."
+    );
+    window.setTimeout(() => setSavedToast(null), 3200);
   };
 
   const levelBadgeFa: Record<FloorLevelKind, string> = {
@@ -1394,6 +1420,98 @@ export const EquipmentCalculatorModal: React.FC<EquipmentCalculatorModalProps> =
                   </tbody>
                 </table>
               </div>
+            </div>
+
+            {/* Branded Excel & PDF Export Bar */}
+            <div
+              style={{
+                padding: "14px 16px",
+                borderRadius: 12,
+                background: "var(--panel-alt)",
+                border: "1px solid var(--border-strong)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: 12,
+              }}
+            >
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 13.5 }}>
+                  📤 {isFa ? "خروجی رسمی با برند Nodera" : "Branded Nodera Exports"}
+                </div>
+                <div style={{ fontSize: 12, color: "var(--muted)" }}>
+                  {isFa
+                    ? "اکسل ۴ شیته (فونت وزیرمتن، RTL) و گزارش PDF چاپی با لوگو و خلاصه مدیریتی"
+                    : "4-sheet styled Excel (.xlsx) & print-ready branded PDF report"}
+                </div>
+              </div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="ai-primary-btn"
+                  onClick={() => void handleExportExcel()}
+                  disabled={exportBusy}
+                >
+                  📊 {isFa ? (exportBusy ? "در حال ساخت Excel..." : "خروجی Excel (.xlsx)") : "Export Excel (.xlsx)"}
+                </button>
+                <button
+                  type="button"
+                  className="ai-secondary-btn"
+                  onClick={handleExportPdf}
+                >
+                  📄 {isFa ? "خروجی PDF برند‌شده" : "Export Branded PDF"}
+                </button>
+              </div>
+            </div>
+
+            {/* Post-List AI Follow-Up Question (Section 6) */}
+            <div
+              style={{
+                padding: "16px 18px",
+                borderRadius: 12,
+                background: "linear-gradient(135deg, rgba(6,182,212,0.12), rgba(139,92,246,0.12))",
+                border: "1px solid rgba(6,182,212,0.4)",
+                display: "flex",
+                flexDirection: "column",
+                gap: 12,
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 700, fontSize: 14 }}>
+                <span>✨</span>
+                <span>
+                  {isFa
+                    ? "آیا می‌خواهید بر اساس این لیست، نقشه‌ی هر طبقه را بدهید تا جانمایی دوربین‌ها انجام شود؟"
+                    : "Would you like to upload each floor's plan based on this list to auto-place the cameras?"}
+                </span>
+              </div>
+              {!declinedPlacement ? (
+                <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+                  {onProceedToFloorPlacement && (
+                    <button
+                      type="button"
+                      className="ai-primary-btn"
+                      onClick={() => onProceedToFloorPlacement(result)}
+                    >
+                      ✅ {isFa ? "بله، شروع جانمایی طبقه‌به‌طبقه" : "Yes, Start Floor-by-Floor Placement"}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="ai-secondary-btn"
+                    onClick={() => setDeclinedPlacement(true)}
+                  >
+                    {isFa ? "خیر، فقط لیست تجهیزات کافی است" : "No, Equipment List Only"}
+                  </button>
+                </div>
+              ) : (
+                <div style={{ fontSize: 12.5, color: "var(--success)" }}>
+                  ✓{" "}
+                  {isFa
+                    ? "بسیار خب! لیست تجهیزات شما آماده است. می‌توانید در هر زمان خروجی Excel یا PDF بگیرید یا پنجره را ببندید."
+                    : "Got it! Your equipment list is ready. You can export Excel/PDF anytime or close this window."}
+                </div>
+              )}
             </div>
           </div>
         )}
