@@ -248,10 +248,43 @@ pub fn filter_dominant_building_walls(
     let best_ci = comp_scores[0].0;
     let best_score = comp_scores[0].1;
 
-    // Keep the dominant building component (and any large secondary wing >= 35% of best score).
+    // Helper: returns true if a component has at least one interior partition wall
+    // (not just a hollow 4-sided title-block / legend rectangle).
+    let has_interior_wall = |idxs: &[usize]| -> bool {
+        if idxs.len() < 5 {
+            return false;
+        }
+        let (mut min_x, mut min_y, mut max_x, mut max_y) = (
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        );
+        for &k in idxs {
+            for pt in [non_frame[k].start, non_frame[k].end] {
+                min_x = min_x.min(pt.x);
+                min_y = min_y.min(pt.y);
+                max_x = max_x.max(pt.x);
+                max_y = max_y.max(pt.y);
+            }
+        }
+        let tol = 0.25;
+        idxs.iter().any(|&k| {
+            let w = &non_frame[k];
+            let on_left = (w.start.x - min_x).abs() <= tol && (w.end.x - min_x).abs() <= tol;
+            let on_right = (w.start.x - max_x).abs() <= tol && (w.end.x - max_x).abs() <= tol;
+            let on_top = (w.start.y - min_y).abs() <= tol && (w.end.y - min_y).abs() <= tol;
+            let on_bottom = (w.start.y - max_y).abs() <= tol && (w.end.y - max_y).abs() <= tol;
+            !(on_left || on_right || on_top || on_bottom)
+        })
+    };
+
+    // Keep the dominant building component (and any substantial secondary wing with interior partitions).
     let mut kept_indices = vec![false; n];
     for &(ci, score, count) in &comp_scores {
-        if ci == best_ci || (score >= best_score * 0.35 && count >= 4) {
+        let is_major_wing =
+            score >= best_score * 0.50 && count >= 6 && has_interior_wall(&components[ci]);
+        if ci == best_ci || is_major_wing {
             for &idx in &components[ci] {
                 kept_indices[idx] = true;
             }
