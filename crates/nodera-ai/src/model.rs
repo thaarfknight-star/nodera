@@ -191,7 +191,6 @@ const fn default_unit_scale() -> f64 {
     1.0
 }
 
-
 fn default_min_boundary_margin() -> f64 {
     0.35
 }

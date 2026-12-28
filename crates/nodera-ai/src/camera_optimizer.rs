@@ -8,8 +8,9 @@ use crate::boundary::{
     is_point_allowed, polygon_bbox, polygon_centroid, snap_point_inside_boundary,
 };
 use crate::model::{
-    BlindSpotRegion, CameraOptimizerConfig, PlanBoundary, CameraPlacementPlan, CoverageHeatmap, DetectedZone,
-    DoriLevel, FloorPlanAnalysis, PlacedCamera, Point2, RecommendedCameraKind, SpaceKind,
+    BlindSpotRegion, CameraOptimizerConfig, CameraPlacementPlan, CoverageHeatmap, DetectedZone,
+    DoriLevel, FloorPlanAnalysis, PlacedCamera, PlanBoundary, Point2, RecommendedCameraKind,
+    SpaceKind,
 };
 use crate::visibility::{
     camera_ppm_at_point, compute_visibility_polygon, has_line_of_sight, normalize_deg,
@@ -45,7 +46,10 @@ fn resolve_boundary<'a>(
     analysis: &'a FloorPlanAnalysis,
     config: &'a CameraOptimizerConfig,
 ) -> (&'a PlanBoundary, f64) {
-    let b = config.boundary_override.as_ref().unwrap_or(&analysis.plan_boundary);
+    let b = config
+        .boundary_override
+        .as_ref()
+        .unwrap_or(&analysis.plan_boundary);
     let margin = config
         .min_boundary_margin_m
         .max(b.min_edge_margin_m)
@@ -281,7 +285,8 @@ pub fn optimize_camera_placement(
                     &analysis.walls,
                     &analysis.columns,
                 );
-                cam.covered_area_m2 = (polygon_area_m2(&cam.visibility_polygon) * 10.0).round() / 10.0;
+                cam.covered_area_m2 =
+                    (polygon_area_m2(&cam.visibility_polygon) * 10.0).round() / 10.0;
             }
             validated_cameras.push(cam);
         }
@@ -354,7 +359,8 @@ fn build_target_samples(
             let mut x = zone.bbox.min_x + margin;
             while x <= zone.bbox.max_x - margin + 1e-6 {
                 let pt = Point2::new(x, y);
-                if !point_inside_column(pt, analysis) && is_point_allowed(pt, boundary, false, 0.0) {
+                if !point_inside_column(pt, analysis) && is_point_allowed(pt, boundary, false, 0.0)
+                {
                     targets.push(TargetPoint {
                         pos: pt,
                         target_dori: zone.target_dori,
@@ -384,7 +390,8 @@ fn build_target_samples(
             let mut x = spacing;
             while x < analysis.width_m - spacing * 0.5 {
                 let pt = Point2::new(x, y);
-                if !point_inside_column(pt, analysis) && is_point_allowed(pt, boundary, false, 0.0) {
+                if !point_inside_column(pt, analysis) && is_point_allowed(pt, boundary, false, 0.0)
+                {
                     targets.push(TargetPoint {
                         pos: pt,
                         target_dori: DoriLevel::Observation,

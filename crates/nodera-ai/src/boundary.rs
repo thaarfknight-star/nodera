@@ -186,8 +186,8 @@ pub fn filter_dominant_building_walls(
                 let olen = other.length_m();
                 let o_horiz = (other.start.y - other.end.y).abs() < 0.25;
                 let o_vert = (other.start.x - other.end.x).abs() < 0.25;
-                let other_is_border = (o_horiz && olen >= width_m * 0.90)
-                    || (o_vert && olen >= depth_m * 0.90);
+                let other_is_border =
+                    (o_horiz && olen >= width_m * 0.90) || (o_vert && olen >= depth_m * 0.90);
                 !other_is_border && segment_to_segment_dist(w, other) <= 0.6
             });
             if !has_interior_junction {
@@ -386,12 +386,12 @@ pub fn is_point_allowed(
 
     // 4. Enforce configurable minimum edge margin (clamped safely for very narrow spaces).
     if min_margin_m > 0.0 {
-        let effective_margin = if let Some((x0, y0, x1, y1)) = polygon_bbox(&boundary.building_polygon)
-        {
-            min_margin_m.min((x1 - x0) * 0.22).min((y1 - y0) * 0.22)
-        } else {
-            min_margin_m
-        };
+        let effective_margin =
+            if let Some((x0, y0, x1, y1)) = polygon_bbox(&boundary.building_polygon) {
+                min_margin_m.min((x1 - x0) * 0.22).min((y1 - y0) * 0.22)
+            } else {
+                min_margin_m
+            };
         if effective_margin > 0.02
             && distance_to_polygon_edge(pt, &boundary.building_polygon) + 1e-6 < effective_margin
         {

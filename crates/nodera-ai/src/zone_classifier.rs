@@ -32,12 +32,8 @@ pub fn build_floor_plan_analysis(
     // Filter out CAD sheet borders, title blocks, legends, and isolated far-away outliers.
     let (filtered_walls, removed_outliers) =
         crate::boundary::filter_dominant_building_walls(&geom.walls, width_m, depth_m);
-    let plan_boundary = crate::boundary::detect_plan_boundary(
-        &filtered_walls,
-        width_m,
-        depth_m,
-        removed_outliers,
-    );
+    let plan_boundary =
+        crate::boundary::detect_plan_boundary(&filtered_walls, width_m, depth_m, removed_outliers);
 
     // Choose adaptive grid cell size so even 120m stadiums stay fast (< 320x320 cells).
     let cell_m = (width_m.max(depth_m) / (MAX_GRID_DIM as f64)).max(CELL_M);
@@ -200,7 +196,9 @@ pub fn build_floor_plan_analysis(
     }
 
     if plan_boundary.building_polygon.len() >= 3 {
-        zones.retain(|z| crate::boundary::point_in_polygon(z.centroid, &plan_boundary.building_polygon));
+        zones.retain(|z| {
+            crate::boundary::point_in_polygon(z.centroid, &plan_boundary.building_polygon)
+        });
     }
 
     // Fallback when a plan is open/unclosed (e.g. partial walls): synthesize one primary zone inside building_polygon.
@@ -295,7 +293,10 @@ pub fn build_floor_plan_analysis(
             .into_iter()
             .filter(|d| {
                 crate::boundary::point_in_polygon(d.center, &plan_boundary.building_polygon)
-                    || crate::boundary::distance_to_polygon_edge(d.center, &plan_boundary.building_polygon) <= 0.8
+                    || crate::boundary::distance_to_polygon_edge(
+                        d.center,
+                        &plan_boundary.building_polygon,
+                    ) <= 0.8
             })
             .collect()
     } else {

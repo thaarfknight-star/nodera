@@ -457,7 +457,8 @@ mod tests {
         };
         let plan = optimize_camera_placement(&analysis, &cfg);
         for cam in &plan.cameras {
-            let in_bldg = boundary::point_in_polygon(cam.position, &custom_boundary.building_polygon);
+            let in_bldg =
+                boundary::point_in_polygon(cam.position, &custom_boundary.building_polygon);
             let in_yard = boundary::point_in_polygon(cam.position, &yard);
             assert!(in_bldg || in_yard);
         }
