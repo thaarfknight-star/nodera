@@ -292,6 +292,22 @@ export type VectorPrimitive =
   | { op: "rack_screw"; ncx: number; ncy: number; min_zoom: number }
   | { op: "camera_lens"; ncx: number; ncy: number; nr: number; min_zoom: number };
 
+export type CctvLensKind = "fixed" | "motorized";
+
+export interface CctvSpec {
+  resolution_mp: number;
+  lens_kind?: CctvLensKind | null;
+  focal_length_mm: string;
+  fov_deg: number;
+  fov_min_deg?: number | null;
+  effective_range_m: number;
+  default_bitrate_mbps: number;
+  poe_watts: number;
+  nvr_channels?: number | null;
+  nvr_hdd_bays?: number | null;
+  badge: string;
+}
+
 export interface StencilDef {
   id: string;
   name_en: string;
@@ -302,6 +318,7 @@ export interface StencilDef {
   rack_units: number | null;
   default_watts: number | null;
   supports_fov: boolean;
+  cctv_spec?: CctvSpec | null;
   primitives: VectorPrimitive[];
   ports: PortDef[];
 }

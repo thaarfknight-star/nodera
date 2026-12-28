@@ -273,9 +273,14 @@ pub fn solve_network_and_bom(
         });
     }
 
-    // 5. NVR & Surveillance HDD Sizing (30-day H.265 default + 15% overhead).
+    // 5. NVR & Surveillance HDD Sizing (ONLY 32CH and 64CH NVRs; 30-day H.265 default + 15% overhead).
     let cam_count = camera_plan.cameras.len() as u16;
-    let nvr_channels = next_nvr_channel_tier(cam_count);
+    let (nvr_channels, nvr_count, hdd_bays) = select_nvr_tier(cam_count);
+    let nvr_stencil_id = if nvr_channels >= 64 {
+        "nvr_64ch".to_string()
+    } else {
+        "nvr_32ch".to_string()
+    };
     let total_bitrate = camera_plan.total_bitrate_mbps.max(0.0);
     let retention_days = config.retention_days.clamp(1, 365);
     // MB/s = Mbps / 8; * 86400 sec/day * days / 1_000_000 = TB (decimal TB) * 1.15 overhead.
@@ -287,9 +292,13 @@ pub fn solve_network_and_bom(
     } else {
         (required_storage_tb / hdd_tb as f64).ceil().max(1.0) as u16
     };
-    let nvr_watts = 35.0 + (hdd_count as f64) * 8.0;
+    let nvr_watts = (nvr_count as f64) * (if nvr_channels >= 64 { 65.0 } else { 45.0 })
+        + (hdd_count as f64) * 8.0;
     let nvr = NvrSpec {
         channels: nvr_channels,
+        nvr_count,
+        hdd_bays,
+        stencil_id: nvr_stencil_id,
         used_channels: cam_count,
         total_bitrate_mbps: (total_bitrate * 10.0).round() / 10.0,
         retention_days,
@@ -465,13 +474,18 @@ fn select_switch_tier(used_ports: u16, poe_watts: f64, spare_factor: f64) -> (u1
     (48, 740.0)
 }
 
-fn next_nvr_channel_tier(cameras: u16) -> u16 {
-    for tier in [8, 16, 32, 64, 128] {
-        if tier >= cameras.max(1) {
-            return tier;
-        }
+/// Selects optimal NVR tier using ONLY 32-Channel (4-Bay) and 64-Channel (8-Bay) NVRs.
+/// Defaults to 1 NVR for the building; scales NVR count only when channels exceed 64.
+fn select_nvr_tier(cameras: u16) -> (u16, u16, u8) {
+    let ch = cameras.max(1);
+    if ch <= 32 {
+        (32, 1, 4)
+    } else if ch <= 64 {
+        (64, 1, 8)
+    } else {
+        let count = ch.div_ceil(64);
+        (64, count, 8)
     }
-    128
 }
 
 fn next_ups_va_tier(raw_va: f64) -> u32 {
@@ -505,49 +519,87 @@ fn build_bom_items(
 ) -> Vec<BomLineItem> {
     let mut bom = Vec::new();
 
-    // Group cameras by RecommendedCameraKind.
-    let mut cam_counts: BTreeMap<&'static str, (String, String, String, u32)> = BTreeMap::new();
+    // Group cameras by exact catalog model (Dome 5/8MP, Bullet 5/8MP Fixed & Motorized, etc.).
+    let mut cam_counts: BTreeMap<String, (String, String, String, u32)> = BTreeMap::new();
     for cam in &camera_plan.cameras {
-        let (key, en, fa, spec) = match cam.kind {
-            RecommendedCameraKind::Bullet => (
-                "bullet",
-                "IP Bullet Camera (4MP PoE)",
-                "دوربین بولت تحت شبکه (۴ مگاپیکسل PoE)",
-                "4MP H.265, 15W PoE, IR 30m, IP67",
+        let (key, en, fa, spec) = match cam.stencil_id.as_str() {
+            "cam_dome_5mp" => (
+                "cam_dome_5mp",
+                "Dome Camera 5MP (Fixed Lens)",
+                "دوربین دام ۵ مگاپیکسل (لنز ثابت)",
+                "5MP H.265, 2.8mm Fixed, 103° FOV, 20m, 4.0 Mbps, 7W PoE",
             ),
-            RecommendedCameraKind::Dome => (
-                "dome",
-                "IP Dome Camera (4MP PoE)",
-                "دوربین دام تحت شبکه (۴ مگاپیکسل PoE)",
-                "4MP H.265, 12W PoE, Wide 95° FOV",
+            "cam_dome_8mp" => (
+                "cam_dome_8mp",
+                "Dome Camera 8MP / 4K (Fixed Lens)",
+                "دوربین دام ۸ مگاپیکسل 4K (لنز ثابت)",
+                "8MP 4K H.265, 2.8mm Fixed, 108° FOV, 25m, 6.0 Mbps, 9W PoE",
             ),
-            RecommendedCameraKind::Turret => (
-                "turret",
-                "IP Turret Camera (4MP PoE)",
-                "دوربین تارت تحت شبکه (۴ مگاپیکسل PoE)",
-                "4MP H.265, 15W PoE, 88° FOV",
+            "cam_bullet_5mp_fixed" => (
+                "cam_bullet_5mp_fixed",
+                "Bullet Camera 5MP (Fixed Lens)",
+                "دوربین بولت ۵ مگاپیکسل (لنز ثابت)",
+                "5MP H.265, 3.6mm Fixed, 84° FOV, 30m, 4.0 Mbps, 8W PoE, IP67",
             ),
-            RecommendedCameraKind::Fisheye360 => (
-                "fisheye",
-                "360° Fisheye Ceiling Camera (PoE)",
-                "دوربین چشم‌ماهی ۳۶۰ درجه سقفی (PoE)",
-                "6MP/4K Dewarp, 15W PoE, 360° Overview",
+            "cam_bullet_5mp_motorized" => (
+                "cam_bullet_5mp_motorized",
+                "Bullet Camera 5MP (Motorized Lens)",
+                "دوربین بولت ۵ مگاپیکسل (لنز موتورایز)",
+                "5MP H.265, 2.7–13.5mm Motorized, 31°–103° FOV, 50m, 4.5 Mbps, 12W PoE, IP67",
             ),
-            RecommendedCameraKind::Lpr => (
-                "lpr",
-                "LPR / ANPR Camera (PoE+)",
-                "دوربین پلاک‌خوان LPR (PoE+)",
-                "4MP Varifocal, 30W PoE+, 250+ px/m",
+            "cam_bullet_8mp_fixed" => (
+                "cam_bullet_8mp_fixed",
+                "Bullet Camera 8MP / 4K (Fixed Lens)",
+                "دوربین بولت ۸ مگاپیکسل 4K (لنز ثابت)",
+                "8MP 4K H.265, 3.6mm Fixed, 88° FOV, 35m, 6.0 Mbps, 10W PoE, IP67",
             ),
-            RecommendedCameraKind::Ptz => (
-                "ptz",
-                "PTZ Speed Dome Camera (PoE+)",
-                "دوربین گردان PTZ (PoE+)",
-                "4MP 25x Optical Zoom, 30W PoE+",
+            "cam_bullet_8mp_motorized" => (
+                "cam_bullet_8mp_motorized",
+                "Bullet Camera 8MP / 4K (Motorized Lens)",
+                "دوربین بولت ۸ مگاپیکسل 4K (لنز موتورایز)",
+                "8MP 4K H.265, 2.7–13.5mm Motorized, 32°–108° FOV, 60m, 6.5 Mbps, 14W PoE, IP67",
             ),
+            _ => match cam.kind {
+                RecommendedCameraKind::Bullet => (
+                    "cam_bullet_5mp_fixed",
+                    "Bullet Camera 5MP (Fixed Lens)",
+                    "دوربین بولت ۵ مگاپیکسل (لنز ثابت)",
+                    "5MP H.265, 3.6mm Fixed, 84° FOV, 30m, 4.0 Mbps, 8W PoE, IP67",
+                ),
+                RecommendedCameraKind::Dome => (
+                    "cam_dome_5mp",
+                    "Dome Camera 5MP (Fixed Lens)",
+                    "دوربین دام ۵ مگاپیکسل (لنز ثابت)",
+                    "5MP H.265, 2.8mm Fixed, 103° FOV, 20m, 4.0 Mbps, 7W PoE",
+                ),
+                RecommendedCameraKind::Turret => (
+                    "cam_turret",
+                    "IP Turret Camera 5MP (Fixed Lens)",
+                    "دوربین تارت ۵ مگاپیکسل (لنز ثابت)",
+                    "5MP H.265, 2.8mm Fixed, 98° FOV, 25m, 4.0 Mbps, 8W PoE",
+                ),
+                RecommendedCameraKind::Fisheye360 => (
+                    "cam_fisheye",
+                    "360° Fisheye Ceiling Camera (PoE)",
+                    "دوربین چشم‌ماهی ۳۶۰ درجه سقفی (PoE)",
+                    "8MP/4K Dewarp, 12W PoE, 360° Overview",
+                ),
+                RecommendedCameraKind::Lpr => (
+                    "cam_lpr",
+                    "LPR / ANPR Camera (Motorized PoE+)",
+                    "دوربین پلاک‌خوان LPR (موتورایز PoE+)",
+                    "8MP Motorized 8–32mm, 18W PoE+, 250+ px/m",
+                ),
+                RecommendedCameraKind::Ptz => (
+                    "cam_ptz",
+                    "PTZ Speed Dome Camera (PoE+)",
+                    "دوربین گردان PTZ (PoE+)",
+                    "8MP 25x Optical Zoom, 25W PoE+",
+                ),
+            },
         };
         let entry = cam_counts
-            .entry(key)
+            .entry(key.to_string())
             .or_insert_with(|| (en.into(), fa.into(), spec.into(), 0));
         entry.3 += 1;
     }
@@ -607,10 +659,10 @@ fn build_bom_items(
         item_en: format!("{}-Channel Network Video Recorder (NVR)", nvr.channels),
         item_fa: format!("دستگاه ضبط تحت شبکه NVR ({} کانال)", nvr.channels),
         spec: format!(
-            "H.265+, {} ch used, {:.1} Mbps total",
-            nvr.used_channels, nvr.total_bitrate_mbps
+            "H.265, {}-Bay, {} ch used, {:.1} Mbps total",
+            nvr.hdd_bays, nvr.used_channels, nvr.total_bitrate_mbps
         ),
-        quantity: 1,
+        quantity: nvr.nvr_count.max(1) as u32,
         unit: "pcs".into(),
     });
     bom.push(BomLineItem {

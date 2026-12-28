@@ -138,6 +138,9 @@ export interface AiPlacedCamera {
   zone_name_en: string;
   zone_name_fa: string;
   kind: AiRecommendedCameraKind;
+  resolution_mp?: number;
+  lens_type?: "fixed" | "motorized";
+  stencil_id?: string;
   position: AiPoint2;
   mount_height_m: number;
   yaw_deg: number;
@@ -235,6 +238,9 @@ export interface AiPlacedCableRun {
 
 export interface AiNvrSpec {
   channels: number;
+  nvr_count?: number;
+  hdd_bays?: number;
+  stencil_id?: string;
   used_channels: number;
   total_bitrate_mbps: number;
   retention_days: number;

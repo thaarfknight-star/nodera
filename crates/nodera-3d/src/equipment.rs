@@ -26,6 +26,11 @@ pub enum EquipmentKind {
     DeskMonitor,
 
     // ── Additional CCTV & Surveillance ──
+    CameraDome8mp,
+    CameraBulletMotorized,
+    CameraBullet8mpFixed,
+    CameraBullet8mpMotorized,
+    Nvr64ch,
     CameraTurret,
     CameraLpr,
     CameraBox,
@@ -108,6 +113,10 @@ impl EquipmentKind {
     pub const ALL: &'static [EquipmentKind] = &[
         Self::CameraBullet,
         Self::CameraDome,
+        Self::CameraDome8mp,
+        Self::CameraBulletMotorized,
+        Self::CameraBullet8mpFixed,
+        Self::CameraBullet8mpMotorized,
         Self::CameraPtz,
         Self::CameraFisheye,
         Self::CameraTurret,
@@ -115,6 +124,7 @@ impl EquipmentKind {
         Self::CameraBox,
         Self::CameraWireless,
         Self::NvrBox,
+        Self::Nvr64ch,
         Self::CctvVideowall,
         Self::Switch8Poe,
         Self::Switch16,
@@ -185,7 +195,11 @@ impl EquipmentKind {
         matches!(
             self,
             Self::CameraBullet
+                | Self::CameraBulletMotorized
+                | Self::CameraBullet8mpFixed
+                | Self::CameraBullet8mpMotorized
                 | Self::CameraDome
+                | Self::CameraDome8mp
                 | Self::CameraPtz
                 | Self::CameraFisheye
                 | Self::CameraTurret
@@ -198,15 +212,20 @@ impl EquipmentKind {
     /// Maps any 2D Map stencil ID from `nodera-core::library` to its exact 3D `EquipmentKind`.
     pub fn from_stencil_id(id: &str) -> Option<Self> {
         Some(match id {
-            "cam_bullet" => Self::CameraBullet,
-            "cam_dome" => Self::CameraDome,
+            "cam_bullet" | "cam_bullet_5mp_fixed" => Self::CameraBullet,
+            "cam_bullet_5mp_motorized" => Self::CameraBulletMotorized,
+            "cam_bullet_8mp_fixed" => Self::CameraBullet8mpFixed,
+            "cam_bullet_8mp_motorized" => Self::CameraBullet8mpMotorized,
+            "cam_dome" | "cam_dome_5mp" => Self::CameraDome,
+            "cam_dome_8mp" => Self::CameraDome8mp,
             "cam_ptz" => Self::CameraPtz,
             "cam_fisheye" => Self::CameraFisheye,
             "cam_turret" => Self::CameraTurret,
             "cam_lpr" => Self::CameraLpr,
             "cam_box" => Self::CameraBox,
             "cam_wireless" => Self::CameraWireless,
-            "nvr_16ch" => Self::NvrBox,
+            "nvr_32ch" | "nvr_16ch" => Self::NvrBox,
+            "nvr_64ch" => Self::Nvr64ch,
             "cctv_videowall" => Self::CctvVideowall,
             "switch_8p_poe" => Self::Switch8Poe,
             "switch_16p" => Self::Switch16,
@@ -275,15 +294,20 @@ impl EquipmentKind {
     /// Returns the canonical 2D Map stencil ID corresponding to this 3D equipment kind.
     pub fn to_stencil_id(self) -> &'static str {
         match self {
-            Self::CameraBullet => "cam_bullet",
-            Self::CameraDome => "cam_dome",
+            Self::CameraBullet => "cam_bullet_5mp_fixed",
+            Self::CameraBulletMotorized => "cam_bullet_5mp_motorized",
+            Self::CameraBullet8mpFixed => "cam_bullet_8mp_fixed",
+            Self::CameraBullet8mpMotorized => "cam_bullet_8mp_motorized",
+            Self::CameraDome => "cam_dome_5mp",
+            Self::CameraDome8mp => "cam_dome_8mp",
             Self::CameraPtz => "cam_ptz",
             Self::CameraFisheye => "cam_fisheye",
             Self::CameraTurret => "cam_turret",
             Self::CameraLpr => "cam_lpr",
             Self::CameraBox => "cam_box",
             Self::CameraWireless => "cam_wireless",
-            Self::NvrBox => "nvr_16ch",
+            Self::NvrBox => "nvr_32ch",
+            Self::Nvr64ch => "nvr_64ch",
             Self::CctvVideowall => "cctv_videowall",
             Self::Switch8Poe => "switch_8p_poe",
             Self::Switch16 => "switch_16p",
@@ -644,7 +668,7 @@ pub fn generate_equipment_mesh(kind: EquipmentKind) -> MeshData {
         // ═══════════════════════════════════════════════════════════════════
         // 1. CCTV & SURVEILLANCE
         // ═══════════════════════════════════════════════════════════════════
-        EquipmentKind::CameraBullet => {
+        EquipmentKind::CameraBullet | EquipmentKind::CameraBullet8mpFixed => {
             // Wall mount junction base + articulated arm + white cylindrical/box body + sun hood + black lens + IR ring (+Z)
             b.push_cyl_z(Vec3::new(0.0, 0.0, -0.22), 0.065, 0.035, 14, CHASSIS_WHITE);
             b.push_box(Vec3::new(0.0, 0.0, -0.14), 0.042, 0.042, 0.14, CHASSIS_GRAY);
@@ -679,12 +703,51 @@ pub fn generate_equipment_mesh(kind: EquipmentKind) -> MeshData {
                 LED_GREEN,
             );
         }
-        EquipmentKind::CameraDome => {
+        EquipmentKind::CameraBulletMotorized | EquipmentKind::CameraBullet8mpMotorized => {
+            // Heavy-duty motorized varifocal bullet: elongated body + stepped motorized zoom barrel + accent collar
+            b.push_cyl_z(Vec3::new(0.0, 0.0, -0.26), 0.07, 0.038, 14, CHASSIS_WHITE);
+            b.push_box(Vec3::new(0.0, 0.0, -0.17), 0.046, 0.046, 0.15, CHASSIS_GRAY);
+            b.push_box(Vec3::new(0.0, 0.0, 0.01), 0.112, 0.108, 0.23, CHASSIS_WHITE);
+            // Motorized varifocal zoom barrel & dual collar rings
+            b.push_cyl_z(Vec3::new(0.0, 0.0, 0.155), 0.052, 0.075, 16, CHASSIS_DARK);
+            b.push_cyl_z(Vec3::new(0.0, 0.0, 0.145), 0.056, 0.014, 16, LED_CYAN);
+            b.push_cyl_z(Vec3::new(0.0, 0.0, 0.175), 0.056, 0.014, 16, FIBER_BLUE);
+            // Extended weather sun hood
+            b.push_box(
+                Vec3::new(0.0, 0.064, 0.07),
+                0.132,
+                0.016,
+                0.34,
+                CHASSIS_WHITE,
+            );
+            // Large varifocal coated lens
+            b.push_cyl_z(Vec3::new(0.0, 0.0, 0.195), 0.042, 0.012, 16, IR_RING);
+            b.push_cyl_z(Vec3::new(0.0, 0.0, 0.202), 0.029, 0.012, 16, LENS_GLASS);
+            b.push_cyl_z(Vec3::new(0.0, 0.0, 0.208), 0.016, 0.006, 12, LENS_BLUE);
+            b.push_box(
+                Vec3::new(0.038, -0.035, 0.125),
+                0.014,
+                0.008,
+                0.006,
+                LED_GREEN,
+            );
+        }
+        EquipmentKind::CameraDome | EquipmentKind::CameraDome8mp => {
             // White ceiling flange + dark collar + smoked glass dome + visible inner lens
             b.push_cyl(Vec3::new(0.0, 0.045, 0.0), 0.12, 0.04, 20, CHASSIS_WHITE);
-            b.push_cyl(Vec3::new(0.0, 0.018, 0.0), 0.102, 0.022, 18, CHASSIS_DARK);
+            b.push_cyl(
+                Vec3::new(0.0, 0.018, 0.0),
+                0.102,
+                0.022,
+                18,
+                if kind == EquipmentKind::CameraDome8mp {
+                    FIBER_BLUE
+                } else {
+                    CHASSIS_DARK
+                },
+            );
             b.push_sphere(Vec3::new(0.0, -0.01, 0.0), 0.088, 10, 18, LENS_GLASS);
-            b.push_cyl_z(Vec3::new(0.0, -0.02, 0.072), 0.024, 0.02, 12, LENS_BLUE);
+            b.push_cyl_z(Vec3::new(0.0, -0.02, 0.072), 0.026, 0.02, 12, LENS_BLUE);
         }
         EquipmentKind::CameraPtz => {
             // Wall gooseneck bracket + white PTZ turret housing + dark band + lower speed dome
@@ -775,8 +838,38 @@ pub fn generate_equipment_mesh(kind: EquipmentKind) -> MeshData {
                 b.push_cyl(Vec3::new(sx, 0.185, -0.05), 0.01, 0.015, 10, LED_CYAN);
             }
         }
+        EquipmentKind::Nvr64ch => {
+            // 2U Enterprise 64-Channel NVR chassis + 8 HDD bays (2 rows x 4) + dual status bar
+            b.push_rack_chassis(0.44, 0.11, 0.38, LED_CYAN);
+            b.push_box(
+                Vec3::new(-0.13, 0.0, 0.196),
+                0.11,
+                0.056,
+                0.008,
+                SCREEN_BLUE,
+            );
+            for row in 0..2 {
+                let ry = if row == 0 { 0.022 } else { -0.022 };
+                for i in 0..4 {
+                    b.push_box(
+                        Vec3::new(-0.01 + i as f32 * 0.045, ry, 0.198),
+                        0.036,
+                        0.028,
+                        0.005,
+                        CHASSIS_SLATE,
+                    );
+                    b.push_box(
+                        Vec3::new(-0.01 + i as f32 * 0.045, ry + 0.014, 0.201),
+                        0.012,
+                        0.004,
+                        0.003,
+                        LED_GREEN,
+                    );
+                }
+            }
+        }
         EquipmentKind::NvrBox => {
-            // 1.5U Black NVR chassis + front blue status bar + LCD display + drive bay slots + LEDs
+            // 1.5U 32-Channel Black NVR chassis + front blue status bar + LCD display + 4 drive bay slots + LEDs
             b.push_rack_chassis(0.44, 0.085, 0.34, FIBER_BLUE);
             b.push_box(
                 Vec3::new(-0.12, 0.0, 0.176),

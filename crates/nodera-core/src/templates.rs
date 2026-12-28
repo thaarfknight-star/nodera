@@ -36,8 +36,8 @@ pub fn list_templates() -> Vec<TemplateInfo> {
             id: "building_cctv",
             name_en: "Building CCTV Plan (FOV + PoE)",
             name_fa: "نقشه دوربین مداربسته ساختمان (با FOV)",
-            description_en: "NVR 16ch, PoE+ switch, and Bullet/Dome/PTZ cameras with adjustable FOV cones.",
-            description_fa: "دستگاه NVR ۱۶ کانال، سوئیچ PoE و دوربین‌های بولت/دام/PTZ با مخروط دید.",
+            description_en: "NVR 32ch, PoE+ switch, and Bullet/Dome/PTZ cameras with adjustable FOV cones.",
+            description_fa: "دستگاه NVR ۳۲ کانال، سوئیچ PoE و دوربین‌های بولت/دام/PTZ با مخروط دید.",
         },
         TemplateInfo {
             id: "office_lan_vlan",
@@ -227,7 +227,7 @@ pub fn create_from_template(template_id: &str) -> Document {
             let nvr = place_stencil(
                 &mut doc,
                 0,
-                "nvr_16ch",
+                "nvr_32ch",
                 470.0,
                 380.0,
                 "دستگاه NVR خانگی",
@@ -238,7 +238,7 @@ pub fn create_from_template(template_id: &str) -> Document {
             let c1 = place_stencil(
                 &mut doc,
                 0,
-                "cam_bullet",
+                "cam_bullet_5mp_fixed",
                 820.0,
                 405.0,
                 "دوربین بولت حیاط",
@@ -255,7 +255,7 @@ pub fn create_from_template(template_id: &str) -> Document {
             let c2 = place_stencil(
                 &mut doc,
                 0,
-                "cam_dome",
+                "cam_dome_5mp",
                 830.0,
                 500.0,
                 "دوربین دام ورودی",
@@ -339,10 +339,10 @@ pub fn create_from_template(template_id: &str) -> Document {
             let nvr = place_stencil(
                 &mut doc,
                 0,
-                "nvr_16ch",
+                "nvr_32ch",
                 60.0,
                 80.0,
-                "NVR مرکزی ۱۶ کانال",
+                "NVR مرکزی ۳۲ کانال",
                 "192.168.20.5",
                 "20",
                 None,
@@ -361,7 +361,7 @@ pub fn create_from_template(template_id: &str) -> Document {
             let c1 = place_stencil(
                 &mut doc,
                 0,
-                "cam_bullet",
+                "cam_bullet_5mp_fixed",
                 460.0,
                 50.0,
                 "دوربین ورودی اصلی",
@@ -378,7 +378,7 @@ pub fn create_from_template(template_id: &str) -> Document {
             let c2 = place_stencil(
                 &mut doc,
                 0,
-                "cam_dome",
+                "cam_dome_5mp",
                 460.0,
                 170.0,
                 "دوربین لابی",

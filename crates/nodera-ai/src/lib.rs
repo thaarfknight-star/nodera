@@ -463,4 +463,38 @@ mod tests {
             assert!(in_bldg || in_yard);
         }
     }
+
+    #[test]
+    fn milestone2_nvr_is_only_32_or_64_ch_and_cameras_have_real_specs() {
+        let segments = vec![
+            seg(0.0, 0.0, 14.0, 0.0, "A-WALL"),
+            seg(0.0, 0.0, 0.0, 10.0, "A-WALL"),
+            seg(14.0, 0.0, 14.0, 10.0, "A-WALL"),
+            seg(0.0, 10.0, 6.4, 10.0, "A-WALL"),
+            seg(7.6, 10.0, 14.0, 10.0, "A-WALL"),
+        ];
+        let full = run_full_auto_design(
+            &VectorFloorPlanInput {
+                segments,
+                unit_to_meters: 1.0,
+                server_room_mode: ServerRoomMode::AutoSuggest,
+            },
+            &CameraOptimizerConfig::default(),
+            &NetworkBomConfig::default(),
+        );
+        assert!(
+            full.network_bom.nvr.channels == 32 || full.network_bom.nvr.channels == 64,
+            "NVR must only be 32CH or 64CH, got {}CH",
+            full.network_bom.nvr.channels
+        );
+        assert!(
+            full.network_bom.nvr.stencil_id == "nvr_32ch"
+                || full.network_bom.nvr.stencil_id == "nvr_64ch"
+        );
+        for cam in &full.cameras.cameras {
+            assert!(!cam.stencil_id.is_empty());
+            assert!(cam.resolution_mp == 5 || cam.resolution_mp == 8);
+            assert!(cam.poe_watts > 0.0 && cam.bitrate_mbps > 0.0);
+        }
+    }
 }

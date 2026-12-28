@@ -1233,9 +1233,9 @@ export default function App() {
       const camStencil = (k: AiRecommendedCameraKind): string => {
         switch (k) {
           case "bullet":
-            return "cam_bullet";
+            return "cam_bullet_5mp_fixed";
           case "dome":
-            return "cam_dome";
+            return "cam_dome_5mp";
           case "turret":
             return "cam_turret";
           case "fisheye360":
@@ -1338,7 +1338,7 @@ export default function App() {
           newShapes.push({
             id: cid,
             kind: "Stencil",
-            stencil_id: camStencil(cam.kind),
+            stencil_id: cam.stencil_id || camStencil(cam.kind),
             rect: { x: pos.x - size / 2, y: pos.y - size / 2, w: size, h: size },
             rotation_deg: 0,
             layer_id: defaultLayerId,
@@ -1395,7 +1395,7 @@ export default function App() {
         newShapes.push({
           id: nvrId,
           kind: "Stencil",
-          stencil_id: "nvr_16ch",
+          stencil_id: plan.network_bom.nvr.stencil_id || (plan.network_bom.nvr.channels >= 64 ? "nvr_64ch" : "nvr_32ch"),
           rect: { x: srvWorld.x + 48, y: srvWorld.y - 20, w: 62, h: 34 },
           rotation_deg: 0,
           layer_id: defaultLayerId,
@@ -2296,7 +2296,15 @@ export default function App() {
         rackUnits = st.rack_units;
         watts = st.default_watts;
         if (st.supports_fov) {
-          fov = { enabled: true, angle_deg: 90, range_meters: 15, heading_deg: 0, color_rgba: [0, 229, 229, 52] };
+          const spec = st.cctv_spec;
+          const isMot = spec?.lens_kind === "motorized";
+          fov = {
+            enabled: true,
+            angle_deg: spec?.fov_deg ?? 90,
+            range_meters: spec?.effective_range_m ?? 15,
+            heading_deg: 0,
+            color_rgba: isMot ? [139, 92, 246, 56] : [0, 229, 229, 52],
+          };
         }
       }
     } else if (tool === "rect") kind = "Rectangle";
@@ -2318,7 +2326,15 @@ export default function App() {
         rackUnits = st.rack_units;
         watts = st.default_watts;
         if (st.supports_fov) {
-          fov = { enabled: true, angle_deg: 90, range_meters: 15, heading_deg: 0, color_rgba: [0, 229, 229, 52] };
+          const spec = st.cctv_spec;
+          const isMot = spec?.lens_kind === "motorized";
+          fov = {
+            enabled: true,
+            angle_deg: spec?.fov_deg ?? 90,
+            range_meters: spec?.effective_range_m ?? 15,
+            heading_deg: 0,
+            color_rgba: isMot ? [139, 92, 246, 56] : [0, 229, 229, 52],
+          };
         }
       }
     }
@@ -4879,8 +4895,38 @@ export default function App() {
                         }}
                       >
                         <strong>{lang === "fa" ? st.name_fa : st.name_en}</strong>
-                        <span style={{ color: "var(--muted)", fontSize: 10 }}>
-                          {st.rack_units ? `${st.rack_units}U` : `${st.ports.length}p`}
+                        <span style={{ color: "var(--muted)", fontSize: 10, display: "flex", gap: 4, alignItems: "center", flexWrap: "wrap" }}>
+                          {st.cctv_spec?.badge && (
+                            <span
+                              style={{
+                                padding: "1px 5px",
+                                borderRadius: 4,
+                                fontSize: 9,
+                                fontWeight: 700,
+                                background:
+                                  st.cctv_spec.lens_kind === "motorized"
+                                    ? "rgba(139, 92, 246, 0.22)"
+                                    : "rgba(6, 182, 212, 0.18)",
+                                color:
+                                  st.cctv_spec.lens_kind === "motorized"
+                                    ? "#c4b5fd"
+                                    : "#67e8f9",
+                                border:
+                                  st.cctv_spec.lens_kind === "motorized"
+                                    ? "1px solid rgba(139, 92, 246, 0.45)"
+                                    : "1px solid rgba(6, 182, 212, 0.35)",
+                              }}
+                            >
+                              {st.cctv_spec.badge}
+                            </span>
+                          )}
+                          <span>
+                            {st.cctv_spec && st.cctv_spec.fov_deg > 0
+                              ? `${st.cctv_spec.fov_deg}° • ${st.cctv_spec.effective_range_m}m • ${st.cctv_spec.poe_watts}W`
+                              : st.rack_units
+                                ? `${st.rack_units}U`
+                                : `${st.ports.length}p`}
+                          </span>
                         </span>
                       </button>
                     ))}

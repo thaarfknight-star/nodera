@@ -1492,7 +1492,10 @@ mod tests {
             if s.stencil_id.as_deref() == Some("switch_24p_poe") {
                 s.meta.poe_budget_watts = Some(20);
             }
-            if s.stencil_id.as_deref() == Some("cam_dome") {
+            if s.stencil_id
+                .as_deref()
+                .is_some_and(|id| id.starts_with("cam_dome"))
+            {
                 s.meta.ip_address = "192.168.20.11".to_string();
             }
         }

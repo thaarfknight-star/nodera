@@ -6,7 +6,8 @@ use std::sync::OnceLock;
 
 use crate::geometry::Size;
 use crate::stencil::{
-    PortDef, PortDirection, PortKind, StencilCategory, StencilDef, VectorPrimitive,
+    CctvSpec, LensKind, PortDef, PortDirection, PortKind, StencilCategory, StencilDef,
+    VectorPrimitive,
 };
 
 static BUILTIN_LIBRARY: OnceLock<Vec<StencilDef>> = OnceLock::new();
@@ -16,7 +17,207 @@ pub fn builtin_stencils() -> &'static [StencilDef] {
 }
 
 pub fn find_stencil(id: &str) -> Option<&'static StencilDef> {
-    builtin_stencils().iter().find(|s| s.id == id)
+    if let Some(st) = builtin_stencils().iter().find(|s| s.id == id) {
+        return Some(st);
+    }
+    // Legacy stencil ID aliases for backward compatibility with older .nodera project files.
+    let alias = match id {
+        "cam_bullet" => "cam_bullet_5mp_fixed",
+        "cam_dome" => "cam_dome_5mp",
+        "nvr_16ch" => "nvr_32ch",
+        _ => return None,
+    };
+    builtin_stencils().iter().find(|s| s.id == alias)
+}
+
+/// Real optical, power, bitrate, and NVR capacity specifications for CCTV stencils.
+pub fn cctv_spec_for_id(id: &str) -> Option<CctvSpec> {
+    let spec = match id {
+        "cam_dome_5mp" => CctvSpec {
+            resolution_mp: 5,
+            lens_kind: Some(LensKind::Fixed),
+            focal_length_mm: "2.8mm Fixed".into(),
+            fov_deg: 103.0,
+            fov_min_deg: None,
+            effective_range_m: 20.0,
+            default_bitrate_mbps: 4.0,
+            poe_watts: 7,
+            nvr_channels: None,
+            nvr_hdd_bays: None,
+            badge: "5MP FIX".into(),
+        },
+        "cam_dome_8mp" => CctvSpec {
+            resolution_mp: 8,
+            lens_kind: Some(LensKind::Fixed),
+            focal_length_mm: "2.8mm Fixed".into(),
+            fov_deg: 108.0,
+            fov_min_deg: None,
+            effective_range_m: 25.0,
+            default_bitrate_mbps: 6.0,
+            poe_watts: 9,
+            nvr_channels: None,
+            nvr_hdd_bays: None,
+            badge: "8MP FIX".into(),
+        },
+        "cam_bullet_5mp_fixed" => CctvSpec {
+            resolution_mp: 5,
+            lens_kind: Some(LensKind::Fixed),
+            focal_length_mm: "3.6mm Fixed".into(),
+            fov_deg: 84.0,
+            fov_min_deg: None,
+            effective_range_m: 30.0,
+            default_bitrate_mbps: 4.0,
+            poe_watts: 8,
+            nvr_channels: None,
+            nvr_hdd_bays: None,
+            badge: "5MP FIX".into(),
+        },
+        "cam_bullet_5mp_motorized" => CctvSpec {
+            resolution_mp: 5,
+            lens_kind: Some(LensKind::Motorized),
+            focal_length_mm: "2.7–13.5mm Motorized".into(),
+            fov_deg: 72.0,
+            fov_min_deg: Some(31.0),
+            effective_range_m: 50.0,
+            default_bitrate_mbps: 4.5,
+            poe_watts: 12,
+            nvr_channels: None,
+            nvr_hdd_bays: None,
+            badge: "5MP MOT".into(),
+        },
+        "cam_bullet_8mp_fixed" => CctvSpec {
+            resolution_mp: 8,
+            lens_kind: Some(LensKind::Fixed),
+            focal_length_mm: "3.6mm Fixed".into(),
+            fov_deg: 88.0,
+            fov_min_deg: None,
+            effective_range_m: 35.0,
+            default_bitrate_mbps: 6.0,
+            poe_watts: 10,
+            nvr_channels: None,
+            nvr_hdd_bays: None,
+            badge: "8MP FIX".into(),
+        },
+        "cam_bullet_8mp_motorized" => CctvSpec {
+            resolution_mp: 8,
+            lens_kind: Some(LensKind::Motorized),
+            focal_length_mm: "2.7–13.5mm Motorized".into(),
+            fov_deg: 74.0,
+            fov_min_deg: Some(32.0),
+            effective_range_m: 60.0,
+            default_bitrate_mbps: 6.5,
+            poe_watts: 14,
+            nvr_channels: None,
+            nvr_hdd_bays: None,
+            badge: "8MP MOT".into(),
+        },
+        "cam_ptz" => CctvSpec {
+            resolution_mp: 8,
+            lens_kind: Some(LensKind::Motorized),
+            focal_length_mm: "4.8–120mm 25x PTZ".into(),
+            fov_deg: 58.0,
+            fov_min_deg: Some(3.0),
+            effective_range_m: 120.0,
+            default_bitrate_mbps: 6.5,
+            poe_watts: 25,
+            nvr_channels: None,
+            nvr_hdd_bays: None,
+            badge: "PTZ 25x".into(),
+        },
+        "cam_fisheye" => CctvSpec {
+            resolution_mp: 8,
+            lens_kind: Some(LensKind::Fixed),
+            focal_length_mm: "1.6mm 360°".into(),
+            fov_deg: 360.0,
+            fov_min_deg: None,
+            effective_range_m: 12.0,
+            default_bitrate_mbps: 6.0,
+            poe_watts: 12,
+            nvr_channels: None,
+            nvr_hdd_bays: None,
+            badge: "360°".into(),
+        },
+        "cam_turret" => CctvSpec {
+            resolution_mp: 5,
+            lens_kind: Some(LensKind::Fixed),
+            focal_length_mm: "2.8mm Fixed".into(),
+            fov_deg: 98.0,
+            fov_min_deg: None,
+            effective_range_m: 25.0,
+            default_bitrate_mbps: 4.0,
+            poe_watts: 8,
+            nvr_channels: None,
+            nvr_hdd_bays: None,
+            badge: "5MP FIX".into(),
+        },
+        "cam_lpr" => CctvSpec {
+            resolution_mp: 8,
+            lens_kind: Some(LensKind::Motorized),
+            focal_length_mm: "8–32mm ANPR".into(),
+            fov_deg: 42.0,
+            fov_min_deg: Some(14.0),
+            effective_range_m: 45.0,
+            default_bitrate_mbps: 6.5,
+            poe_watts: 18,
+            nvr_channels: None,
+            nvr_hdd_bays: None,
+            badge: "LPR MOT".into(),
+        },
+        "cam_box" => CctvSpec {
+            resolution_mp: 5,
+            lens_kind: Some(LensKind::Motorized),
+            focal_length_mm: "CS-Mount Varifocal".into(),
+            fov_deg: 70.0,
+            fov_min_deg: Some(25.0),
+            effective_range_m: 30.0,
+            default_bitrate_mbps: 4.5,
+            poe_watts: 10,
+            nvr_channels: None,
+            nvr_hdd_bays: None,
+            badge: "BOX".into(),
+        },
+        "cam_wireless" => CctvSpec {
+            resolution_mp: 5,
+            lens_kind: Some(LensKind::Fixed),
+            focal_length_mm: "2.8mm Wi-Fi".into(),
+            fov_deg: 95.0,
+            fov_min_deg: None,
+            effective_range_m: 15.0,
+            default_bitrate_mbps: 3.5,
+            poe_watts: 8,
+            nvr_channels: None,
+            nvr_hdd_bays: None,
+            badge: "Wi-Fi".into(),
+        },
+        "nvr_32ch" => CctvSpec {
+            resolution_mp: 0,
+            lens_kind: None,
+            focal_length_mm: String::new(),
+            fov_deg: 0.0,
+            fov_min_deg: None,
+            effective_range_m: 0.0,
+            default_bitrate_mbps: 256.0,
+            poe_watts: 80,
+            nvr_channels: Some(32),
+            nvr_hdd_bays: Some(4),
+            badge: "32CH / 4-Bay".into(),
+        },
+        "nvr_64ch" => CctvSpec {
+            resolution_mp: 0,
+            lens_kind: None,
+            focal_length_mm: String::new(),
+            fov_deg: 0.0,
+            fov_min_deg: None,
+            effective_range_m: 0.0,
+            default_bitrate_mbps: 384.0,
+            poe_watts: 120,
+            nvr_channels: Some(64),
+            nvr_hdd_bays: Some(8),
+            badge: "64CH / 8-Bay".into(),
+        },
+        _ => return None,
+    };
+    Some(spec)
 }
 
 pub fn search_stencils(query: &str, category: Option<StencilCategory>) -> Vec<&'static StencilDef> {
@@ -287,6 +488,7 @@ fn make_switch(
         rack_units: Some(1),
         default_watts: Some(watts),
         supports_fov: false,
+        cctv_spec: None,
         primitives: prims,
         ports,
     }
@@ -390,10 +592,10 @@ fn make_camera(id: &str, name_en: &str, name_fa: &str, _is_dome: bool) -> Stenci
         // 2. Overhanging top sun-shield / rain visor
         // 3. Rear wall-mount backplate + articulated arm
         // 4. Front-mounted varifocal lens at the right tip + status LED
-        "cam_bullet" => (
-            Size::new(96.0, 48.0),
-            Some(12),
-            vec![
+        "cam_bullet_5mp_fixed" | "cam_bullet_8mp_fixed" => {
+            let is_8mp = id == "cam_bullet_8mp_fixed";
+            let stroke = if is_8mp { "violet" } else { "cyan" };
+            let mut prims = vec![
                 // Wall-mount backplate & articulated arm
                 VectorPrimitive::Rect {
                     nx: 0.03,
@@ -414,33 +616,33 @@ fn make_camera(id: &str, name_en: &str, name_fa: &str, _is_dome: bool) -> Stenci
                     width: 2.4,
                     min_zoom: 0.0,
                 },
-                // Main cylindrical bullet body
+                // Compact cylindrical fixed-lens bullet body
                 VectorPrimitive::Rect {
                     nx: 0.24,
                     ny: 0.24,
-                    nw: 0.58,
+                    nw: 0.56,
                     nh: 0.52,
                     radius: 6.0,
                     fill_token: Some("surface".into()),
-                    stroke_token: Some("cyan".into()),
+                    stroke_token: Some(stroke.into()),
                     min_zoom: 0.0,
                 },
                 // Overhanging top sun-shield visor
                 VectorPrimitive::Rect {
                     nx: 0.21,
                     ny: 0.12,
-                    nw: 0.72,
+                    nw: 0.70,
                     nh: 0.13,
                     radius: 3.0,
                     fill_token: Some("surface_alt".into()),
-                    stroke_token: Some("cyan".into()),
+                    stroke_token: Some(stroke.into()),
                     min_zoom: 0.0,
                 },
-                // Front lens bezel
+                // Fixed front lens bezel
                 VectorPrimitive::CameraLens {
-                    ncx: 0.85,
+                    ncx: 0.84,
                     ncy: 0.50,
-                    nr: 0.24,
+                    nr: 0.23,
                     min_zoom: 0.0,
                 },
                 VectorPrimitive::LedDot {
@@ -448,8 +650,140 @@ fn make_camera(id: &str, name_en: &str, name_fa: &str, _is_dome: bool) -> Stenci
                     ncy: 0.38,
                     min_zoom: 0.55,
                 },
-            ],
-        ),
+            ];
+            if is_8mp {
+                // 4K / 8MP rear accent stripe
+                prims.push(VectorPrimitive::Line {
+                    nx1: 0.30,
+                    ny1: 0.66,
+                    nx2: 0.68,
+                    ny2: 0.66,
+                    stroke_token: "violet".into(),
+                    width: 2.0,
+                    min_zoom: 0.35,
+                });
+            }
+            (
+                Size::new(96.0, 48.0),
+                Some(if is_8mp { 10 } else { 8 }),
+                prims,
+            )
+        }
+
+        // Motorized Varifocal Bullet Camera (5MP / 8MP):
+        // Distinct elongated housing + stepped motorized zoom barrel + dual gear-ring collar lines
+        "cam_bullet_5mp_motorized" | "cam_bullet_8mp_motorized" => {
+            let is_8mp = id == "cam_bullet_8mp_motorized";
+            let stroke = if is_8mp { "violet" } else { "cyan" };
+            let mut prims = vec![
+                // Heavy wall-mount backplate & arm
+                VectorPrimitive::Rect {
+                    nx: 0.02,
+                    ny: 0.20,
+                    nw: 0.08,
+                    nh: 0.60,
+                    radius: 2.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("muted".into()),
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Line {
+                    nx1: 0.10,
+                    ny1: 0.50,
+                    nx2: 0.20,
+                    ny2: 0.50,
+                    stroke_token: "muted".into(),
+                    width: 2.6,
+                    min_zoom: 0.0,
+                },
+                // Main elongated bullet body
+                VectorPrimitive::Rect {
+                    nx: 0.20,
+                    ny: 0.22,
+                    nw: 0.48,
+                    nh: 0.56,
+                    radius: 5.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some(stroke.into()),
+                    min_zoom: 0.0,
+                },
+                // Stepped motorized zoom barrel extension
+                VectorPrimitive::Rect {
+                    nx: 0.68,
+                    ny: 0.27,
+                    nw: 0.16,
+                    nh: 0.46,
+                    radius: 3.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some(stroke.into()),
+                    min_zoom: 0.0,
+                },
+                // Motorized focus/zoom collar rings (visual distinction vs Fixed lens)
+                VectorPrimitive::Line {
+                    nx1: 0.72,
+                    ny1: 0.27,
+                    nx2: 0.72,
+                    ny2: 0.73,
+                    stroke_token: "accent".into(),
+                    width: 2.2,
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::Line {
+                    nx1: 0.78,
+                    ny1: 0.27,
+                    nx2: 0.78,
+                    ny2: 0.73,
+                    stroke_token: "accent".into(),
+                    width: 2.2,
+                    min_zoom: 0.0,
+                },
+                // Extended overhanging sun-shield visor
+                VectorPrimitive::Rect {
+                    nx: 0.18,
+                    ny: 0.09,
+                    nw: 0.76,
+                    nh: 0.12,
+                    radius: 3.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some(stroke.into()),
+                    min_zoom: 0.0,
+                },
+                // Large varifocal front optic
+                VectorPrimitive::CameraLens {
+                    ncx: 0.88,
+                    ncy: 0.50,
+                    nr: 0.25,
+                    min_zoom: 0.0,
+                },
+                VectorPrimitive::LedDot {
+                    ncx: 0.30,
+                    ncy: 0.36,
+                    min_zoom: 0.45,
+                },
+                VectorPrimitive::LedDot {
+                    ncx: 0.38,
+                    ncy: 0.36,
+                    min_zoom: 0.45,
+                },
+            ];
+            if is_8mp {
+                // 4K / 8MP motorized twin accent rails
+                prims.push(VectorPrimitive::Line {
+                    nx1: 0.26,
+                    ny1: 0.68,
+                    nx2: 0.62,
+                    ny2: 0.68,
+                    stroke_token: "violet".into(),
+                    width: 2.2,
+                    min_zoom: 0.3,
+                });
+            }
+            (
+                Size::new(108.0, 50.0),
+                Some(if is_8mp { 14 } else { 12 }),
+                prims,
+            )
+        }
 
         // Box / Cube Camera (ref: A2Z Security, SourceSecurity C/CS-mount, ArcSite):
         // 1. Sharp-cornered rectangular chassis housing
@@ -657,10 +991,10 @@ fn make_camera(id: &str, name_en: &str, name_fa: &str, _is_dome: bool) -> Stenci
         // 2. Stepped protective collar ring
         // 3. Tinted half-sphere vandal-resistant bubble
         // 4. Enclosed directional lens visible inside bubble + specular highlight
-        "cam_dome" => (
-            Size::new(72.0, 66.0),
-            Some(10),
-            vec![
+        "cam_dome_5mp" | "cam_dome_8mp" => {
+            let is_8mp = id == "cam_dome_8mp";
+            let stroke = if is_8mp { "violet" } else { "cyan" };
+            let mut prims = vec![
                 // Ceiling-mount flange
                 VectorPrimitive::Rect {
                     nx: 0.06,
@@ -669,7 +1003,7 @@ fn make_camera(id: &str, name_en: &str, name_fa: &str, _is_dome: bool) -> Stenci
                     nh: 0.16,
                     radius: 4.0,
                     fill_token: Some("surface_alt".into()),
-                    stroke_token: Some("cyan".into()),
+                    stroke_token: Some(stroke.into()),
                     min_zoom: 0.0,
                 },
                 // Protective IK10 collar
@@ -689,14 +1023,14 @@ fn make_camera(id: &str, name_en: &str, name_fa: &str, _is_dome: bool) -> Stenci
                     ncy: 0.56,
                     nr: 0.34,
                     fill_token: Some("surface_alt".into()),
-                    stroke_token: Some("cyan".into()),
+                    stroke_token: Some(stroke.into()),
                     min_zoom: 0.0,
                 },
                 // Inner enclosed lens
                 VectorPrimitive::CameraLens {
                     ncx: 0.55,
                     ncy: 0.60,
-                    nr: 0.16,
+                    nr: if is_8mp { 0.18 } else { 0.16 },
                     min_zoom: 0.0,
                 },
                 // Specular highlight bar on bubble (LOD)
@@ -705,7 +1039,7 @@ fn make_camera(id: &str, name_en: &str, name_fa: &str, _is_dome: bool) -> Stenci
                     ny1: 0.44,
                     nx2: 0.38,
                     ny2: 0.38,
-                    stroke_token: "cyan".into(),
+                    stroke_token: stroke.into(),
                     width: 1.5,
                     min_zoom: 0.5,
                 },
@@ -714,8 +1048,21 @@ fn make_camera(id: &str, name_en: &str, name_fa: &str, _is_dome: bool) -> Stenci
                     ncy: 0.16,
                     min_zoom: 0.55,
                 },
-            ],
-        ),
+            ];
+            if is_8mp {
+                // 4K / 8MP secondary status LED & inner optical ring
+                prims.push(VectorPrimitive::LedDot {
+                    ncx: 0.68,
+                    ncy: 0.16,
+                    min_zoom: 0.55,
+                });
+            }
+            (
+                Size::new(72.0, 66.0),
+                Some(if is_8mp { 9 } else { 7 }),
+                prims,
+            )
+        }
 
         // Fisheye 360° Camera (ref: CCTV Camera World, ENS Security, FieldMarkup 360°):
         // 1. Low-profile flat circular ceiling disc (violet ring accent)
@@ -1019,17 +1366,46 @@ fn make_camera(id: &str, name_en: &str, name_fa: &str, _is_dome: bool) -> Stenci
         name_en: name_en.into(),
         name_fa: name_fa.into(),
         category: StencilCategory::CctvSecurity,
-        keywords: vec![
-            "cctv".into(),
-            "camera".into(),
-            "دوربین".into(),
-            "مداربسته".into(),
-            id.into(),
-        ],
+        keywords: {
+            let mut kw = vec![
+                "cctv".into(),
+                "camera".into(),
+                "دوربین".into(),
+                "مداربسته".into(),
+                id.into(),
+            ];
+            if id.contains("dome") {
+                kw.extend(["dome".into(), "دام".into(), "سقفی".into()]);
+            }
+            if id.contains("bullet") {
+                kw.extend(["bullet".into(), "بولت".into(), "محوطه".into()]);
+            }
+            if id.contains("5mp") {
+                kw.extend(["5mp".into(), "5".into(), "۵".into()]);
+            }
+            if id.contains("8mp") {
+                kw.extend(["8mp".into(), "4k".into(), "8".into(), "۸".into()]);
+            }
+            if id.contains("fixed") {
+                kw.extend(["fixed".into(), "ثابت".into(), "لنز ثابت".into()]);
+            }
+            if id.contains("motorized") {
+                kw.extend([
+                    "motorized".into(),
+                    "varifocal".into(),
+                    "zoom".into(),
+                    "موتورایز".into(),
+                    "لنز موتورایز".into(),
+                    "وریفوکال".into(),
+                ]);
+            }
+            kw
+        },
         default_size,
         rack_units: None,
         default_watts,
         supports_fov: true,
+        cctv_spec: cctv_spec_for_id(id),
         primitives: prims,
         ports: vec![
             PortDef {
@@ -1076,6 +1452,7 @@ fn make_custom_device(
         rack_units: rack_u,
         default_watts: watts,
         supports_fov: false,
+        cctv_spec: cctv_spec_for_id(id),
         primitives,
         ports,
     }
@@ -4242,6 +4619,7 @@ fn build_builtin_stencils() -> Vec<StencilDef> {
             rack_units: None,
             default_watts: Some(8),
             supports_fov: true,
+            cctv_spec: cctv_spec_for_id("cam_wireless"),
             primitives: vec![
                 // External Wi-Fi antenna rising from rear-top
                 VectorPrimitive::Line {
@@ -4385,26 +4763,59 @@ fn build_builtin_stencils() -> Vec<StencilDef> {
                 ),
             ],
         ),
-        // C. CCTV & Security (All 7 distinct cameras + NVR + Video Wall)
-        make_camera("cam_bullet", "Bullet Camera", "دوربین بولت (Bullet)", false),
-        make_camera("cam_dome", "Dome Camera", "دوربین دام (Dome)", true),
+        // C. CCTV & Security (Dome 5/8MP, Bullet 5/8MP Fixed & Motorized, PTZ/Fisheye/Turret/LPR/Box, NVR 32/64CH)
+        make_camera(
+            "cam_dome_5mp",
+            "Dome Camera 5MP",
+            "دوربین دام ۵ مگاپیکسل",
+            true,
+        ),
+        make_camera(
+            "cam_dome_8mp",
+            "Dome Camera 8MP (4K)",
+            "دوربین دام ۸ مگاپیکسل (4K)",
+            true,
+        ),
+        make_camera(
+            "cam_bullet_5mp_fixed",
+            "Bullet 5MP (Fixed Lens)",
+            "دوربین بولت ۵ مگاپیکسل (لنز ثابت)",
+            false,
+        ),
+        make_camera(
+            "cam_bullet_5mp_motorized",
+            "Bullet 5MP (Motorized Lens)",
+            "دوربین بولت ۵ مگاپیکسل (لنز موتورایز)",
+            false,
+        ),
+        make_camera(
+            "cam_bullet_8mp_fixed",
+            "Bullet 8MP (Fixed Lens)",
+            "دوربین بولت ۸ مگاپیکسل (لنز ثابت)",
+            false,
+        ),
+        make_camera(
+            "cam_bullet_8mp_motorized",
+            "Bullet 8MP (Motorized Lens)",
+            "دوربین بولت ۸ مگاپیکسل (لنز موتورایز)",
+            false,
+        ),
         make_camera("cam_ptz", "PTZ Speed Dome", "دوربین گردان PTZ", true),
         make_camera("cam_fisheye", "Fisheye 360°", "دوربین فیش‌آی ۳۶۰ درجه", true),
         make_camera("cam_turret", "Turret Camera", "دوربین تورت (Turret)", true),
         make_camera("cam_lpr", "LPR License Plate", "دوربین پلاک‌خوان LPR", false),
         make_camera("cam_box", "Box / Cube Camera", "دوربین باکس / مکعبی", false),
-        // 1U Rack NVR 16-Channel (ref: Hikvision/Dahua 1U NVR front panel):
-        // Front status LEDs (PWR/HDD/NET), twin HDD bay bezel lines, front USB, rear LAN + HDMI
+        // 1.5U Rack NVR 32-Channel (4 HDD Bays, Dual Gigabit LAN + HDMI)
         make_custom_device(
-            "nvr_16ch",
-            "NVR 16-Channel",
-            "دستگاه NVR ۱۶ کانال",
+            "nvr_32ch",
+            "NVR 32-Channel",
+            "دستگاه NVR ۳۲ کانال",
             StencilCategory::CctvSecurity,
-            &["nvr", "dvr", "ضبط", "دوربین", "16"],
-            220.0,
-            50.0,
-            Some(1),
-            Some(65),
+            &["nvr", "dvr", "ضبط", "دوربین", "32", "۳۲", "32ch"],
+            230.0,
+            56.0,
+            Some(2),
+            Some(80),
             vec![
                 VectorPrimitive::Rect {
                     nx: 0.0,
@@ -4413,54 +4824,75 @@ fn build_builtin_stencils() -> Vec<StencilDef> {
                     nh: 1.0,
                     radius: 4.0,
                     fill_token: Some("surface".into()),
-                    stroke_token: Some("violet".into()),
+                    stroke_token: Some("cyan".into()),
                     min_zoom: 0.0,
                 },
+                // 4 HDD bay slots
                 VectorPrimitive::Rect {
                     nx: 0.04,
-                    ny: 0.18,
-                    nw: 0.44,
-                    nh: 0.64,
+                    ny: 0.16,
+                    nw: 0.16,
+                    nh: 0.68,
                     radius: 2.0,
                     fill_token: Some("surface_alt".into()),
                     stroke_token: Some("muted".into()),
                     min_zoom: 0.35,
                 },
                 VectorPrimitive::Rect {
-                    nx: 0.52,
-                    ny: 0.18,
-                    nw: 0.24,
-                    nh: 0.64,
+                    nx: 0.22,
+                    ny: 0.16,
+                    nw: 0.16,
+                    nh: 0.68,
+                    radius: 2.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("muted".into()),
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::Rect {
+                    nx: 0.40,
+                    ny: 0.16,
+                    nw: 0.16,
+                    nh: 0.68,
+                    radius: 2.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("muted".into()),
+                    min_zoom: 0.35,
+                },
+                VectorPrimitive::Rect {
+                    nx: 0.58,
+                    ny: 0.16,
+                    nw: 0.16,
+                    nh: 0.68,
                     radius: 2.0,
                     fill_token: Some("surface_alt".into()),
                     stroke_token: Some("muted".into()),
                     min_zoom: 0.35,
                 },
                 VectorPrimitive::LedDot {
-                    ncx: 0.84,
-                    ncy: 0.35,
-                    min_zoom: 0.45,
+                    ncx: 0.82,
+                    ncy: 0.32,
+                    min_zoom: 0.4,
                 },
                 VectorPrimitive::LedDot {
-                    ncx: 0.90,
-                    ncy: 0.35,
-                    min_zoom: 0.45,
+                    ncx: 0.89,
+                    ncy: 0.32,
+                    min_zoom: 0.4,
                 },
                 VectorPrimitive::PortRow {
-                    nx: 0.80,
+                    nx: 0.78,
                     ny: 0.54,
-                    nw: 0.15,
+                    nw: 0.18,
                     nh: 0.28,
                     count: 2,
                     kind: PortKind::Rj45,
-                    min_zoom: 0.4,
+                    min_zoom: 0.35,
                 },
             ],
             vec![
                 port(
                     "eth1",
                     "LAN1",
-                    0.84,
+                    0.83,
                     0.88,
                     PortDirection::Right,
                     PortKind::Rj45,
@@ -4472,6 +4904,138 @@ fn build_builtin_stencils() -> Vec<StencilDef> {
                     0.88,
                     PortDirection::Bottom,
                     PortKind::Rj45,
+                ),
+                port(
+                    "hdmi",
+                    "HDMI",
+                    0.0,
+                    0.50,
+                    PortDirection::Left,
+                    PortKind::Generic,
+                ),
+            ],
+        ),
+        // 2U Enterprise Rack NVR 64-Channel (8 HDD Bays, Dual Gigabit LAN + SFP + Dual HDMI)
+        make_custom_device(
+            "nvr_64ch",
+            "NVR 64-Channel",
+            "دستگاه NVR ۶۴ کانال",
+            StencilCategory::CctvSecurity,
+            &[
+                "nvr",
+                "dvr",
+                "ضبط",
+                "دوربین",
+                "64",
+                "۶۴",
+                "64ch",
+                "enterprise",
+            ],
+            250.0,
+            68.0,
+            Some(2),
+            Some(120),
+            vec![
+                VectorPrimitive::Rect {
+                    nx: 0.0,
+                    ny: 0.0,
+                    nw: 1.0,
+                    nh: 1.0,
+                    radius: 4.0,
+                    fill_token: Some("surface".into()),
+                    stroke_token: Some("violet".into()),
+                    min_zoom: 0.0,
+                },
+                // 8 HDD bays (2 rows x 4 columns)
+                VectorPrimitive::Rect {
+                    nx: 0.04,
+                    ny: 0.12,
+                    nw: 0.34,
+                    nh: 0.34,
+                    radius: 2.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("violet".into()),
+                    min_zoom: 0.3,
+                },
+                VectorPrimitive::Rect {
+                    nx: 0.41,
+                    ny: 0.12,
+                    nw: 0.34,
+                    nh: 0.34,
+                    radius: 2.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("violet".into()),
+                    min_zoom: 0.3,
+                },
+                VectorPrimitive::Rect {
+                    nx: 0.04,
+                    ny: 0.54,
+                    nw: 0.34,
+                    nh: 0.34,
+                    radius: 2.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("muted".into()),
+                    min_zoom: 0.3,
+                },
+                VectorPrimitive::Rect {
+                    nx: 0.41,
+                    ny: 0.54,
+                    nw: 0.34,
+                    nh: 0.34,
+                    radius: 2.0,
+                    fill_token: Some("surface_alt".into()),
+                    stroke_token: Some("muted".into()),
+                    min_zoom: 0.3,
+                },
+                VectorPrimitive::LedDot {
+                    ncx: 0.82,
+                    ncy: 0.24,
+                    min_zoom: 0.4,
+                },
+                VectorPrimitive::LedDot {
+                    ncx: 0.88,
+                    ncy: 0.24,
+                    min_zoom: 0.4,
+                },
+                VectorPrimitive::LedDot {
+                    ncx: 0.94,
+                    ncy: 0.24,
+                    min_zoom: 0.4,
+                },
+                VectorPrimitive::PortRow {
+                    nx: 0.79,
+                    ny: 0.50,
+                    nw: 0.17,
+                    nh: 0.34,
+                    count: 2,
+                    kind: PortKind::Rj45,
+                    min_zoom: 0.35,
+                },
+            ],
+            vec![
+                port(
+                    "eth1",
+                    "LAN1",
+                    0.83,
+                    0.90,
+                    PortDirection::Right,
+                    PortKind::Rj45,
+                ),
+                port(
+                    "eth2",
+                    "LAN2",
+                    0.92,
+                    0.90,
+                    PortDirection::Bottom,
+                    PortKind::Rj45,
+                ),
+                port(
+                    "sfp1",
+                    "SFP+",
+                    0.96,
+                    0.50,
+                    PortDirection::Right,
+                    PortKind::Sfp,
                 ),
                 port(
                     "hdmi",
@@ -6079,5 +6643,54 @@ mod tests {
         let en = search_stencils("olt", Some(StencilCategory::FiberOptic));
         assert_eq!(en.len(), 1);
         assert_eq!(en[0].id, "fiber_olt_16");
+    }
+
+    #[test]
+    fn milestone2_cctv_catalog_has_dome_bullet_fixed_motorized_and_only_32_64_nvr() {
+        let required_cams = [
+            ("cam_dome_5mp", 5, Some(LensKind::Fixed)),
+            ("cam_dome_8mp", 8, Some(LensKind::Fixed)),
+            ("cam_bullet_5mp_fixed", 5, Some(LensKind::Fixed)),
+            ("cam_bullet_5mp_motorized", 5, Some(LensKind::Motorized)),
+            ("cam_bullet_8mp_fixed", 8, Some(LensKind::Fixed)),
+            ("cam_bullet_8mp_motorized", 8, Some(LensKind::Motorized)),
+        ];
+        for (id, mp, lens) in required_cams {
+            let st = find_stencil(id).unwrap_or_else(|| panic!("missing camera stencil {id}"));
+            let spec = st
+                .cctv_spec
+                .as_ref()
+                .unwrap_or_else(|| panic!("missing cctv_spec on {id}"));
+            assert_eq!(spec.resolution_mp, mp);
+            assert_eq!(spec.lens_kind, lens);
+            assert!(spec.fov_deg > 0.0 && spec.effective_range_m > 0.0);
+            assert!(spec.default_bitrate_mbps > 0.0 && spec.poe_watts > 0);
+        }
+
+        // Only 32CH and 64CH NVRs exist in the built-in catalog; NVR 16CH is completely removed.
+        let nvr_ids: Vec<&str> = builtin_stencils()
+            .iter()
+            .filter(|s| s.id.starts_with("nvr_"))
+            .map(|s| s.id.as_str())
+            .collect();
+        assert_eq!(nvr_ids, vec!["nvr_32ch", "nvr_64ch"]);
+        assert_eq!(
+            find_stencil("nvr_32ch")
+                .unwrap()
+                .cctv_spec
+                .as_ref()
+                .unwrap()
+                .nvr_channels,
+            Some(32)
+        );
+        assert_eq!(
+            find_stencil("nvr_64ch")
+                .unwrap()
+                .cctv_spec
+                .as_ref()
+                .unwrap()
+                .nvr_channels,
+            Some(64)
+        );
     }
 }
