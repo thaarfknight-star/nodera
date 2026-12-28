@@ -20,6 +20,38 @@ export const LAST_SEEN_VERSION_KEY = "nodera.last_seen_version.v1";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "1.35.0",
+    date: "2026-12-28",
+    title: {
+      fa: "ارتقای بزرگ CCTV و هوش مصنوعی: تشخیص محدوده نقشه، ویزارد محاسبه تجهیزات و خروجی برندشده Excel/PDF",
+      en: "Major CCTV & AI Upgrade: Plan Boundary Detection, Equipment Calculator Wizard & Branded Excel/PDF Exports",
+    },
+    features: {
+      fa: [
+        "تشخیص خودکار محدوده واقعی نقشه (حذف کادر، Title Block و جدول‌ها) با لایه سبز تعاملی قابل ویرایش، تأیید اجباری کاربر پیش از جانمایی و اعتبارسنجی کدی point-in-polygon",
+        "تجهیزات جدید کتابخانه و BOM: دوربین‌های Dome (۵ و ۸ مگاپیکسل)، Bullet (۵ و ۸ مگاپیکسل با لنزهای مستقل Fixed و Motorized)، NVR صرفاً ۳۲ و ۶۴ کانال و نماد مجزای 2D/3D",
+        "موتور قواعد تصمیم‌گیری هوشمند نوع دوربین متصل به ray casting با توضیح دلیل انتخاب هر دوربین و یادگیری AI از اصلاحات دستی کاربر",
+        "ویزارد ۶ مرحله‌ای «محاسبه‌ی لیست تجهیزات» با راهنمای «؟» و مثال، پنل دستیار هوشمند، تنظیمات داده‌محور قابل ویرایش، پیش‌فرض ۱ NVR برای کل ساختمان و محاسبه‌ی دقیق هارد، RAID، سوئیچ PoE، کابل، رک و UPS",
+        "خروجی برند‌شده Excel (.xlsx با ۴ شیت RTL و فونت وزیرمتن) و PDF چاپی (لوگو، شعار، وزیرمتن + Exo 2 و تصویر نقشه‌ها)، جریان طبقه‌به‌طبقه پس از تحویل لیست و صفحه‌ی شروع ساده با ۳ دکمه‌ی بزرگ",
+      ],
+      en: [
+        "Automatic Plan Boundary detection (filtering CAD borders, title blocks & legends) with interactive translucent-green polygon editor, mandatory user confirmation gate, and code-level point-in-polygon enforcement",
+        "Upgraded CCTV catalog & BOM: Dome 5MP/8MP, Bullet 5MP/8MP with separate Fixed & Motorized lens items, 32CH/64CH-only NVRs (16CH removed), real optical/PoE/bitrate specs, and distinct 2D/3D stencils",
+        "Deterministic camera decision engine integrated with ray-casting visibility, bilingual selection rationale per camera, and persistent AI learning from user model overrides",
+        "New 6-step Equipment Calculator Wizard with smart defaults, '?' tooltips & examples, editable data-driven parameter config, single-building NVR sizing, exact HDD/RAID formula, PoE switches, Cat6 cabling, rack & UPS",
+        "Branded 4-sheet RTL Excel (.xlsx via ExcelJS) and print-ready branded PDF exports (Nodera logo, Vazirmatn + Exo 2, optional placed maps), guided floor-by-floor placement flow, and a 3-card Start Screen",
+      ],
+    },
+    fixes: {
+      fa: [
+        "جلوگیری قطعی از قرارگیری دوربین‌ها بیرون از محدوده‌ی واقعی ساختمان یا روی حاشیه و کادر نقشه‌ها",
+      ],
+      en: [
+        "Prevented AI-placed cameras from landing outside the real building plan boundary or on CAD title blocks/margins",
+      ],
+    },
+  },
+  {
     version: "1.34.2",
     date: "2026-12-27",
     title: {
