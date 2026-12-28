@@ -4,6 +4,7 @@
 //! and automatic space/zone classification with IEC 62676-4 DORI targets and
 //! user-selectable Monitoring / Server Room placement (`AutoSuggest` or `UserSpecified`).
 
+pub mod boundary;
 pub mod camera_optimizer;
 pub mod model;
 pub mod network_bom;
@@ -329,5 +330,137 @@ mod tests {
         assert!(full.network_bom.ups.recommended_va >= 1000);
         assert!(full.network_bom.rack.recommended_rack_u >= 6);
         assert!(full.network_bom.bom.len() >= 5);
+    }
+
+    #[test]
+    fn boundary_filters_cad_border_and_title_block_zero_cameras_outside() {
+        let segments = vec![
+            seg(2.0, 2.0, 22.0, 2.0, "A-WALL"),
+            seg(2.0, 2.0, 2.0, 16.0, "A-WALL"),
+            seg(22.0, 2.0, 22.0, 16.0, "A-WALL"),
+            seg(2.0, 16.0, 11.4, 16.0, "A-WALL"),
+            seg(12.6, 16.0, 22.0, 16.0, "A-WALL"),
+            seg(2.0, 9.0, 10.0, 9.0, "A-WALL"),
+            seg(11.2, 9.0, 22.0, 9.0, "A-WALL"),
+            seg(12.0, 2.0, 12.0, 9.0, "A-WALL"),
+            // Outer CAD sheet border frame
+            seg(0.0, 0.0, 38.0, 0.0, "0"),
+            seg(0.0, 0.0, 0.0, 22.0, "0"),
+            seg(38.0, 0.0, 38.0, 22.0, "0"),
+            seg(0.0, 22.0, 38.0, 22.0, "0"),
+            // Isolated right-side Title Block / Legend box
+            seg(30.0, 4.0, 37.0, 4.0, "0"),
+            seg(37.0, 4.0, 37.0, 18.0, "0"),
+            seg(30.0, 18.0, 37.0, 18.0, "0"),
+            seg(30.0, 4.0, 30.0, 18.0, "0"),
+            seg(30.0, 10.0, 37.0, 10.0, "TITLE_BLOCK"),
+        ];
+
+        let analysis = analyze_vector_plan(&VectorFloorPlanInput {
+            segments,
+            unit_to_meters: 1.0,
+            server_room_mode: ServerRoomMode::AutoSuggest,
+        });
+
+        assert!(analysis.plan_boundary.building_polygon.len() >= 3);
+        assert!(
+            analysis.plan_boundary.removed_outliers_count >= 4,
+            "expected >= 4 removed border/title-block outliers, got {}",
+            analysis.plan_boundary.removed_outliers_count
+        );
+
+        let plan = optimize_camera_placement(&analysis, &CameraOptimizerConfig::default());
+        assert!(plan.total_cameras >= 2);
+        for cam in &plan.cameras {
+            assert!(
+                boundary::point_in_polygon(cam.position, &analysis.plan_boundary.building_polygon),
+                "camera {} at ({:.2}, {:.2}) escaped building boundary!",
+                cam.label,
+                cam.position.x,
+                cam.position.y
+            );
+            assert!(cam.position.x <= 23.0);
+        }
+    }
+
+    #[test]
+    fn concave_l_shaped_boundary_and_min_margin_strictly_enforced() {
+        let segments = vec![
+            seg(0.0, 0.0, 20.0, 0.0, "A-WALL"),
+            seg(0.0, 0.0, 0.0, 20.0, "A-WALL"),
+            seg(20.0, 0.0, 20.0, 20.0, "A-WALL"),
+            seg(0.0, 20.0, 20.0, 20.0, "A-WALL"),
+            seg(10.0, 0.0, 10.0, 10.0, "A-WALL"),
+            seg(0.0, 10.0, 10.0, 10.0, "A-WALL"),
+        ];
+        let analysis = analyze_vector_plan(&VectorFloorPlanInput {
+            segments,
+            unit_to_meters: 1.0,
+            server_room_mode: ServerRoomMode::AutoSuggest,
+        });
+
+        let l_poly = vec![
+            Point2::new(0.5, 0.5),
+            Point2::new(10.5, 0.5),
+            Point2::new(10.5, 10.5),
+            Point2::new(20.5, 10.5),
+            Point2::new(20.5, 20.5),
+            Point2::new(0.5, 20.5),
+        ];
+        let cfg = CameraOptimizerConfig {
+            boundary_override: Some(PlanBoundary {
+                building_polygon: l_poly.clone(),
+                exterior_zones: Vec::new(),
+                excluded_zones: Vec::new(),
+                min_edge_margin_m: 0.4,
+                removed_outliers_count: 0,
+                confidence: 1.0,
+            }),
+            min_boundary_margin_m: 0.4,
+            ..CameraOptimizerConfig::default()
+        };
+
+        let plan = optimize_camera_placement(&analysis, &cfg);
+        assert!(!plan.cameras.is_empty());
+        for cam in &plan.cameras {
+            assert!(boundary::point_in_polygon(cam.position, &l_poly));
+            assert!(boundary::distance_to_polygon_edge(cam.position, &l_poly) >= 0.39);
+        }
+    }
+
+    #[test]
+    fn exterior_cameras_only_placed_inside_defined_exterior_zones() {
+        let segments = vec![
+            seg(5.0, 5.0, 15.0, 5.0, "A-WALL"),
+            seg(5.0, 5.0, 5.0, 15.0, "A-WALL"),
+            seg(15.0, 5.0, 15.0, 15.0, "A-WALL"),
+            seg(5.0, 15.0, 15.0, 15.0, "A-WALL"),
+        ];
+        let analysis = analyze_vector_plan(&VectorFloorPlanInput {
+            segments,
+            unit_to_meters: 1.0,
+            server_room_mode: ServerRoomMode::AutoSuggest,
+        });
+
+        let yard = vec![
+            Point2::new(16.0, 5.0),
+            Point2::new(22.0, 5.0),
+            Point2::new(22.0, 15.0),
+            Point2::new(16.0, 15.0),
+        ];
+        let mut custom_boundary = analysis.plan_boundary.clone();
+        custom_boundary.exterior_zones = vec![yard.clone()];
+
+        let cfg = CameraOptimizerConfig {
+            boundary_override: Some(custom_boundary.clone()),
+            ..CameraOptimizerConfig::default()
+        };
+        let plan = optimize_camera_placement(&analysis, &cfg);
+        for cam in &plan.cameras {
+            let in_bldg =
+                boundary::point_in_polygon(cam.position, &custom_boundary.building_polygon);
+            let in_yard = boundary::point_in_polygon(cam.position, &yard);
+            assert!(in_bldg || in_yard);
+        }
     }
 }

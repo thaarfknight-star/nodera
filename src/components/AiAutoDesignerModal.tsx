@@ -8,12 +8,18 @@ import type {
   AiFullDesignPlan,
   AiNetworkBomConfig,
   AiNetworkBomPlan,
+  AiPlanBoundary,
   AiPoint2,
   AiRasterFloorPlanInput,
   AiServerRoomMode,
   AiVectorFloorPlanInput,
   AiVectorSegmentInput,
 } from "../editor/aiTypes";
+import {
+  createDefaultRectZone,
+  insertVertexOnLongestEdge,
+  removePolygonVertex,
+} from "../editor/boundaryUtils";
 
 interface AiAutoDesignerModalProps {
   lang: "en" | "fa";
@@ -158,6 +164,7 @@ export const AiAutoDesignerModal: React.FC<AiAutoDesignerModalProps> = ({
     enforce_door_identification: true,
     allow_fisheye_in_halls: true,
     max_cameras: 64,
+    min_boundary_margin_m: 0.35,
   });
 
   // Network & BOM editable settings
@@ -179,6 +186,16 @@ export const AiAutoDesignerModal: React.FC<AiAutoDesignerModalProps> = ({
   const [cameraPlan, setCameraPlan] = useState<AiCameraPlacementPlan | null>(null);
   const [networkBom, setNetworkBom] = useState<AiNetworkBomPlan | null>(null);
   const [disabledCameraIds, setDisabledCameraIds] = useState<Set<number>>(new Set());
+
+  // Milestone 1: Detected & user-editable Plan Boundary + mandatory confirmation gate
+  const [editableBoundary, setEditableBoundary] = useState<AiPlanBoundary | null>(null);
+  const [boundaryConfirmed, setBoundaryConfirmed] = useState(false);
+  const [showBoundaryLayer, setShowBoundaryLayer] = useState(true);
+  const [draggingVertex, setDraggingVertex] = useState<{
+    target: "building" | "exterior" | "excluded";
+    polyIdx: number;
+    vertIdx: number;
+  } | null>(null);
 
   // Preview toggles & apply options
   const [showHeatmap, setShowHeatmap] = useState(true);
@@ -243,37 +260,33 @@ export const AiAutoDesignerModal: React.FC<AiAutoDesignerModalProps> = ({
     };
   };
 
-  const handleRunOneClick = async () => {
-    setBusy(true);
-    setErrorMsg(null);
-    const t0 = performance.now();
-    try {
-      const inp = await prepareInput();
-      const full: AiFullDesignPlan =
-        inp.kind === "raster"
-          ? await invoke<AiFullDesignPlan>("nai_run_full_raster_design", {
-              input: inp.payload,
-              cameraConfig: camConfig,
-              networkConfig: netConfig,
-            })
-          : await invoke<AiFullDesignPlan>("nai_run_full_vector_design", {
-              input: inp.payload,
-              cameraConfig: camConfig,
-              networkConfig: netConfig,
-            });
-      setAnalysis(full.analysis);
-      setCameraPlan(full.cameras);
-      setNetworkBom(full.network_bom);
-      setDisabledCameraIds(new Set());
-      setElapsedMs(Math.round(performance.now() - t0));
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
+  const buildDefaultBoundary = (res: AiFloorPlanAnalysis): AiPlanBoundary => {
+    if (res.plan_boundary && res.plan_boundary.building_polygon.length >= 3) {
+      return {
+        ...res.plan_boundary,
+        building_polygon: res.plan_boundary.building_polygon.map((pt) => ({ ...pt })),
+        exterior_zones: (res.plan_boundary.exterior_zones || []).map((z) => z.map((pt) => ({ ...pt }))),
+        excluded_zones: (res.plan_boundary.excluded_zones || []).map((z) => z.map((pt) => ({ ...pt }))),
+        min_edge_margin_m: res.plan_boundary.min_edge_margin_m ?? camConfig.min_boundary_margin_m ?? 0.35,
+      };
     }
+    const pad = 0.25;
+    return {
+      building_polygon: [
+        { x: pad, y: pad },
+        { x: Math.max(pad + 1, res.width_m - pad), y: pad },
+        { x: Math.max(pad + 1, res.width_m - pad), y: Math.max(pad + 1, res.depth_m - pad) },
+        { x: pad, y: Math.max(pad + 1, res.depth_m - pad) },
+      ],
+      exterior_zones: [],
+      excluded_zones: [],
+      min_edge_margin_m: camConfig.min_boundary_margin_m ?? 0.35,
+      removed_outliers_count: 0,
+      confidence: 0.7,
+    };
   };
 
-  const handleStep1Analyze = async () => {
+  const handleDetectBoundary = async () => {
     setBusy(true);
     setErrorMsg(null);
     const t0 = performance.now();
@@ -284,11 +297,14 @@ export const AiAutoDesignerModal: React.FC<AiAutoDesignerModalProps> = ({
           ? await invoke<AiFloorPlanAnalysis>("nai_analyze_raster_plan", { input: inp.payload })
           : await invoke<AiFloorPlanAnalysis>("nai_analyze_vector_plan", { input: inp.payload });
       setAnalysis(res);
+      setEditableBoundary(buildDefaultBoundary(res));
+      setBoundaryConfirmed(false);
+      setShowBoundaryLayer(true);
       setCameraPlan(null);
       setNetworkBom(null);
       setDisabledCameraIds(new Set());
       setElapsedMs(Math.round(performance.now() - t0));
-      setWizardStep(2);
+      if (uiMode === "wizard") setWizardStep(2);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
@@ -296,26 +312,59 @@ export const AiAutoDesignerModal: React.FC<AiAutoDesignerModalProps> = ({
     }
   };
 
-  const handleStep2OptimizeCameras = async () => {
-    if (!analysis) return;
+  const handleConfirmBoundaryAndPlace = async (alsoSolveNetwork: boolean) => {
+    if (!analysis || !editableBoundary) return;
     setBusy(true);
     setErrorMsg(null);
     const t0 = performance.now();
     try {
-      const res = await invoke<AiCameraPlacementPlan>("nai_optimize_cameras", {
+      const effectiveCamConfig: AiCameraOptimizerConfig = {
+        ...camConfig,
+        boundary_override: editableBoundary,
+        min_boundary_margin_m: editableBoundary.min_edge_margin_m,
+      };
+      const camRes = await invoke<AiCameraPlacementPlan>("nai_optimize_cameras", {
         analysis,
-        config: camConfig,
+        config: effectiveCamConfig,
       });
-      setCameraPlan(res);
-      setNetworkBom(null);
+      setBoundaryConfirmed(true);
+      setCameraPlan(camRes);
       setDisabledCameraIds(new Set());
+
+      if (alsoSolveNetwork) {
+        const netRes = await invoke<AiNetworkBomPlan>("nai_solve_network_bom", {
+          analysis,
+          cameraPlan: camRes,
+          config: netConfig,
+        });
+        setNetworkBom(netRes);
+      } else {
+        setNetworkBom(null);
+        setWizardStep(3);
+      }
       setElapsedMs(Math.round(performance.now() - t0));
-      setWizardStep(3);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleRunOneClick = async () => {
+    // Mandatory Milestone 1 gate: always detect & show Plan Boundary first; never place cameras before user confirms.
+    if (!analysis || !editableBoundary || !boundaryConfirmed) {
+      await handleDetectBoundary();
+      return;
+    }
+    await handleConfirmBoundaryAndPlace(true);
+  };
+
+  const handleStep1Analyze = async () => {
+    await handleDetectBoundary();
+  };
+
+  const handleStep2OptimizeCameras = async () => {
+    await handleConfirmBoundaryAndPlace(false);
   };
 
   const handleStep3SolveNetwork = async () => {
@@ -410,6 +459,53 @@ export const AiAutoDesignerModal: React.FC<AiAutoDesignerModalProps> = ({
       suggested_server_room: pt,
       server_room_source: "user_specified",
     });
+  };
+
+  const clientToPlanPoint = (
+    e: React.PointerEvent<SVGSVGElement> | React.MouseEvent<SVGSVGElement>
+  ): AiPoint2 | null => {
+    if (!analysis) return null;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+    const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
+    return {
+      x: Math.round(nx * analysis.width_m * 100) / 100,
+      y: Math.round(ny * analysis.depth_m * 100) / 100,
+    };
+  };
+
+  const handlePreviewPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (!draggingVertex || !editableBoundary) return;
+    const pt = clientToPlanPoint(e);
+    if (!pt) return;
+    setBoundaryConfirmed(false);
+    setEditableBoundary((prev) => {
+      if (!prev) return prev;
+      if (draggingVertex.target === "building") {
+        const nextPoly = prev.building_polygon.map((v, i) =>
+          i === draggingVertex.vertIdx ? pt : v
+        );
+        return { ...prev, building_polygon: nextPoly };
+      }
+      if (draggingVertex.target === "exterior") {
+        const nextZones = prev.exterior_zones.map((z, zi) =>
+          zi === draggingVertex.polyIdx
+            ? z.map((v, vi) => (vi === draggingVertex.vertIdx ? pt : v))
+            : z
+        );
+        return { ...prev, exterior_zones: nextZones };
+      }
+      const nextExcl = prev.excluded_zones.map((z, zi) =>
+        zi === draggingVertex.polyIdx
+          ? z.map((v, vi) => (vi === draggingVertex.vertIdx ? pt : v))
+          : z
+      );
+      return { ...prev, excluded_zones: nextExcl };
+    });
+  };
+
+  const handlePreviewPointerUp = () => {
+    if (draggingVertex) setDraggingVertex(null);
   };
 
   const canApply = Boolean(analysis && cameraPlan && networkBom);
@@ -745,19 +841,51 @@ export const AiAutoDesignerModal: React.FC<AiAutoDesignerModalProps> = ({
 
             <div className="ai-action-stack">
               {uiMode === "one_click" ? (
-                <button
-                  className="ai-primary-btn"
-                  disabled={busy || (source === "floor_plan" ? !hasFloorPlan : !hasCad)}
-                  onClick={() => void handleRunOneClick()}
-                >
-                  {busy
-                    ? isFa
-                      ? "⏳ در حال تحلیل و بهینه‌سازی..."
-                      : "⏳ Analyzing & Optimizing..."
-                    : isFa
-                      ? "⚡ اجرای طراحی کامل هوشمند (تک‌کلیک)"
-                      : "⚡ Run Full Local AI Auto-Design"}
-                </button>
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  {!analysis ? (
+                    <button
+                      className="ai-primary-btn"
+                      disabled={busy || (source === "floor_plan" ? !hasFloorPlan : !hasCad)}
+                      onClick={() => void handleDetectBoundary()}
+                    >
+                      {busy
+                        ? isFa
+                          ? "⏳ در حال تشخیص محدوده واقعی نقشه..."
+                          : "⏳ Detecting Plan Boundary..."
+                        : isFa
+                          ? "🔍 مرحله ۱: تشخیص محدوده نقشه (بدون کادر و جدول)"
+                          : "🔍 Step 1: Detect Real Plan Boundary"}
+                    </button>
+                  ) : !boundaryConfirmed ? (
+                    <button
+                      className="ai-success-btn"
+                      disabled={busy}
+                      onClick={() => void handleConfirmBoundaryAndPlace(true)}
+                    >
+                      {busy
+                        ? isFa
+                          ? "⏳ در حال جانمایی دوربین‌ها داخل محدوده..."
+                          : "⏳ Placing Cameras Inside Boundary..."
+                        : isFa
+                          ? "✅ تأیید محدوده سبز و شروع جانمایی هوشمند"
+                          : "✅ Confirm Green Boundary & Run Placement"}
+                    </button>
+                  ) : (
+                    <button
+                      className="ai-primary-btn"
+                      disabled={busy}
+                      onClick={() => void handleConfirmBoundaryAndPlace(true)}
+                    >
+                      {busy
+                        ? isFa
+                          ? "⏳ در حال بازمحاسبه..."
+                          : "⏳ Recalculating..."
+                        : isFa
+                          ? "🔄 اجرای مجدد جانمایی با محدوده فعلی"
+                          : "🔄 Re-run Placement with Confirmed Boundary"}
+                    </button>
+                  )}
+                </div>
               ) : (
                 <div className="ai-row-btns">
                   {wizardStep === 1 && (
@@ -778,8 +906,8 @@ export const AiAutoDesignerModal: React.FC<AiAutoDesignerModalProps> = ({
                       {busy
                         ? "⏳ ..."
                         : isFa
-                          ? "گام ۲: بهینه‌سازی حداقل دوربین‌ها ←"
-                          : "Step 2: Optimize Cameras →"}
+                          ? "✅ تأیید محدوده سبز و جانمایی دوربین‌ها ←"
+                          : "✅ Confirm Boundary & Place Cameras →"}
                     </button>
                   )}
                   {wizardStep === 3 && (
@@ -890,6 +1018,14 @@ export const AiAutoDesignerModal: React.FC<AiAutoDesignerModalProps> = ({
                   <label>
                     <input
                       type="checkbox"
+                      checked={showBoundaryLayer}
+                      onChange={(e) => setShowBoundaryLayer(e.target.checked)}
+                    />
+                    {isFa ? "محدوده نقشه" : "Boundary"}
+                  </label>
+                  <label>
+                    <input
+                      type="checkbox"
                       checked={showHeatmap}
                       onChange={(e) => setShowHeatmap(e.target.checked)}
                     />
@@ -914,13 +1050,236 @@ export const AiAutoDesignerModal: React.FC<AiAutoDesignerModalProps> = ({
                 </div>
               </div>
 
+              {analysis && editableBoundary && (
+                <div
+                  style={{
+                    display: "flex",
+                    flexWrap: "wrap",
+                    alignItems: "center",
+                    gap: 6,
+                    padding: "6px 10px",
+                    fontSize: 11.5,
+                    background: boundaryConfirmed
+                      ? "rgba(16, 185, 129, 0.12)"
+                      : "rgba(16, 185, 129, 0.18)",
+                    borderBottom: "1px solid rgba(16, 185, 129, 0.35)",
+                  }}
+                >
+                  <span style={{ fontWeight: 700, color: "#10b981" }}>
+                    {boundaryConfirmed
+                      ? isFa
+                        ? "✓ محدوده نقشه تأیید شد"
+                        : "✓ Plan boundary confirmed"
+                      : isFa
+                        ? "🟢 محدوده سبز را بررسی کنید (گوشه‌ها را بکشید؛ دبل‌کلیک برای حذف گوشه) و سپس تأیید بزنید:"
+                        : "🟢 Inspect green boundary (drag corners; double-click to remove) then confirm:"}
+                  </span>
+                  {editableBoundary.removed_outliers_count > 0 && (
+                    <span style={{ opacity: 0.85 }}>
+                      {isFa
+                        ? `(${editableBoundary.removed_outliers_count} خط کادر/جدول حذف شد)`
+                        : `(${editableBoundary.removed_outliers_count} border/title outliers removed)`}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className="ai-mini-btn"
+                    onClick={() => {
+                      setBoundaryConfirmed(false);
+                      setEditableBoundary((prev) =>
+                        prev
+                          ? { ...prev, building_polygon: insertVertexOnLongestEdge(prev.building_polygon) }
+                          : prev
+                      );
+                    }}
+                  >
+                    + {isFa ? "گوشه" : "Corner"}
+                  </button>
+                  <button
+                    type="button"
+                    className="ai-mini-btn"
+                    onClick={() => {
+                      setBoundaryConfirmed(false);
+                      setEditableBoundary((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              exterior_zones: [
+                                ...prev.exterior_zones,
+                                createDefaultRectZone(analysis.width_m, analysis.depth_m, "exterior"),
+                              ],
+                            }
+                          : prev
+                      );
+                    }}
+                  >
+                    + {isFa ? "محوطه بیرونی" : "Exterior Yard"}
+                  </button>
+                  <button
+                    type="button"
+                    className="ai-mini-btn"
+                    onClick={() => {
+                      setBoundaryConfirmed(false);
+                      setEditableBoundary((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              excluded_zones: [
+                                ...prev.excluded_zones,
+                                createDefaultRectZone(analysis.width_m, analysis.depth_m, "excluded"),
+                              ],
+                            }
+                          : prev
+                      );
+                    }}
+                  >
+                    + {isFa ? "ناحیه حذفی" : "Exclude Area"}
+                  </button>
+                  {(editableBoundary.exterior_zones.length > 0 ||
+                    editableBoundary.excluded_zones.length > 0) && (
+                    <button
+                      type="button"
+                      className="ai-mini-btn"
+                      onClick={() => {
+                        setBoundaryConfirmed(false);
+                        setEditableBoundary((prev) =>
+                          prev ? { ...prev, exterior_zones: [], excluded_zones: [] } : prev
+                        );
+                      }}
+                    >
+                      {isFa ? "پاک‌سازی نواحی اضافه" : "Clear Extra Zones"}
+                    </button>
+                  )}
+                  <label style={{ display: "inline-flex", alignItems: "center", gap: 4, marginInlineStart: "auto" }}>
+                    <span>{isFa ? "فاصله از لبه:" : "Edge margin:"}</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={2}
+                      step={0.05}
+                      value={editableBoundary.min_edge_margin_m}
+                      onChange={(e) => {
+                        const v = Math.max(0, Math.min(2, Number(e.target.value) || 0));
+                        setBoundaryConfirmed(false);
+                        setEditableBoundary((prev) => (prev ? { ...prev, min_edge_margin_m: v } : prev));
+                        setCamConfig((c) => ({ ...c, min_boundary_margin_m: v }));
+                      }}
+                      style={{ width: 52, padding: "1px 4px", fontSize: 11 }}
+                    />
+                    <span>m</span>
+                  </label>
+                </div>
+              )}
+
               {analysis ? (
                 <svg
                   className={`ai-preview-svg ${pickingServerRoom ? "picking" : ""}`}
                   viewBox={`0 0 ${Math.max(1, analysis.width_m)} ${Math.max(1, analysis.depth_m)}`}
                   preserveAspectRatio="xMidYMid meet"
                   onClick={handlePreviewClick}
+                  onPointerMove={handlePreviewPointerMove}
+                  onPointerUp={handlePreviewPointerUp}
+                  onPointerLeave={handlePreviewPointerUp}
                 >
+                  {/* Milestone 1: Translucent Green Plan Boundary Overlay + Draggable Vertices */}
+                  {showBoundaryLayer && editableBoundary && (
+                    <g>
+                      {editableBoundary.building_polygon.length >= 3 && (
+                        <>
+                          <polygon
+                            points={editableBoundary.building_polygon.map((p) => `${p.x},${p.y}`).join(" ")}
+                            fill="rgba(16, 185, 129, 0.20)"
+                            stroke="#10b981"
+                            strokeWidth={Math.max(0.12, analysis.width_m * 0.0045)}
+                            strokeLinejoin="round"
+                          />
+                          {editableBoundary.building_polygon.map((pt, vi) => (
+                            <circle
+                              key={`bpoly-v-${vi}`}
+                              cx={pt.x}
+                              cy={pt.y}
+                              r={Math.max(0.32, analysis.width_m * 0.013)}
+                              fill="#10b981"
+                              stroke="#ffffff"
+                              strokeWidth={Math.max(0.06, analysis.width_m * 0.0025)}
+                              style={{ cursor: "grab" }}
+                              onPointerDown={(ev) => {
+                                ev.stopPropagation();
+                                setDraggingVertex({ target: "building", polyIdx: 0, vertIdx: vi });
+                              }}
+                              onDoubleClick={(ev) => {
+                                ev.stopPropagation();
+                                setBoundaryConfirmed(false);
+                                setEditableBoundary((prev) =>
+                                  prev
+                                    ? { ...prev, building_polygon: removePolygonVertex(prev.building_polygon, vi) }
+                                    : prev
+                                );
+                              }}
+                            />
+                          ))}
+                        </>
+                      )}
+
+                      {/* Exterior Defined Yard Polygons (cyan dashed) */}
+                      {editableBoundary.exterior_zones.map((ez, zi) => (
+                        <g key={`ez-${zi}`}>
+                          <polygon
+                            points={ez.map((p) => `${p.x},${p.y}`).join(" ")}
+                            fill="rgba(6, 182, 212, 0.16)"
+                            stroke="#06b6d4"
+                            strokeWidth={Math.max(0.1, analysis.width_m * 0.004)}
+                            strokeDasharray="0.45 0.25"
+                          />
+                          {ez.map((pt, vi) => (
+                            <circle
+                              key={`ez-${zi}-v-${vi}`}
+                              cx={pt.x}
+                              cy={pt.y}
+                              r={Math.max(0.28, analysis.width_m * 0.011)}
+                              fill="#06b6d4"
+                              stroke="#ffffff"
+                              strokeWidth={Math.max(0.05, analysis.width_m * 0.002)}
+                              style={{ cursor: "grab" }}
+                              onPointerDown={(ev) => {
+                                ev.stopPropagation();
+                                setDraggingVertex({ target: "exterior", polyIdx: zi, vertIdx: vi });
+                              }}
+                            />
+                          ))}
+                        </g>
+                      ))}
+
+                      {/* Excluded Cutout Polygons (red dashed) */}
+                      {editableBoundary.excluded_zones.map((ex, zi) => (
+                        <g key={`ex-${zi}`}>
+                          <polygon
+                            points={ex.map((p) => `${p.x},${p.y}`).join(" ")}
+                            fill="rgba(239, 68, 68, 0.18)"
+                            stroke="#ef4444"
+                            strokeWidth={Math.max(0.1, analysis.width_m * 0.004)}
+                            strokeDasharray="0.4 0.25"
+                          />
+                          {ex.map((pt, vi) => (
+                            <circle
+                              key={`ex-${zi}-v-${vi}`}
+                              cx={pt.x}
+                              cy={pt.y}
+                              r={Math.max(0.28, analysis.width_m * 0.011)}
+                              fill="#ef4444"
+                              stroke="#ffffff"
+                              strokeWidth={Math.max(0.05, analysis.width_m * 0.002)}
+                              style={{ cursor: "grab" }}
+                              onPointerDown={(ev) => {
+                                ev.stopPropagation();
+                                setDraggingVertex({ target: "excluded", polyIdx: zi, vertIdx: vi });
+                              }}
+                            />
+                          ))}
+                        </g>
+                      ))}
+                    </g>
+                  )}
                   {/* DORI Heatmap */}
                   {showHeatmap &&
                     cameraPlan &&

@@ -29,6 +29,12 @@ pub fn build_floor_plan_analysis(
     let width_m = geom.width_m.max(1.0);
     let depth_m = geom.depth_m.max(1.0);
 
+    // Filter out CAD sheet borders, title blocks, legends, and isolated far-away outliers.
+    let (filtered_walls, removed_outliers) =
+        crate::boundary::filter_dominant_building_walls(&geom.walls, width_m, depth_m);
+    let plan_boundary =
+        crate::boundary::detect_plan_boundary(&filtered_walls, width_m, depth_m, removed_outliers);
+
     // Choose adaptive grid cell size so even 120m stadiums stay fast (< 320x320 cells).
     let cell_m = (width_m.max(depth_m) / (MAX_GRID_DIM as f64)).max(CELL_M);
     let gw = ((width_m / cell_m).ceil() as usize).clamp(8, MAX_GRID_DIM);
@@ -38,7 +44,7 @@ pub fn build_floor_plan_analysis(
     let mut grid = vec![0u8; gw * gh];
 
     // Rasterize walls onto occupancy grid.
-    for w in &geom.walls {
+    for w in &filtered_walls {
         rasterize_segment(&mut grid, gw, gh, cell_m, w.start, w.end, 1);
     }
 
@@ -189,7 +195,13 @@ pub fn build_floor_plan_analysis(
         }
     }
 
-    // Fallback when a plan is open/unclosed (e.g. partial walls): synthesize one primary zone.
+    if plan_boundary.building_polygon.len() >= 3 {
+        zones.retain(|z| {
+            crate::boundary::point_in_polygon(z.centroid, &plan_boundary.building_polygon)
+        });
+    }
+
+    // Fallback when a plan is open/unclosed (e.g. partial walls): synthesize one primary zone inside building_polygon.
     if zones.is_empty() {
         let area_m2 = width_m * depth_m;
         let kind = if area_m2 >= 180.0 {
@@ -261,7 +273,7 @@ pub fn build_floor_plan_analysis(
         "Analyzed {:.1}m × {:.1}m floor plan: {} walls, {} columns, {} doors, {} classified zones.",
         width_m,
         depth_m,
-        geom.walls.len(),
+        filtered_walls.len(),
         geom.columns.len(),
         geom.doors.len(),
         zones.len()
@@ -270,21 +282,37 @@ pub fn build_floor_plan_analysis(
         "نقشه {:.1} × {:.1} متر تحلیل شد: {} دیوار، {} ستون، {} ورودی/در و {} فضای طبقه‌بندی‌شده.",
         width_m,
         depth_m,
-        geom.walls.len(),
+        filtered_walls.len(),
         geom.columns.len(),
         geom.doors.len(),
         zones.len()
     );
+
+    let doors_filtered: Vec<DoorOpening> = if plan_boundary.building_polygon.len() >= 3 {
+        geom.doors
+            .into_iter()
+            .filter(|d| {
+                crate::boundary::point_in_polygon(d.center, &plan_boundary.building_polygon)
+                    || crate::boundary::distance_to_polygon_edge(
+                        d.center,
+                        &plan_boundary.building_polygon,
+                    ) <= 0.8
+            })
+            .collect()
+    } else {
+        geom.doors
+    };
 
     FloorPlanAnalysis {
         width_m: (width_m * 100.0).round() / 100.0,
         depth_m: (depth_m * 100.0).round() / 100.0,
         meters_per_pixel: geom.meters_per_pixel,
         scale_confidence: geom.scale_confidence,
-        walls: geom.walls,
+        walls: filtered_walls,
         columns: geom.columns,
-        doors: geom.doors,
+        doors: doors_filtered,
         zones,
+        plan_boundary,
         suggested_server_room,
         server_room_source,
         summary_en,

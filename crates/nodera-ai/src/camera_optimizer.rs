@@ -4,9 +4,13 @@
 //! required to satisfy IEC 62676-4 DORI + general overview coverage across all detected
 //! zones and doorways, together with clipped visibility polygons and a blind-spot heatmap.
 
+use crate::boundary::{
+    is_point_allowed, polygon_bbox, polygon_centroid, snap_point_inside_boundary,
+};
 use crate::model::{
     BlindSpotRegion, CameraOptimizerConfig, CameraPlacementPlan, CoverageHeatmap, DetectedZone,
-    DoriLevel, FloorPlanAnalysis, PlacedCamera, Point2, RecommendedCameraKind, SpaceKind,
+    DoriLevel, FloorPlanAnalysis, PlacedCamera, PlanBoundary, Point2, RecommendedCameraKind,
+    SpaceKind,
 };
 use crate::visibility::{
     camera_ppm_at_point, compute_visibility_polygon, has_line_of_sight, normalize_deg,
@@ -38,11 +42,27 @@ struct CandidateCamera {
 }
 
 /// Optimize camera count, positions, types, yaw, tilt, and coverage heatmap for an analyzed plan.
+fn resolve_boundary<'a>(
+    analysis: &'a FloorPlanAnalysis,
+    config: &'a CameraOptimizerConfig,
+) -> (&'a PlanBoundary, f64) {
+    let b = config
+        .boundary_override
+        .as_ref()
+        .unwrap_or(&analysis.plan_boundary);
+    let margin = config
+        .min_boundary_margin_m
+        .max(b.min_edge_margin_m)
+        .clamp(0.0, 3.0);
+    (b, margin)
+}
+
 pub fn optimize_camera_placement(
     analysis: &FloorPlanAnalysis,
     config: &CameraOptimizerConfig,
 ) -> CameraPlacementPlan {
-    let targets = build_target_samples(analysis, config);
+    let (effective_boundary, boundary_margin) = resolve_boundary(analysis, config);
+    let targets = build_target_samples(analysis, config, effective_boundary);
     if targets.is_empty() {
         return CameraPlacementPlan {
             cameras: Vec::new(),
@@ -63,7 +83,7 @@ pub fn optimize_camera_placement(
         };
     }
 
-    let mut candidates = generate_candidates(analysis, config);
+    let mut candidates = generate_candidates(analysis, config, effective_boundary, boundary_margin);
     // Evaluate visibility & DORI PPM for every candidate against all target points.
     for cand in &mut candidates {
         for (idx, tgt) in targets.iter().enumerate() {
@@ -243,6 +263,40 @@ pub fn optimize_camera_placement(
         });
     }
 
+    // Mandatory point-in-polygon enforcement: snap any out-of-bounds camera inside or remove it.
+    let mut validated_cameras: Vec<PlacedCamera> = Vec::with_capacity(cameras.len());
+    for mut cam in cameras {
+        let is_ext_cam = cam.zone_name_en.starts_with("Exterior");
+        if let Some(valid_pos) = snap_point_inside_boundary(
+            cam.position,
+            effective_boundary,
+            &analysis.walls,
+            is_ext_cam,
+            boundary_margin,
+            3.5,
+        ) {
+            if valid_pos.dist(cam.position) > 1e-4 {
+                cam.position = valid_pos;
+                cam.visibility_polygon = compute_visibility_polygon(
+                    cam.position,
+                    cam.yaw_deg,
+                    cam.fov_deg,
+                    cam.range_m,
+                    &analysis.walls,
+                    &analysis.columns,
+                );
+                cam.covered_area_m2 =
+                    (polygon_area_m2(&cam.visibility_polygon) * 10.0).round() / 10.0;
+            }
+            validated_cameras.push(cam);
+        }
+    }
+    for (idx, cam) in validated_cameras.iter_mut().enumerate() {
+        cam.id = (idx + 1) as u32;
+        cam.label = format!("CAM-{:02}", idx + 1);
+    }
+    let cameras = validated_cameras;
+
     let (heatmap, blind_spots) = build_coverage_heatmap(analysis, &cameras, config);
     let total_poe_watts = cameras.iter().map(|c| c.poe_watts).sum();
     let total_bitrate_mbps = cameras.iter().map(|c| c.bitrate_mbps).sum();
@@ -263,6 +317,7 @@ pub fn optimize_camera_placement(
 fn build_target_samples(
     analysis: &FloorPlanAnalysis,
     config: &CameraOptimizerConfig,
+    boundary: &PlanBoundary,
 ) -> Vec<TargetPoint> {
     let mut targets = Vec::new();
     let max_dim = analysis.width_m.max(analysis.depth_m).max(1.0);
@@ -304,7 +359,8 @@ fn build_target_samples(
             let mut x = zone.bbox.min_x + margin;
             while x <= zone.bbox.max_x - margin + 1e-6 {
                 let pt = Point2::new(x, y);
-                if !point_inside_column(pt, analysis) {
+                if !point_inside_column(pt, analysis) && is_point_allowed(pt, boundary, false, 0.0)
+                {
                     targets.push(TargetPoint {
                         pos: pt,
                         target_dori: zone.target_dori,
@@ -334,7 +390,8 @@ fn build_target_samples(
             let mut x = spacing;
             while x < analysis.width_m - spacing * 0.5 {
                 let pt = Point2::new(x, y);
-                if !point_inside_column(pt, analysis) {
+                if !point_inside_column(pt, analysis) && is_point_allowed(pt, boundary, false, 0.0)
+                {
                     targets.push(TargetPoint {
                         pos: pt,
                         target_dori: DoriLevel::Observation,
@@ -348,12 +405,38 @@ fn build_target_samples(
         }
     }
 
+    // 3. Exterior zone targets (ONLY inside explicitly defined exterior_zones polygons).
+    for ext_poly in &boundary.exterior_zones {
+        if let Some((min_x, min_y, max_x, max_y)) = polygon_bbox(ext_poly) {
+            let ext_spacing = (spacing * 1.4).clamp(1.2, 4.0);
+            let mut y = min_y + ext_spacing * 0.5;
+            while y <= max_y - 0.1 {
+                let mut x = min_x + ext_spacing * 0.5;
+                while x <= max_x - 0.1 {
+                    let pt = Point2::new(x, y);
+                    if is_point_allowed(pt, boundary, true, 0.0) {
+                        targets.push(TargetPoint {
+                            pos: pt,
+                            target_dori: DoriLevel::Observation,
+                            weight: 1.2,
+                            is_door: false,
+                        });
+                    }
+                    x += ext_spacing;
+                }
+                y += ext_spacing;
+            }
+        }
+    }
+
     targets
 }
 
 fn generate_candidates(
     analysis: &FloorPlanAnalysis,
     config: &CameraOptimizerConfig,
+    boundary: &PlanBoundary,
+    boundary_margin: f64,
 ) -> Vec<CandidateCamera> {
     let mut cands: Vec<CandidateCamera> = Vec::new();
 
@@ -396,7 +479,9 @@ fn generate_candidates(
         );
 
         for &pt in corners.iter().chain(midpoints.iter()) {
-            if point_inside_column(pt, analysis) {
+            if point_inside_column(pt, analysis)
+                || !is_point_allowed(pt, boundary, false, boundary_margin)
+            {
                 continue;
             }
             let base_yaw = (cy - pt.y).atan2(cx - pt.x).to_degrees();
@@ -429,6 +514,7 @@ fn generate_candidates(
                 || zone.kind == SpaceKind::Parking
                 || zone.area_m2 >= 36.0)
             && !point_inside_column(zone.centroid, analysis)
+            && is_point_allowed(zone.centroid, boundary, false, boundary_margin)
         {
             let fish_profile = CameraProfile::for_kind(
                 RecommendedCameraKind::Fisheye360,
@@ -471,7 +557,9 @@ fn generate_candidates(
                     {
                         continue;
                     }
-                    if point_inside_column(pt, analysis) {
+                    if point_inside_column(pt, analysis)
+                        || !is_point_allowed(pt, boundary, false, boundary_margin)
+                    {
                         continue;
                     }
                     if !has_line_of_sight(pt, door.center, &analysis.walls, &analysis.columns) {
@@ -503,6 +591,43 @@ fn generate_candidates(
                     });
                 }
             }
+        }
+    }
+
+    // Dedicated exterior candidates ONLY inside user-defined exterior_zones polygons.
+    for (ez_idx, ext_poly) in boundary.exterior_zones.iter().enumerate() {
+        if ext_poly.len() < 3 {
+            continue;
+        }
+        let Some(cent) = polygon_centroid(ext_poly) else {
+            continue;
+        };
+        let ext_profile = CameraProfile::for_kind(
+            RecommendedCameraKind::Bullet,
+            config.default_mount_height_m.max(3.5),
+            config.default_resolution_px,
+        );
+        for &v in ext_poly {
+            let dx = cent.x - v.x;
+            let dy = cent.y - v.y;
+            let d = dx.hypot(dy).max(1e-6);
+            let pt = Point2::new(v.x + (dx / d) * 0.45, v.y + (dy / d) * 0.45);
+            if !is_point_allowed(pt, boundary, true, 0.0) {
+                continue;
+            }
+            let yaw = normalize_deg((cent.y - pt.y).atan2(cent.x - pt.x).to_degrees());
+            cands.push(CandidateCamera {
+                pos: pt,
+                yaw_deg: yaw,
+                profile: ext_profile,
+                zone_id: None,
+                zone_name_en: format!("Exterior Yard {}", ez_idx + 1),
+                zone_name_fa: format!("محوطه بیرونی {}", ez_idx + 1),
+                target_dori: DoriLevel::Observation,
+                reason_en: "Exterior perimeter bullet camera inside defined yard boundary".into(),
+                reason_fa: "دوربین بولت محوطه داخل محدوده بیرونی تعریف‌شده".into(),
+                hits: Vec::new(),
+            });
         }
     }
 
