@@ -95,6 +95,15 @@ export interface AiRasterFloorPlanInput {
   server_room_mode: AiServerRoomMode;
 }
 
+export interface AiPlanBoundary {
+  building_polygon: AiPoint2[];
+  exterior_zones: AiPoint2[][];
+  excluded_zones: AiPoint2[][];
+  min_edge_margin_m: number;
+  removed_outliers_count: number;
+  confidence: number;
+}
+
 export interface AiFloorPlanAnalysis {
   width_m: number;
   depth_m: number;
@@ -104,6 +113,7 @@ export interface AiFloorPlanAnalysis {
   columns: AiColumnObstacle[];
   doors: AiDoorOpening[];
   zones: AiDetectedZone[];
+  plan_boundary?: AiPlanBoundary;
   suggested_server_room: AiPoint2 | null;
   server_room_source: string;
 }
@@ -117,6 +127,8 @@ export interface AiCameraOptimizerConfig {
   enforce_door_identification: boolean;
   allow_fisheye_in_halls: boolean;
   max_cameras: number;
+  boundary_override?: AiPlanBoundary | null;
+  min_boundary_margin_m?: number;
 }
 
 export interface AiPlacedCamera {

@@ -191,6 +191,47 @@ const fn default_unit_scale() -> f64 {
     1.0
 }
 
+
+fn default_min_boundary_margin() -> f64 {
+    0.35
+}
+
+/// Detected or user-confirmed real building boundary polygon and optional exterior/excluded zones.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlanBoundary {
+    /// Outer polygon of the real building footprint (title blocks, borders, legends removed).
+    #[serde(default)]
+    pub building_polygon: Vec<Point2>,
+    /// Optional user-defined exterior/yard polygons where exterior cameras are allowed.
+    #[serde(default)]
+    pub exterior_zones: Vec<Vec<Point2>>,
+    /// Optional excluded polygons (e.g. courtyards, cutouts, or non-monitored areas).
+    #[serde(default)]
+    pub excluded_zones: Vec<Vec<Point2>>,
+    /// Minimum inset distance (meters) from the boundary edge for interior cameras.
+    #[serde(default = "default_min_boundary_margin")]
+    pub min_edge_margin_m: f64,
+    /// Number of CAD border / title-block / stray outlier segments filtered out automatically.
+    #[serde(default)]
+    pub removed_outliers_count: usize,
+    /// Boundary detection confidence (`0.0 ..= 1.0`).
+    #[serde(default)]
+    pub confidence: f32,
+}
+
+impl Default for PlanBoundary {
+    fn default() -> Self {
+        Self {
+            building_polygon: Vec::new(),
+            exterior_zones: Vec::new(),
+            excluded_zones: Vec::new(),
+            min_edge_margin_m: default_min_boundary_margin(),
+            removed_outliers_count: 0,
+            confidence: 0.0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FloorPlanAnalysis {
     pub width_m: f64,
@@ -201,6 +242,8 @@ pub struct FloorPlanAnalysis {
     pub columns: Vec<ColumnObstacle>,
     pub doors: Vec<DoorOpening>,
     pub zones: Vec<DetectedZone>,
+    #[serde(default)]
+    pub plan_boundary: PlanBoundary,
     pub suggested_server_room: Option<Point2>,
     pub server_room_source: String,
     pub summary_en: String,
@@ -251,6 +294,10 @@ pub struct CameraOptimizerConfig {
     pub allow_fisheye_in_halls: bool,
     #[serde(default = "default_max_cameras")]
     pub max_cameras: usize,
+    #[serde(default)]
+    pub boundary_override: Option<PlanBoundary>,
+    #[serde(default = "default_min_boundary_margin")]
+    pub min_boundary_margin_m: f64,
 }
 
 impl Default for CameraOptimizerConfig {
@@ -264,6 +311,8 @@ impl Default for CameraOptimizerConfig {
             enforce_door_identification: true,
             allow_fisheye_in_halls: true,
             max_cameras: default_max_cameras(),
+            boundary_override: None,
+            min_boundary_margin_m: default_min_boundary_margin(),
         }
     }
 }

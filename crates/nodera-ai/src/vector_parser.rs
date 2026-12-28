@@ -67,13 +67,8 @@ pub fn analyze_vector_plan(input: &VectorFloorPlanInput) -> FloorPlanAnalysis {
         );
         let layer_lc = seg.layer.to_lowercase();
 
-        // Ignore dimension, text, hatch, or annotation layers.
-        if layer_lc.contains("dim")
-            || layer_lc.contains("text")
-            || layer_lc.contains("anno")
-            || layer_lc.contains("hatch")
-            || layer_lc.contains("furn")
-        {
+        // Ignore CAD border, frame, title block, legend, dimension, text, hatch, or furniture layers.
+        if crate::boundary::is_ignored_cad_layer(&seg.layer) {
             continue;
         }
 
