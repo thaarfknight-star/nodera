@@ -5,6 +5,7 @@
 //! user-selectable Monitoring / Server Room placement (`AutoSuggest` or `UserSpecified`).
 
 pub mod boundary;
+pub mod camera_decision;
 pub mod camera_optimizer;
 pub mod model;
 pub mod network_bom;
@@ -496,5 +497,70 @@ mod tests {
             assert!(cam.resolution_mp == 5 || cam.resolution_mp == 8);
             assert!(cam.poe_watts > 0.0 && cam.bitrate_mbps > 0.0);
         }
+    }
+
+    #[test]
+    fn milestone3_camera_decision_engine_rules_and_user_learning() {
+        use crate::camera_decision::decide_camera_for_zone;
+
+        // 1. Small interior room -> Dome 5MP Fixed
+        let room = decide_camera_for_zone(SpaceKind::Room, 20.0, 6.0, DoriLevel::Observation, &[]);
+        assert_eq!(room.stencil_id, "cam_dome_5mp");
+        assert_eq!(room.resolution_mp, 5);
+        assert_eq!(room.lens_type, LensType::Fixed);
+        assert!(!room.reason_fa.is_empty());
+
+        // 2. Interior corridor -> Dome (5MP short, 8MP long)
+        let short_corr =
+            decide_camera_for_zone(SpaceKind::Corridor, 18.0, 9.0, DoriLevel::Observation, &[]);
+        assert_eq!(short_corr.stencil_id, "cam_dome_5mp");
+        let long_corr =
+            decide_camera_for_zone(SpaceKind::Corridor, 32.0, 18.0, DoriLevel::Observation, &[]);
+        assert_eq!(long_corr.stencil_id, "cam_dome_8mp");
+
+        // 3. Entrance -> Bullet 8MP Fixed (standard) / Motorized (wide)
+        let ent = decide_camera_for_zone(
+            SpaceKind::Entrance,
+            18.0,
+            6.0,
+            DoriLevel::Identification,
+            &[],
+        );
+        assert_eq!(ent.stencil_id, "cam_bullet_8mp_fixed");
+        let wide_ent = decide_camera_for_zone(
+            SpaceKind::Entrance,
+            160.0,
+            20.0,
+            DoriLevel::Identification,
+            &[],
+        );
+        assert_eq!(wide_ent.stencil_id, "cam_bullet_8mp_motorized");
+
+        // 4. Large parking / long yard -> Bullet Motorized
+        let park =
+            decide_camera_for_zone(SpaceKind::Parking, 300.0, 26.0, DoriLevel::Detection, &[]);
+        assert_eq!(park.stencil_id, "cam_bullet_8mp_motorized");
+        assert_eq!(park.lens_type, LensType::Motorized);
+
+        let yard = decide_camera_for_zone(
+            SpaceKind::Exterior,
+            180.0,
+            18.0,
+            DoriLevel::Observation,
+            &[],
+        );
+        assert_eq!(yard.stencil_id, "cam_bullet_5mp_motorized");
+
+        // 5. User correction overrides default rule and persists as learned preference
+        let prefs = vec![UserCameraPreference {
+            space_kind: SpaceKind::Room,
+            preferred_stencil_id: "cam_dome_8mp".into(),
+            correction_count: 2,
+        }];
+        let learned =
+            decide_camera_for_zone(SpaceKind::Room, 20.0, 6.0, DoriLevel::Observation, &prefs);
+        assert_eq!(learned.stencil_id, "cam_dome_8mp");
+        assert!(learned.from_user_preference);
+        assert!(learned.reason_fa.contains("ترجیح"));
     }
 }

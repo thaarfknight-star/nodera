@@ -129,6 +129,13 @@ export interface AiCameraOptimizerConfig {
   max_cameras: number;
   boundary_override?: AiPlanBoundary | null;
   min_boundary_margin_m?: number;
+  user_preferences?: AiUserCameraPreference[];
+}
+
+export interface AiUserCameraPreference {
+  space_kind: AiSpaceKind;
+  preferred_stencil_id: string;
+  correction_count?: number;
 }
 
 export interface AiPlacedCamera {
@@ -137,7 +144,9 @@ export interface AiPlacedCamera {
   zone_id: number | null;
   zone_name_en: string;
   zone_name_fa: string;
+  space_kind?: AiSpaceKind;
   kind: AiRecommendedCameraKind;
+  from_user_preference?: boolean;
   resolution_mp?: number;
   lens_type?: "fixed" | "motorized";
   stencil_id?: string;

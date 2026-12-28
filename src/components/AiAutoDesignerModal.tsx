@@ -8,8 +8,10 @@ import type {
   AiFullDesignPlan,
   AiNetworkBomConfig,
   AiNetworkBomPlan,
+  AiPlacedCamera,
   AiPlanBoundary,
   AiPoint2,
+  AiUserCameraPreference,
   AiRasterFloorPlanInput,
   AiServerRoomMode,
   AiVectorFloorPlanInput,
@@ -20,6 +22,13 @@ import {
   insertVertexOnLongestEdge,
   removePolygonVertex,
 } from "../editor/boundaryUtils";
+import {
+  applyCameraOverrideToParts,
+  CAMERA_MODEL_OPTIONS,
+  clearLearnedCameraPreferences,
+  loadLearnedCameraPreferences,
+  recordCameraOverride,
+} from "../editor/cameraDecision";
 
 interface AiAutoDesignerModalProps {
   lang: "en" | "fa";
@@ -186,6 +195,10 @@ export const AiAutoDesignerModal: React.FC<AiAutoDesignerModalProps> = ({
   const [cameraPlan, setCameraPlan] = useState<AiCameraPlacementPlan | null>(null);
   const [networkBom, setNetworkBom] = useState<AiNetworkBomPlan | null>(null);
   const [disabledCameraIds, setDisabledCameraIds] = useState<Set<number>>(new Set());
+  const [learnedPrefs, setLearnedPrefs] = useState<AiUserCameraPreference[]>(() =>
+    loadLearnedCameraPreferences()
+  );
+  const [learnedNotice, setLearnedNotice] = useState<string | null>(null);
 
   // Milestone 1: Detected & user-editable Plan Boundary + mandatory confirmation gate
   const [editableBoundary, setEditableBoundary] = useState<AiPlanBoundary | null>(null);
@@ -322,6 +335,7 @@ export const AiAutoDesignerModal: React.FC<AiAutoDesignerModalProps> = ({
         ...camConfig,
         boundary_override: editableBoundary,
         min_boundary_margin_m: editableBoundary.min_edge_margin_m,
+        user_preferences: learnedPrefs,
       };
       const camRes = await invoke<AiCameraPlacementPlan>("nai_optimize_cameras", {
         analysis,
@@ -348,6 +362,36 @@ export const AiAutoDesignerModal: React.FC<AiAutoDesignerModalProps> = ({
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleOverrideCameraModel = (cam: AiPlacedCamera, newStencilId: string) => {
+    if (!cameraPlan || !newStencilId || cam.stencil_id === newStencilId) return;
+    const { cameraPlan: nextCam, networkBom: nextNet } = applyCameraOverrideToParts(
+      cameraPlan,
+      networkBom,
+      cam.id,
+      newStencilId
+    );
+    setCameraPlan(nextCam);
+    if (nextNet) setNetworkBom(nextNet);
+    if (cam.space_kind) {
+      const updatedPrefs = recordCameraOverride(cam.space_kind, newStencilId);
+      setLearnedPrefs(updatedPrefs);
+      const chosen = CAMERA_MODEL_OPTIONS.find((m) => m.stencil_id === newStencilId);
+      setLearnedNotice(
+        isFa
+          ? `اصلاح ذخیره شد: AI برای فضاهای مشابه از «${chosen?.label_fa ?? newStencilId}» استفاده خواهد کرد.`
+          : `Saved preference: AI will use "${chosen?.label_en ?? newStencilId}" for similar zones.`
+      );
+    }
+  };
+
+  const handleResetLearnedPrefs = () => {
+    clearLearnedCameraPreferences();
+    setLearnedPrefs([]);
+    setLearnedNotice(
+      isFa ? "حافظه ترجیحات مدل دوربین پاک شد." : "Learned camera preferences cleared."
+    );
   };
 
   const handleRunOneClick = async () => {
@@ -1405,38 +1449,125 @@ export const AiAutoDesignerModal: React.FC<AiAutoDesignerModalProps> = ({
               )}
             </div>
 
-            {/* Editable Camera Toggle List (when cameras exist) */}
+            {/* Editable Camera Decision List (toggle + override model + AI learning) */}
             {cameraPlan && cameraPlan.cameras.length > 0 && (
               <div className="ai-subpanel">
                 <div className="ai-subpanel-hdr">
                   <span>
-                    📷 {isFa ? "دوربین‌های پیشنهادی (قابل فعال/غیرفعال‌سازی)" : "Proposed Cameras (Toggle to Edit)"}
+                    📷 {isFa ? "دوربین‌های پیشنهادی AI (دلیل انتخاب و اصلاح مدل)" : "AI Camera Decisions (Reason & Model Override)"}
                   </span>
-                  <span className="ai-muted">
-                    {isFa
-                      ? `تطابق DORI: ${cameraPlan.dori_compliance_percent}% | ورودی‌ها: ${cameraPlan.door_coverage_percent}%`
-                      : `DORI: ${cameraPlan.dori_compliance_percent}% | Doors: ${cameraPlan.door_coverage_percent}%`}
+                  <span className="ai-muted" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <span>
+                      {isFa
+                        ? `تطابق DORI: ${cameraPlan.dori_compliance_percent}% | ورودی‌ها: ${cameraPlan.door_coverage_percent}%`
+                        : `DORI: ${cameraPlan.dori_compliance_percent}% | Doors: ${cameraPlan.door_coverage_percent}%`}
+                    </span>
+                    {learnedPrefs.length > 0 && (
+                      <button
+                        type="button"
+                        className="ai-secondary-btn"
+                        style={{ fontSize: 11, padding: "2px 8px" }}
+                        onClick={handleResetLearnedPrefs}
+                        title={isFa ? "حذف اصلاحات ذخیره‌شده کاربر" : "Clear saved camera overrides"}
+                      >
+                        {isFa ? `پاکسازی حافظه (${learnedPrefs.length})` : `Reset Learned (${learnedPrefs.length})`}
+                      </button>
+                    )}
                   </span>
                 </div>
-                <div className="ai-cam-chips">
+                {learnedNotice && (
+                  <div
+                    style={{
+                      fontSize: 11,
+                      color: "#38bdf8",
+                      marginBottom: 8,
+                      padding: "4px 8px",
+                      borderRadius: 6,
+                      background: "rgba(56, 189, 248, 0.08)",
+                    }}
+                  >
+                    ✨ {learnedNotice}
+                  </div>
+                )}
+                <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 230, overflowY: "auto" }}>
                   {cameraPlan.cameras.map((cam) => {
                     const enabled = !disabledCameraIds.has(cam.id);
+                    const currentStencil =
+                      cam.stencil_id ||
+                      (cam.kind === "dome" ? "cam_dome_5mp" : "cam_bullet_5mp_fixed");
                     return (
-                      <button
+                      <div
                         key={cam.id}
-                        className={`ai-cam-chip ${enabled ? "on" : "off"}`}
-                        onClick={() => {
-                          setDisabledCameraIds((prev) => {
-                            const next = new Set(prev);
-                            if (next.has(cam.id)) next.delete(cam.id);
-                            else next.add(cam.id);
-                            return next;
-                          });
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 8,
+                          padding: "6px 8px",
+                          borderRadius: 8,
+                          border: "1px solid rgba(148,163,184,0.22)",
+                          opacity: enabled ? 1 : 0.45,
+                          background: enabled ? "rgba(15,23,42,0.28)" : "rgba(15,23,42,0.12)",
                         }}
-                        title={isFa ? cam.reason_fa : cam.reason_en}
                       >
-                        <strong>{cam.label}</strong> ({cam.kind}) · {cam.fov_deg}° · {cam.tilt_deg}°
-                      </button>
+                        <div style={{ display: "flex", alignItems: "flex-start", gap: 8, minWidth: 0, flex: 1 }}>
+                          <input
+                            type="checkbox"
+                            checked={enabled}
+                            onChange={() => {
+                              setDisabledCameraIds((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(cam.id)) next.delete(cam.id);
+                                else next.add(cam.id);
+                                return next;
+                              });
+                            }}
+                            style={{ marginTop: 3 }}
+                          />
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: 12 }}>
+                              <strong>{cam.label}</strong>
+                              <span className="ai-muted">
+                                {cam.fov_deg}° · {cam.range_m}m · {cam.poe_watts}W
+                              </span>
+                              {cam.from_user_preference && (
+                                <span
+                                  style={{
+                                    fontSize: 10,
+                                    padding: "1px 6px",
+                                    borderRadius: 999,
+                                    background: "rgba(34, 211, 238, 0.18)",
+                                    color: "#22d3ee",
+                                  }}
+                                >
+                                  {isFa ? "یادگرفته‌شده" : "Learned"}
+                                </span>
+                              )}
+                            </div>
+                            <div className="ai-muted" style={{ fontSize: 11, marginTop: 2, lineHeight: 1.4 }}>
+                              {isFa ? cam.reason_fa : cam.reason_en}
+                            </div>
+                          </div>
+                        </div>
+                        <select
+                          value={currentStencil}
+                          onChange={(e) => handleOverrideCameraModel(cam, e.target.value)}
+                          disabled={!enabled}
+                          style={{
+                            fontSize: 11,
+                            padding: "4px 6px",
+                            borderRadius: 6,
+                            maxWidth: 195,
+                          }}
+                          title={isFa ? "تغییر مدل دوربین (در حافظه AI ذخیره می‌شود)" : "Override camera model (saved for AI learning)"}
+                        >
+                          {CAMERA_MODEL_OPTIONS.map((opt) => (
+                            <option key={opt.stencil_id} value={opt.stencil_id}>
+                              {isFa ? opt.label_fa : opt.label_en}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
                     );
                   })}
                 </div>

@@ -345,7 +345,7 @@ fn classify_space(
 fn dori_and_camera_for(kind: SpaceKind, area_m2: f64) -> (DoriLevel, RecommendedCameraKind) {
     match kind {
         SpaceKind::Entrance => (DoriLevel::Identification, RecommendedCameraKind::Bullet),
-        SpaceKind::Corridor => (DoriLevel::Observation, RecommendedCameraKind::Bullet),
+        SpaceKind::Corridor => (DoriLevel::Observation, RecommendedCameraKind::Dome),
         SpaceKind::Hall => {
             if area_m2 >= 260.0 {
                 (DoriLevel::Detection, RecommendedCameraKind::Bullet)
