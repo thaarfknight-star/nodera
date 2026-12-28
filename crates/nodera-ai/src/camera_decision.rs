@@ -42,9 +42,10 @@ impl CameraDecision {
 }
 
 /// Real optical & electrical specifications for each catalog camera stencil ID.
-pub fn specs_for_stencil(
-    stencil_id: &str,
-) -> Option<(RecommendedCameraKind, u8, LensType, f64, f64, u32, f64, f64)> {
+/// `(kind, resolution_mp, lens_type, fov_deg, range_m, resolution_px, poe_watts, bitrate_mbps)`
+pub type StencilOpticalSpec = (RecommendedCameraKind, u8, LensType, f64, f64, u32, f64, f64);
+
+pub fn specs_for_stencil(stencil_id: &str) -> Option<StencilOpticalSpec> {
     // Returns (kind, mp, lens, fov_deg, range_m, resolution_px, poe_watts, bitrate_mbps)
     Some(match stencil_id {
         "cam_dome_5mp" => (
