@@ -297,6 +297,17 @@ pub struct CameraOptimizerConfig {
     pub boundary_override: Option<PlanBoundary>,
     #[serde(default = "default_min_boundary_margin")]
     pub min_boundary_margin_m: f64,
+    #[serde(default)]
+    pub user_preferences: Vec<UserCameraPreference>,
+}
+
+/// Learned user camera override for a given `SpaceKind` (Milestone 3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UserCameraPreference {
+    pub space_kind: SpaceKind,
+    pub preferred_stencil_id: String,
+    #[serde(default)]
+    pub correction_count: u32,
 }
 
 impl Default for CameraOptimizerConfig {
@@ -312,6 +323,7 @@ impl Default for CameraOptimizerConfig {
             max_cameras: default_max_cameras(),
             boundary_override: None,
             min_boundary_margin_m: default_min_boundary_margin(),
+            user_preferences: Vec::new(),
         }
     }
 }
@@ -322,6 +334,10 @@ pub enum LensType {
     #[default]
     Fixed,
     Motorized,
+}
+
+const fn default_space_kind() -> SpaceKind {
+    SpaceKind::Room
 }
 
 const fn default_resolution_mp() -> u8 {
@@ -343,6 +359,8 @@ pub struct PlacedCamera {
     pub zone_id: Option<u32>,
     pub zone_name_en: String,
     pub zone_name_fa: String,
+    #[serde(default = "default_space_kind")]
+    pub space_kind: SpaceKind,
     pub kind: RecommendedCameraKind,
     #[serde(default = "default_resolution_mp")]
     pub resolution_mp: u8,
@@ -350,6 +368,8 @@ pub struct PlacedCamera {
     pub lens_type: LensType,
     #[serde(default)]
     pub stencil_id: String,
+    #[serde(default)]
+    pub from_user_preference: bool,
     pub position: Point2,
     pub mount_height_m: f64,
     pub yaw_deg: f64,
