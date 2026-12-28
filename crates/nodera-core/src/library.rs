@@ -518,6 +518,7 @@ fn make_rack(id: &str, u: u8, wall: bool) -> StencilDef {
         rack_units: Some(u),
         default_watts: Some(0),
         supports_fov: false,
+        cctv_spec: None,
         primitives: {
             let mut p = vec![
                 VectorPrimitive::Rect {
