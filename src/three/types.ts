@@ -51,6 +51,11 @@ export type EquipmentKind =
   | "access_point"
   | "desk_monitor"
   // Additional CCTV & Surveillance
+  | "camera_dome8mp"
+  | "camera_bullet_motorized"
+  | "camera_bullet8mp_fixed"
+  | "camera_bullet8mp_motorized"
+  | "nvr64ch"
   | "camera_turret"
   | "camera_lpr"
   | "camera_box"
@@ -142,7 +147,7 @@ export interface EquipmentCatalogItem3D {
 }
 
 export const EQUIPMENT_CATEGORIES_3D: { id: EquipmentCategory3D; labelFa: string; labelEn: string }[] = [
-  { id: "all", labelFa: "همه (۷۲)", labelEn: "All (72)" },
+  { id: "all", labelFa: "همه (۷۷)", labelEn: "All (77)" },
   { id: "cctv", labelFa: "دوربین و CCTV", labelEn: "CCTV" },
   { id: "network", labelFa: "شبکه و سوئیچ", labelEn: "Network" },
   { id: "fiber", labelFa: "فیبر نوری", labelEn: "Fiber" },
@@ -155,15 +160,20 @@ export const EQUIPMENT_CATEGORIES_3D: { id: EquipmentCategory3D; labelFa: string
 
 export const EQUIPMENT_CATALOG_3D: EquipmentCatalogItem3D[] = [
   // CCTV & Surveillance
-  { equip: "camera_bullet", category: "cctv", icon: "📹", labelFa: "دوربین بولت", labelEn: "Bullet Cam", defaultY: 2.6, matIdx: 3 },
-  { equip: "camera_dome", category: "cctv", icon: "🎥", labelFa: "دوربین دام", labelEn: "Dome Cam", defaultY: 2.85, matIdx: 3 },
+  { equip: "camera_dome", category: "cctv", icon: "🎥", labelFa: "دوربین دام 5MP", labelEn: "Dome 5MP (Fixed)", defaultY: 2.85, matIdx: 3 },
+  { equip: "camera_dome8mp", category: "cctv", icon: "🎥", labelFa: "دوربین دام 8MP (4K)", labelEn: "Dome 8MP (4K Fixed)", defaultY: 2.85, matIdx: 3 },
+  { equip: "camera_bullet", category: "cctv", icon: "📹", labelFa: "بولت 5MP (لنز ثابت)", labelEn: "Bullet 5MP (Fixed)", defaultY: 2.6, matIdx: 3 },
+  { equip: "camera_bullet_motorized", category: "cctv", icon: "🔭", labelFa: "بولت 5MP (موتورایز)", labelEn: "Bullet 5MP (Motorized)", defaultY: 2.6, matIdx: 3 },
+  { equip: "camera_bullet8mp_fixed", category: "cctv", icon: "📹", labelFa: "بولت 8MP (لنز ثابت)", labelEn: "Bullet 8MP (Fixed)", defaultY: 2.6, matIdx: 3 },
+  { equip: "camera_bullet8mp_motorized", category: "cctv", icon: "🔭", labelFa: "بولت 8MP (موتورایز)", labelEn: "Bullet 8MP (Motorized)", defaultY: 2.6, matIdx: 3 },
   { equip: "camera_ptz", category: "cctv", icon: "📡", labelFa: "دوربین گردان PTZ", labelEn: "PTZ Speed Dome", defaultY: 2.65, matIdx: 3 },
   { equip: "camera_fisheye", category: "cctv", icon: "👁", labelFa: "دوربین فیش‌آی ۳۶۰°", labelEn: "Fisheye 360°", defaultY: 2.88, matIdx: 3 },
   { equip: "camera_turret", category: "cctv", icon: "🔘", labelFa: "دوربین تورت", labelEn: "Turret Cam", defaultY: 2.82, matIdx: 3 },
   { equip: "camera_lpr", category: "cctv", icon: "🚗", labelFa: "دوربین پلاک‌خوان LPR", labelEn: "LPR / ANPR Cam", defaultY: 2.5, matIdx: 3 },
   { equip: "camera_box", category: "cctv", icon: "📷", labelFa: "دوربین باکس / مکعبی", labelEn: "Box Camera", defaultY: 2.5, matIdx: 3 },
   { equip: "camera_wireless", category: "cctv", icon: "📶", labelFa: "دوربین بی‌سیم", labelEn: "Wireless Cam", defaultY: 2.6, matIdx: 3 },
-  { equip: "nvr_box", category: "cctv", icon: "📼", labelFa: "ضبط‌کننده NVR 16Ch", labelEn: "NVR 16-Channel", defaultY: 0.85, matIdx: 4 },
+  { equip: "nvr_box", category: "cctv", icon: "📼", labelFa: "ضبط‌کننده NVR 32Ch", labelEn: "NVR 32-Channel", defaultY: 0.85, matIdx: 4 },
+  { equip: "nvr64ch", category: "cctv", icon: "📼", labelFa: "ضبط‌کننده NVR 64Ch", labelEn: "NVR 64-Channel", defaultY: 0.85, matIdx: 4 },
   { equip: "cctv_videowall", category: "cctv", icon: "🖥", labelFa: "ویدئو وال ۲×۲", labelEn: "Video Wall 2x2", defaultY: 1.75, matIdx: 4 },
   // Network & Switching
   { equip: "switch8_poe", category: "network", icon: "🔀", labelFa: "سوئیچ ۸ پورت PoE", labelEn: "Switch 8P PoE", defaultY: 1.1, matIdx: 4 },

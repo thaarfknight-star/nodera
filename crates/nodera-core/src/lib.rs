@@ -35,7 +35,7 @@ pub use routing::{
     validate_port_connection, CableVisualStyle,
 };
 pub use stencil::{
-    DeviceRole, EquipmentMeta, FovConfig, PortDef, PortDirection, PortKind, PortMode,
-    PortNetConfig, StencilCategory, StencilDef, VectorPrimitive,
+    CctvSpec, DeviceRole, EquipmentMeta, FovConfig, LensKind, PortDef, PortDirection, PortKind,
+    PortMode, PortNetConfig, StencilCategory, StencilDef, VectorPrimitive,
 };
 pub use templates::{create_from_template, list_templates, TemplateInfo};

@@ -9,8 +9,8 @@ use crate::boundary::{
 };
 use crate::model::{
     BlindSpotRegion, CameraOptimizerConfig, CameraPlacementPlan, CoverageHeatmap, DetectedZone,
-    DoriLevel, FloorPlanAnalysis, PlacedCamera, PlanBoundary, Point2, RecommendedCameraKind,
-    SpaceKind,
+    DoriLevel, FloorPlanAnalysis, LensType, PlacedCamera, PlanBoundary, Point2,
+    RecommendedCameraKind, SpaceKind,
 };
 use crate::visibility::{
     camera_ppm_at_point, compute_visibility_polygon, has_line_of_sight, normalize_deg,
@@ -238,6 +238,49 @@ pub fn optimize_camera_placement(
         );
         let covered_area_m2 = polygon_area_m2(&vis_poly);
 
+        let is_high_detail = matches!(
+            cand.target_dori,
+            DoriLevel::Identification | DoriLevel::Recognition
+        ) || cand.profile.resolution_px >= 3840;
+        let resolution_mp: u8 = if is_high_detail { 8 } else { 5 };
+        let lens_type = match cand.profile.kind {
+            RecommendedCameraKind::Bullet
+                if cand.zone_name_en.starts_with("Exterior")
+                    || cand.zone_name_en.starts_with("Open Deck")
+                    || cand.profile.range_m >= 32.0 =>
+            {
+                LensType::Motorized
+            }
+            RecommendedCameraKind::Ptz | RecommendedCameraKind::Lpr => LensType::Motorized,
+            _ => LensType::Fixed,
+        };
+        let stencil_id = match (cand.profile.kind, resolution_mp, lens_type) {
+            (RecommendedCameraKind::Dome, 8, _) => "cam_dome_8mp",
+            (RecommendedCameraKind::Dome, _, _) => "cam_dome_5mp",
+            (RecommendedCameraKind::Bullet, 8, LensType::Motorized) => "cam_bullet_8mp_motorized",
+            (RecommendedCameraKind::Bullet, 8, LensType::Fixed) => "cam_bullet_8mp_fixed",
+            (RecommendedCameraKind::Bullet, _, LensType::Motorized) => "cam_bullet_5mp_motorized",
+            (RecommendedCameraKind::Bullet, _, LensType::Fixed) => "cam_bullet_5mp_fixed",
+            (RecommendedCameraKind::Fisheye360, _, _) => "cam_fisheye",
+            (RecommendedCameraKind::Turret, _, _) => "cam_turret",
+            (RecommendedCameraKind::Lpr, _, _) => "cam_lpr",
+            (RecommendedCameraKind::Ptz, _, _) => "cam_ptz",
+        }
+        .to_string();
+        let (real_poe_watts, real_bitrate_mbps, real_res_px) = match stencil_id.as_str() {
+            "cam_dome_5mp" => (7.0, 4.0, 2592),
+            "cam_dome_8mp" => (9.0, 6.0, 3840),
+            "cam_bullet_5mp_fixed" => (8.0, 4.0, 2592),
+            "cam_bullet_5mp_motorized" => (12.0, 4.5, 2592),
+            "cam_bullet_8mp_fixed" => (10.0, 6.0, 3840),
+            "cam_bullet_8mp_motorized" => (14.0, 6.5, 3840),
+            _ => (
+                cand.profile.poe_watts,
+                cand.profile.bitrate_mbps,
+                cand.profile.resolution_px,
+            ),
+        };
+
         cameras.push(PlacedCamera {
             id: (idx + 1) as u32,
             label: format!("CAM-{:02}", idx + 1),
@@ -245,17 +288,20 @@ pub fn optimize_camera_placement(
             zone_name_en: cand.zone_name_en.clone(),
             zone_name_fa: cand.zone_name_fa.clone(),
             kind: cand.profile.kind,
+            resolution_mp,
+            lens_type,
+            stencil_id,
             position: cand.pos,
             mount_height_m: cand.profile.mount_height_m,
             yaw_deg: normalize_deg(cand.yaw_deg),
             tilt_deg: (tilt_deg * 10.0).round() / 10.0,
             fov_deg: cand.profile.fov_deg,
             range_m: cand.profile.range_m,
-            resolution_px: cand.profile.resolution_px,
+            resolution_px: real_res_px,
             target_dori: cand.target_dori,
             achieved_dori_at_median: achieved_dori,
-            poe_watts: cand.profile.poe_watts,
-            bitrate_mbps: cand.profile.bitrate_mbps,
+            poe_watts: real_poe_watts,
+            bitrate_mbps: real_bitrate_mbps,
             visibility_polygon: vis_poly,
             covered_area_m2: (covered_area_m2 * 10.0).round() / 10.0,
             reason_en: cand.reason_en.clone(),

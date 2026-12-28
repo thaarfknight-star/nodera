@@ -316,6 +316,26 @@ impl Default for CameraOptimizerConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LensType {
+    #[default]
+    Fixed,
+    Motorized,
+}
+
+const fn default_resolution_mp() -> u8 {
+    5
+}
+
+const fn default_nvr_count() -> u16 {
+    1
+}
+
+const fn default_hdd_bays() -> u8 {
+    4
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlacedCamera {
     pub id: u32,
@@ -324,6 +344,12 @@ pub struct PlacedCamera {
     pub zone_name_en: String,
     pub zone_name_fa: String,
     pub kind: RecommendedCameraKind,
+    #[serde(default = "default_resolution_mp")]
+    pub resolution_mp: u8,
+    #[serde(default)]
+    pub lens_type: LensType,
+    #[serde(default)]
+    pub stencil_id: String,
     pub position: Point2,
     pub mount_height_m: f64,
     pub yaw_deg: f64,
@@ -491,6 +517,12 @@ pub struct PlacedCableRun {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NvrSpec {
     pub channels: u16,
+    #[serde(default = "default_nvr_count")]
+    pub nvr_count: u16,
+    #[serde(default = "default_hdd_bays")]
+    pub hdd_bays: u8,
+    #[serde(default)]
+    pub stencil_id: String,
     pub used_channels: u16,
     pub total_bitrate_mbps: f64,
     pub retention_days: u32,

@@ -226,6 +226,36 @@ pub struct EquipmentMeta {
     pub parent_switch_id: Option<u64>,
 }
 
+/// Camera lens type: fixed focal length vs motorized varifocal zoom.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LensKind {
+    Fixed,
+    Motorized,
+}
+
+/// Real optical, power, bitrate, and NVR capacity specifications attached to CCTV stencils.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CctvSpec {
+    pub resolution_mp: u8,
+    #[serde(default)]
+    pub lens_kind: Option<LensKind>,
+    #[serde(default)]
+    pub focal_length_mm: String,
+    pub fov_deg: f32,
+    #[serde(default)]
+    pub fov_min_deg: Option<f32>,
+    pub effective_range_m: f32,
+    pub default_bitrate_mbps: f32,
+    pub poe_watts: u16,
+    #[serde(default)]
+    pub nvr_channels: Option<u16>,
+    #[serde(default)]
+    pub nvr_hdd_bays: Option<u8>,
+    #[serde(default)]
+    pub badge: String,
+}
+
 /// Complete data-driven stencil definition.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StencilDef {
@@ -238,6 +268,8 @@ pub struct StencilDef {
     pub rack_units: Option<u8>,
     pub default_watts: Option<u16>,
     pub supports_fov: bool,
+    #[serde(default)]
+    pub cctv_spec: Option<CctvSpec>,
     pub primitives: Vec<VectorPrimitive>,
     pub ports: Vec<PortDef>,
 }

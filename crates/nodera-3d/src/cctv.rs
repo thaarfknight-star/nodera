@@ -46,20 +46,60 @@ impl DeviceMeta {
             EquipmentKind::CameraBullet => Self {
                 label: name.into(),
                 ip: "192.168.1.101".into(),
-                model: "4MP Bullet IR".into(),
+                model: "5MP Bullet (Fixed Lens)".into(),
                 status: "Online".into(),
-                fov_deg: 78.0,
-                range_m: 14.0,
+                fov_deg: 84.0,
+                range_m: 30.0,
                 tilt_deg: -15.0,
+                ..Self::default()
+            },
+            EquipmentKind::CameraBulletMotorized => Self {
+                label: name.into(),
+                ip: "192.168.1.101".into(),
+                model: "5MP Bullet (Motorized 2.7–13.5mm)".into(),
+                status: "Online".into(),
+                fov_deg: 72.0,
+                range_m: 50.0,
+                tilt_deg: -14.0,
+                ..Self::default()
+            },
+            EquipmentKind::CameraBullet8mpFixed => Self {
+                label: name.into(),
+                ip: "192.168.1.101".into(),
+                model: "8MP 4K Bullet (Fixed Lens)".into(),
+                status: "Online".into(),
+                fov_deg: 88.0,
+                range_m: 35.0,
+                tilt_deg: -15.0,
+                ..Self::default()
+            },
+            EquipmentKind::CameraBullet8mpMotorized => Self {
+                label: name.into(),
+                ip: "192.168.1.101".into(),
+                model: "8MP 4K Bullet (Motorized 2.7–13.5mm)".into(),
+                status: "Online".into(),
+                fov_deg: 74.0,
+                range_m: 60.0,
+                tilt_deg: -14.0,
                 ..Self::default()
             },
             EquipmentKind::CameraDome => Self {
                 label: name.into(),
                 ip: "192.168.1.102".into(),
-                model: "4MP Dome".into(),
+                model: "5MP Dome (Fixed 2.8mm)".into(),
                 status: "Online".into(),
-                fov_deg: 95.0,
-                range_m: 10.0,
+                fov_deg: 103.0,
+                range_m: 20.0,
+                tilt_deg: -25.0,
+                ..Self::default()
+            },
+            EquipmentKind::CameraDome8mp => Self {
+                label: name.into(),
+                ip: "192.168.1.102".into(),
+                model: "8MP 4K Dome (Fixed 2.8mm)".into(),
+                status: "Online".into(),
+                fov_deg: 108.0,
+                range_m: 25.0,
                 tilt_deg: -25.0,
                 ..Self::default()
             },
@@ -140,7 +180,14 @@ impl DeviceMeta {
             EquipmentKind::NvrBox => Self {
                 label: name.into(),
                 ip: "192.168.1.10".into(),
-                model: "16Ch 4K NVR".into(),
+                model: "32Ch 4K NVR (4-Bay)".into(),
+                status: "Recording".into(),
+                ..Self::default()
+            },
+            EquipmentKind::Nvr64ch => Self {
+                label: name.into(),
+                ip: "192.168.1.10".into(),
+                model: "64Ch 4K Enterprise NVR (8-Bay)".into(),
                 status: "Recording".into(),
                 ..Self::default()
             },
